@@ -47,7 +47,7 @@ def test_pas_de_texte_d_attente():
 
 
 def test_liens_relatifs_existent():
-    """Chaque lien relatif (Markdown ou href HTML) pointe vers un fichier qui existe."""
+    """Chaque lien relatif (Markdown, href ou src HTML) pointe vers un fichier qui existe."""
     for chemin in _sources():
         with open(chemin, encoding="utf-8") as fichier:
             contenu = fichier.read()
@@ -55,6 +55,8 @@ def test_liens_relatifs_existent():
         contenu = re.sub(r"```.*?```", "", contenu, flags=re.DOTALL)
         cibles = re.findall(r"\]\(([^)\s]+)", contenu)
         cibles = cibles + re.findall(r'href="([^"]+)"', contenu)
+        # les figures sont incorporees par <img src="figures/x.png"> : une image renommee ou absente doit etre vue
+        cibles = cibles + re.findall(r'src="([^"]+)"', contenu)
         for cible in cibles:
             if re.match(r"^(https?:|mailto:|#)", cible):
                 continue
@@ -72,14 +74,19 @@ def _trouver_pdftotext():
 
 
 def _fragments_de_code(chemin):
-    """Retourne les fragments `code` d'une source, hors blocs ```, sans leurs blancs (un fragment par element)."""
+    """Retourne les fragments `code` d'une source, hors blocs ```, sans blancs ni traits d'union (un fragment par element).
+
+    Les traits d'union sont retires comme les blancs : pdftotext recolle un mot coupe en fin de ligne sur son trait
+    d'union et retire ce trait (« requirements-lock.txt » coupe apres « requirements- » devient « requirementslock.txt »).
+    Le controle reste valable : un rognage coupe la FIN d'un code, ce que la comparaison voit toujours.
+    """
     with open(chemin, encoding="utf-8") as fichier:
         contenu = fichier.read()
     # les blocs ``` sont retires : ils sont mis en forme par pandoc et ne sont pas des fragments en ligne
     contenu = re.sub(r"```.*?```", "", contenu, flags=re.DOTALL)
     fragments = []
     for fragment in re.findall(r"`([^`\n]+)`", contenu):
-        fragments.append(re.sub(r"\s+", "", fragment))
+        fragments.append(re.sub(r"[\s\-]+", "", fragment))
     return fragments
 
 
@@ -103,11 +110,11 @@ def test_documents_tiennent_dans_leurs_pages(tmp_path):
     for chemin in _sources():
         resultat = generer_livrables.generer_document(chemin, outils, dossier_sortie)
         assert resultat["verdict"] == "OK", resultat
-        # texte du PDF, blancs retires
+        # texte du PDF, blancs et traits d'union retires (meme normalisation que les fragments)
         extraction = subprocess.run(
             [pdftotext, os.path.join(dossier_sortie, resultat["fichier"]), "-"], capture_output=True, text=True, timeout=60
         )
-        texte_pdf = re.sub(r"\s+", "", extraction.stdout)
+        texte_pdf = re.sub(r"[\s\-]+", "", extraction.stdout)
         # chaque fragment de code doit y figurer en entier
         for fragment in _fragments_de_code(chemin):
             assert fragment in texte_pdf, os.path.basename(chemin) + " : code rogne ou absent du PDF : " + fragment

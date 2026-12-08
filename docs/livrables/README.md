@@ -1,6 +1,6 @@
 # Documents à déposer (projet #PPE27-P-3462)
 
-Les documents à déposer rédigés par l’équipe sont écrits en Markdown dans ce dossier (voir l’état de chacun dans le tableau ci-dessous), puis convertis en PDF par [`scripts/generer_livrables.py`](../../scripts/generer_livrables.py). Le script écrit les PDF dans `docs/livrables/pdf/`, compte les pages et refuse un document trop long : un document hors format n'est pas comptabilisé par le jury.
+Les documents à déposer sont écrits avec Claude Code, sous la direction de membres de l’équipe, sans relecture par un membre à ce jour ; ils sont rédigés en Markdown dans ce dossier (voir l’état de chacun dans le tableau ci-dessous), puis convertis en PDF par [`scripts/generer_livrables.py`](../../scripts/generer_livrables.py). Le script écrit les PDF dans `docs/livrables/pdf/`, compte les pages et refuse un document trop long : un document hors format n'est pas comptabilisé par le jury.
 
 ## Les 15 documents
 
@@ -22,9 +22,9 @@ Limites et formats d'après la consigne « Dépôt des documents projet » de la
 | 312 | Dossier de qualité technique et d'intégration | 2 pages max | `312_qualite_technique_et_integration.md` | présent |
 | 313 | Kit de transmission finalisé | 4 pages max + README | `313_kit_de_transmission.md` | présent |
 | 314 | Fiche des scénarios de démonstration | 1 à 2 pages max | `314_scenarios_de_demonstration.md` | présent |
-| 315 | Support de soutenance | PDF ou PPT, 10 slides max | pas encore écrit | à écrire |
+| 315 | Support de soutenance | PDF ou PPT, 10 slides max | `315_support_soutenance_finale.md` | présent |
 
-Les documents 103 et 209 sont les supports réellement projetés aux soutenances 1 et 2 : ce ne sont pas des sources Markdown de ce dossier, mais des exports PDF que l'équipe fournit et nomme elle-même selon la règle ci-dessous (le préfixe de date est celui de la date de rédaction ; pour le 103, `20261001-` si la date de rédaction est celle de la soutenance 1, à confirmer par l'équipe). Aucun de ces fichiers n'existe dans le dépôt. Le 315 (support de la soutenance finale) n'est pas encore écrit.
+Les documents 103 et 209 sont les supports réellement projetés aux soutenances 1 et 2 : ce ne sont pas des sources Markdown de ce dossier, mais des exports PDF que l'équipe fournit et nomme elle-même selon la règle ci-dessous (le préfixe de date est celui de la date de rédaction ; pour le 103, `20261001-` si la date de rédaction est celle de la soutenance 1, à confirmer par l'équipe). Aucun de ces fichiers n'existe dans le dépôt. Le 315 (support de la soutenance finale) est écrit dans ce dossier (paysage, 10 pages, une diapositive par page) ; ses figures sont produites par [`scripts/generer_figures_livrables.py`](../../scripts/generer_figures_livrables.py) dans `docs/livrables/figures/`.
 
 Les PDF de `docs/livrables/pdf/` sont versionnés avec leurs sources ; ils sont régénérés par le script, jamais modifiés à la main. Le fichier `docs/livrables/pdf/_empreintes.json` note, pour chaque PDF, l'empreinte SHA-256 de la source, de `_style.css`, du script et du PDF lui-même, avec le verdict de pages : le test `tests/test_livrables.py` échoue si l'un d'eux a changé depuis la génération (PDF périmé, retouché ou remplacé à la main, hors format) et indique la commande à lancer. Il échoue aussi si le dossier contient un PDF sans source, et si un code en police à chasse fixe est rogné dans un PDF (cas d'un chemin trop long dans une cellule de tableau : la coupure en fin de ligne n'y marche pas, seul ce test le détecte). Ce fichier n'est pas à déposer.
 

@@ -72,6 +72,7 @@ import pandas as pd  # noqa: E402
 
 # les modules du projet AVANT torch : xgboost / lightgbm (charges par src.config_modele) doivent l'etre avant
 # PyTorch, sinon conflit OpenMP (voir src/deep_learning.py)
+from src.alertes import SEUIL_ALERTE_DEFAUT  # noqa: E402
 from src.config_modele import convertir_en_types_python  # noqa: E402
 from src.contrat_predictions import (  # noqa: E402
     MODELES_CONNUS,
@@ -125,7 +126,7 @@ ALPHA_ASYMETRIQUE = 2.2563503313740805
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 GRAINE = 42  # graine principale : poids initiaux, ordre des lots, separations des moteurs
 SEUIL_SURESTIMATION = 20  # cycles (choix de la Phase 3)
-SEUIL_ALERTE = 30  # cycles, hypothese de travail (pas de valeur officielle)
+SEUIL_ALERTE = SEUIL_ALERTE_DEFAUT  # cycles, hypothese de travail (pas de valeur officielle), definie dans src/alertes.py
 PLAFOND_RUL = 125
 N_PLIS = 5
 GRAINE_PLIS = 42  # memes plis que les arbres (Phase 3, notebook 05, scripts/generer_predictions_arbres.py)

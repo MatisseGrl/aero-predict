@@ -67,6 +67,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import stats  # noqa: E402
 
+from src.alertes import SEUIL_ALERTE_DEFAUT  # noqa: E402
 from src.config_modele import (  # noqa: E402
     CONFIG_LIGHTGBM_BASE,
     CONFIG_LIGHTGBM_FINAL,
@@ -161,7 +162,8 @@ PLAFOND_RUL = 125          # plafond de la RUL (Phase 2)
 N_PLIS = 5                 # nombre de plis de la validation croisee par moteur
 GRAINE_PLIS = 42           # graine du melange des moteurs entre plis
 SEUIL_SURESTIMATION = 20   # cycles : surestimation comptee comme dangereuse (choix Phase 3)
-SEUIL_ALERTE = 30          # cycles : seuil d'envoi en maintenance (HYPOTHESE DE TRAVAIL, notebook 05)
+# cycles : seuil d'envoi en maintenance (HYPOTHESE DE TRAVAIL, notebook 05), defini une seule fois dans src/alertes.py
+SEUIL_ALERTE = SEUIL_ALERTE_DEFAUT
 N_JOBS_DEFAUT = 4          # coeurs utilises par XGBoost Phase 3 (ne change pas les resultats, seulement la vitesse)
 
 # chiffres de test FD001 deja publies : controle de reproduction, cle (modele, jeu de features)
