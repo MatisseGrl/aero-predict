@@ -1,0 +1,98 @@
+{
+  "101_architecture_fonctionnelle_etat_de_l_art.md": {
+    "pdf": "20261208-#PPE27-P-3462-#101.pdf",
+    "pdf_sha256": "a39f45703692c243d7db22bb66a51f35f118586fe394ee0f0aa3158292d198cd",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "edb5ac813c878f8d17901a4ea162193bb69a77fa64dd6a5555736b5e2a4200d5",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "102_architecture_technique_etat_de_l_art_composant.md": {
+    "pdf": "20261208-#PPE27-P-3462-#102.pdf",
+    "pdf_sha256": "20fea5142f1cf1aa3674b670b432f04f3399ad08bfa343723ebfaaf3818b0af8",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "7b457ac43208e6606b474e41d9ce30cafda52bcc518c4c05ddd6df7bc9d7a524",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "204_specifications_exigences_testables.md": {
+    "pdf": "20261208-#PPE27-P-3462-#204.pdf",
+    "pdf_sha256": "beb3a48acafc806bb1aa11d581cb33cd4d889323530101db44f2bfbbf2c43b35",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "a697e5e804215ae586a68c5a786ece06ab20ebf8706dc1a329e4f7a3c3377516",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "205_plan_de_validation.md": {
+    "pdf": "20261208-#PPE27-P-3462-#205.pdf",
+    "pdf_sha256": "c312c81c2cb121ffabd9d4e220402d1c5847bf7f6bc2c63ef1fc512a2ed64cbd",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "27fce78112be65b2398ff18ddf7253a4631175367a2a3a97a3470e0fba3645d0",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "206_choix_des_composants_et_preuves.md": {
+    "pdf": "20261208-#PPE27-P-3462-#206.pdf",
+    "pdf_sha256": "ef7458ee029278beb54914a44abe238cc9c9cc8d75ea82dda2bb28efc3299f2a",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "c12f49c0efa04e5b74d24b0acc72028f594ddc9a3060dec65ab76ce4d0df969d",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "207_journal_des_risques_techniques.md": {
+    "pdf": "20261208-#PPE27-P-3462-#207.pdf",
+    "pdf_sha256": "d5514c3a2e72092144538a80fdd8b5d03809391cd89af5ea1e2ec7237b7f2e9d",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "add1bc92656e6524582c0fd599c9c64e079efc45b10a74bdae9867e58badb306",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "208_architecture_technique_consolidee.md": {
+    "pdf": "20261208-#PPE27-P-3462-#208.pdf",
+    "pdf_sha256": "71a09872ed68cfe0e085871c1c0fc3cd85b21c188f784e860b6fb4c13d6464e2",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "c8148212fee6f2de5deecaff07d7be9a2f7a4be41b20d9c14c0434e21fb1b063",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "310_cahier_de_recette_matrice_de_conformite.md": {
+    "pdf": "20261208-#PPE27-P-3462-#310.pdf",
+    "pdf_sha256": "63b92daaf2900040d0ba22f0ec673ca402f7dba21f887446870f504ad13918a7",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "b22afd8bbb2863e1eb94ab77847a62b075399595bbd0231599826c7b420f61c8",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "311_indicateurs_de_performance.md": {
+    "pdf": "20261208-#PPE27-P-3462-#311.pdf",
+    "pdf_sha256": "010ef878337a3d4366120216a20e483ac173ca8b59344c091419dea236900415",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "9ae483eb2600352556ea326b471eeab6ea7c5b21e984bacda51dbc27914f1f6b",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "312_qualite_technique_et_integration.md": {
+    "pdf": "20261208-#PPE27-P-3462-#312.pdf",
+    "pdf_sha256": "a21b5f79ec3804e50e670e09028976116692d727e1bba8d0a7ad3e58bbb6e986",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "b5a44e02b09d8e9360a94d206bd4786566db40c4ba748fb1e740cb8aee93e641",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "313_kit_de_transmission.md": {
+    "pdf": "20261208-#PPE27-P-3462-#313.pdf",
+    "pdf_sha256": "2ec713dd4ff4ad99bfc5155a8ddfefe5450062cd97c96d041faeb4d994922b5d",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "6c18deeebf25400761e71d0152f286878ee4d59a228ce9ab5211aad7a7aec4d8",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  },
+  "314_scenarios_de_demonstration.md": {
+    "pdf": "20261208-#PPE27-P-3462-#314.pdf",
+    "pdf_sha256": "e5eac1d991c412cf45b359bac3a575c3aed2dce74d4ce38d5eb4e3e6a0100a12",
+    "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
+    "source_sha256": "050243aec6c20596a95fd1c8cb460da4bd25b690a0e844ba1591c18eda4415f7",
+    "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
+    "verdict": "OK"
+  }
+}

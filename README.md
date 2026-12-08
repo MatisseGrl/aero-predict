@@ -72,8 +72,8 @@ Durations measured on 2026-12-08 on an Apple M5 Pro, from a copy of the committe
 python -m pytest
 ```
 
-- After the three preparation commands above: 248 passed, none skipped (about 3 min).
-- On a fresh clone, before them: 181 passed, 67 skipped, in about 20 s. Skipped tests name the command to run; they never fail for a missing file.
+- After the three preparation commands above: 268 passed, none skipped (about 4 min).
+- On a fresh clone, before them: 200 passed, 68 skipped, in about 30 s. Skipped tests name the command to run; they never fail for a missing file.
 - `python scripts/generer_matrice_conformite.py` reruns the suite and rebuilds the compliance matrix.
 
 ## Scope: what is delivered and what is not
@@ -103,7 +103,7 @@ The dated log of every change, with its reasons and its open points, is [`docs/S
 ## Repository layout
 
 ```
-app/          Streamlit dashboard (three pages in app/vues/)
+app/          Streamlit dashboard (four pages in app/vues/)
 src/          reusable code: preparation, features, models, inference, alerts, evaluation, journal
 scripts/      command-line recipes: build the demo artefacts, validate the trees, calibrate the intervals, measure performance, replay for the jury, build the compliance matrix
 tests/        unit, integration and application tests
