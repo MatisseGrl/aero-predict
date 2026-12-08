@@ -8,11 +8,11 @@ Fichier GÉNÉRÉ par `python scripts/calibrer_intervalles.py` : ne pas le modif
 - **Pourquoi la couverture sur le test peut s'éloigner de 90 %** : la calibration porte sur tous les cycles des moteurs d'entraînement, alors que le test mesure le seul dernier cycle observé de chaque moteur, dont la vraie RUL n'est pas plafonnée ; or les modèles à arbres sont entraînés sur une RUL plafonnée à 125 et ne prédisent presque jamais au-delà. Le nombre de moteurs de test dont la vraie RUL dépasse 125 est donné pour chaque sous-jeu. La méthode n'a pas été retouchée pour rapprocher la couverture de 90 %.
 - **Lecture des demi-largeurs** : la tranche « ≥ 100 » est plus étroite que celle de 60 à 100, parce que la cible de validation y est plafonnée à 125 et que ces prédictions sont surtout des débuts de vie. L'erreur citée (« 9 fois sur 10 inférieure à X cycles ») est mesurée contre la RUL plafonnée de la validation, pas contre la vraie RUL non plafonnée du test.
 
-Durée de la dernière exécution du script : 20 s.
+Durée de la dernière exécution du script : 219 s.
 
 ## FD001
 
-Mesuré le 2026-12-08 sur le commit `2f6b5dd` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 11.
+Mesuré le 2026-12-08 sur le commit `6410380`. Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 11.
 
 Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100, ≥ 100.
 
@@ -25,7 +25,7 @@ Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100
 
 ## FD002
 
-Mesuré le 2026-12-08 sur le commit `2f6b5dd` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 57.
+Mesuré le 2026-12-08 sur le commit `6410380` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 57.
 
 Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100, ≥ 100.
 
@@ -38,7 +38,7 @@ Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100
 
 ## FD003
 
-Mesuré le 2026-12-08 sur le commit `2f6b5dd` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 15.
+Mesuré le 2026-12-08 sur le commit `6410380` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 15.
 
 Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100, ≥ 100.
 
@@ -51,7 +51,7 @@ Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100
 
 ## FD004
 
-Mesuré le 2026-12-08 sur le commit `2f6b5dd` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 67.
+Mesuré le 2026-12-08 sur le commit `6410380` (modifications non commitées). Moteurs de test dont la vraie RUL dépasse le plafond de 125 : 67.
 
 Demi-largeur (± cycles) par tranche de RUL prédite : < 30, 30 à 60, 60 à 100, ≥ 100.
 

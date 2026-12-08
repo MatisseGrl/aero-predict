@@ -10,7 +10,7 @@
   "nb_plis": 5,
   "graine_plis": 42,
   "date": "2026-12-08",
-  "commit": "2f6b5ddf03c4e95437c400d7ed412b8009a141b9",
+  "commit": "641038085bb20d7de123c76a3686bd1f21838530",
   "modifications_non_commitees": true,
   "versions": {
     "python": "3.13.9",
@@ -26,7 +26,7 @@
       "demi_largeurs": [
         9.82482206048622,
         17.43497445778923,
-        29.53667163200042,
+        29.536671632000406,
         16.00659964366926
       ],
       "nb_residus": [
@@ -37,7 +37,7 @@
       ],
       "couverture_validation": 0.9000146941174549,
       "couverture_test": 0.6653225806451613,
-      "largeur_moyenne_test": 35.97732041835698,
+      "largeur_moyenne_test": 35.977320418356975,
       "nb_moteurs_test": 248
     },
     "xgboost_phase3": {

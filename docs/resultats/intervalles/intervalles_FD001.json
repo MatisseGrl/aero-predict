@@ -10,8 +10,8 @@
   "nb_plis": 5,
   "graine_plis": 42,
   "date": "2026-12-08",
-  "commit": "2f6b5ddf03c4e95437c400d7ed412b8009a141b9",
-  "modifications_non_commitees": true,
+  "commit": "641038085bb20d7de123c76a3686bd1f21838530",
+  "modifications_non_commitees": false,
   "versions": {
     "python": "3.13.9",
     "numpy": "2.5.3",
@@ -24,7 +24,7 @@
   "modeles": {
     "random_forest": {
       "demi_largeurs": [
-        5.668991210551315,
+        5.668991210551312,
         11.39745838134585,
         25.107014964588586,
         17.052335644988887
