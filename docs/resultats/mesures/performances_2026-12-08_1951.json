@@ -1,0 +1,419 @@
+{
+  "date": "2026-12-08",
+  "heure_fin": "19:51:33",
+  "script": "scripts/mesurer_performances.py",
+  "objectif": {
+    "valeur_ms": 200.0,
+    "statistique": "p95",
+    "regle": "la cible est atteinte si p95 <= cible",
+    "commit": "0bf69cd (copie identique : 2dd4a5c)",
+    "date": "2026-11-04 16:02:01 +0100",
+    "auteur": "benassou423",
+    "fichier": "src/demo.py, ligne 76 (module supprime depuis ; present dans la branche phase-04/prototype-ben)",
+    "phrase": "CIBLE_MS_DEFAUT = 200.0  # temps de reponse cible pour UN moteur (exigence non fonctionnelle)",
+    "trace_main_commit": "f2389b8",
+    "trace_main_date": "2026-11-05 00:50:15 +0100",
+    "trace_main_fichier": "docs/STATUS.md",
+    "trace_main_phrase": "préparation + prédiction d'un moteur en 35,6 ms au 95e centile (cible 200 ms), mesuré sous charge."
+  },
+  "conditions": {
+    "systeme": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "processeur": "Apple M5 Pro",
+    "nb_coeurs_logiques": 15,
+    "memoire_totale_go": 24.0,
+    "python": "3.13.9",
+    "paquets": {
+      "numpy": "2.5.3",
+      "pandas": "3.0.6",
+      "scikit-learn": "1.9.1",
+      "xgboost": "3.4.1",
+      "lightgbm": "4.7.0",
+      "torch": "2.15.0",
+      "joblib": "1.6.0"
+    },
+    "commit": "7d2ad8bf70021a39da92144519931bb7ab500ee0",
+    "arbre_de_travail_propre": true,
+    "calcul": "1 coeur (OMP_NUM_THREADS=1, comme l'application ; src.inference regle PyTorch sur 1 coeur)"
+  },
+  "protocole": {
+    "nb_moteurs": 12,
+    "nb_cycles": 20,
+    "nb_appels_chauds": 240,
+    "nb_chargements": 3
+  },
+  "sous_jeux": {
+    "FD001": {
+      "chargement_s": {
+        "a_froid_s": 0.841,
+        "suivants_s": [
+          0.337,
+          0.3343
+        ],
+        "mediane_suivants_s": 0.3357
+      },
+      "memoire_mo": {
+        "apres_imports_mo": 349.4,
+        "apres_premier_chargement_mo": 1059.1,
+        "fin_mo": 1066.6
+      },
+      "modeles_indisponibles": {},
+      "charge_systeme": {
+        "debut": [
+          34.576171875,
+          25.447265625,
+          19.83447265625
+        ],
+        "fin": [
+          27.6552734375,
+          24.36279296875,
+          19.54541015625
+        ]
+      },
+      "modeles": {
+        "reference_naive": {
+          "nb": 240,
+          "mediane_ms": 5.8925,
+          "p95_ms": 6.2358,
+          "max_ms": 7.3968,
+          "a_froid_ms": 6.0957,
+          "ecart_p95_objectif_ms": -193.7643,
+          "objectif_tenu": true
+        },
+        "random_forest": {
+          "nb": 240,
+          "mediane_ms": 12.6269,
+          "p95_ms": 13.0477,
+          "max_ms": 14.3307,
+          "a_froid_ms": 13.0021,
+          "ecart_p95_objectif_ms": -186.9523,
+          "objectif_tenu": true
+        },
+        "xgboost_phase3": {
+          "nb": 240,
+          "mediane_ms": 6.6583,
+          "p95_ms": 6.996,
+          "max_ms": 8.1596,
+          "a_froid_ms": 7.1538,
+          "ecart_p95_objectif_ms": -193.004,
+          "objectif_tenu": true
+        },
+        "lightgbm": {
+          "nb": 240,
+          "mediane_ms": 6.2289,
+          "p95_ms": 6.539,
+          "max_ms": 7.6445,
+          "a_froid_ms": 6.6906,
+          "ecart_p95_objectif_ms": -193.461,
+          "objectif_tenu": true
+        },
+        "lstm": {
+          "nb": 240,
+          "mediane_ms": 13.7444,
+          "p95_ms": 14.1382,
+          "max_ms": 15.7937,
+          "a_froid_ms": 14.456,
+          "ecart_p95_objectif_ms": -185.8618,
+          "objectif_tenu": true
+        },
+        "lstm_1_reseau": {
+          "nb": 240,
+          "mediane_ms": 9.8049,
+          "p95_ms": 10.3297,
+          "max_ms": 11.3676,
+          "a_froid_ms": 10.258,
+          "ecart_p95_objectif_ms": -189.6703,
+          "objectif_tenu": true
+        },
+        "cnn1d": {
+          "nb": 240,
+          "mediane_ms": 21.2233,
+          "p95_ms": 21.8543,
+          "max_ms": 22.7261,
+          "a_froid_ms": 21.8672,
+          "ecart_p95_objectif_ms": -178.1457,
+          "objectif_tenu": true
+        }
+      }
+    },
+    "FD002": {
+      "chargement_s": {
+        "a_froid_s": 1.4864,
+        "suivants_s": [
+          0.9941,
+          0.9291
+        ],
+        "mediane_suivants_s": 0.9616
+      },
+      "memoire_mo": {
+        "apres_imports_mo": 349.4,
+        "apres_premier_chargement_mo": 1923.5,
+        "fin_mo": 1923.5
+      },
+      "modeles_indisponibles": {},
+      "charge_systeme": {
+        "debut": [
+          27.6552734375,
+          24.36279296875,
+          19.54541015625
+        ],
+        "fin": [
+          22.35302734375,
+          23.34912109375,
+          19.26708984375
+        ]
+      },
+      "modeles": {
+        "reference_naive": {
+          "nb": 240,
+          "mediane_ms": 8.6593,
+          "p95_ms": 9.1411,
+          "max_ms": 9.6021,
+          "a_froid_ms": 7.5041,
+          "ecart_p95_objectif_ms": -190.8589,
+          "objectif_tenu": true
+        },
+        "random_forest": {
+          "nb": 240,
+          "mediane_ms": 15.5071,
+          "p95_ms": 16.3051,
+          "max_ms": 16.6929,
+          "a_froid_ms": 15.083,
+          "ecart_p95_objectif_ms": -183.6949,
+          "objectif_tenu": true
+        },
+        "xgboost_phase3": {
+          "nb": 240,
+          "mediane_ms": 9.4588,
+          "p95_ms": 9.9636,
+          "max_ms": 10.5489,
+          "a_froid_ms": 8.8262,
+          "ecart_p95_objectif_ms": -190.0364,
+          "objectif_tenu": true
+        },
+        "lightgbm": {
+          "nb": 240,
+          "mediane_ms": 8.9992,
+          "p95_ms": 9.4614,
+          "max_ms": 9.8579,
+          "a_froid_ms": 8.0316,
+          "ecart_p95_objectif_ms": -190.5386,
+          "objectif_tenu": true
+        },
+        "lstm": {
+          "nb": 240,
+          "mediane_ms": 18.1075,
+          "p95_ms": 18.7385,
+          "max_ms": 19.8223,
+          "a_froid_ms": 17.202,
+          "ecart_p95_objectif_ms": -181.2615,
+          "objectif_tenu": true
+        },
+        "lstm_1_reseau": {
+          "nb": 240,
+          "mediane_ms": 12.4548,
+          "p95_ms": 13.0598,
+          "max_ms": 14.0771,
+          "a_froid_ms": 11.2369,
+          "ecart_p95_objectif_ms": -186.9402,
+          "objectif_tenu": true
+        },
+        "cnn1d": {
+          "nb": 240,
+          "mediane_ms": 23.4322,
+          "p95_ms": 24.1357,
+          "max_ms": 24.8002,
+          "a_froid_ms": 22.4284,
+          "ecart_p95_objectif_ms": -175.8643,
+          "objectif_tenu": true
+        }
+      }
+    },
+    "FD003": {
+      "chargement_s": {
+        "a_froid_s": 0.8842,
+        "suivants_s": [
+          0.3539,
+          0.3588
+        ],
+        "mediane_suivants_s": 0.3564
+      },
+      "memoire_mo": {
+        "apres_imports_mo": 348.9,
+        "apres_premier_chargement_mo": 1097.1,
+        "fin_mo": 1108.1
+      },
+      "modeles_indisponibles": {},
+      "charge_systeme": {
+        "debut": [
+          22.35302734375,
+          23.34912109375,
+          19.26708984375
+        ],
+        "fin": [
+          16.8271484375,
+          22.01611328125,
+          18.8828125
+        ]
+      },
+      "modeles": {
+        "reference_naive": {
+          "nb": 240,
+          "mediane_ms": 6.247,
+          "p95_ms": 6.7163,
+          "max_ms": 7.1385,
+          "a_froid_ms": 6.5058,
+          "ecart_p95_objectif_ms": -193.2837,
+          "objectif_tenu": true
+        },
+        "random_forest": {
+          "nb": 240,
+          "mediane_ms": 12.9679,
+          "p95_ms": 13.7595,
+          "max_ms": 15.7242,
+          "a_froid_ms": 13.4634,
+          "ecart_p95_objectif_ms": -186.2405,
+          "objectif_tenu": true
+        },
+        "xgboost_phase3": {
+          "nb": 240,
+          "mediane_ms": 7.0173,
+          "p95_ms": 7.5609,
+          "max_ms": 8.6477,
+          "a_froid_ms": 7.7114,
+          "ecart_p95_objectif_ms": -192.4391,
+          "objectif_tenu": true
+        },
+        "lightgbm": {
+          "nb": 240,
+          "mediane_ms": 6.5899,
+          "p95_ms": 7.0339,
+          "max_ms": 7.5866,
+          "a_froid_ms": 7.0764,
+          "ecart_p95_objectif_ms": -192.9661,
+          "objectif_tenu": true
+        },
+        "lstm": {
+          "nb": 240,
+          "mediane_ms": 24.7321,
+          "p95_ms": 25.7404,
+          "max_ms": 26.6334,
+          "a_froid_ms": 25.5452,
+          "ecart_p95_objectif_ms": -174.2596,
+          "objectif_tenu": true
+        },
+        "lstm_1_reseau": {
+          "nb": 240,
+          "mediane_ms": 12.6884,
+          "p95_ms": 13.3132,
+          "max_ms": 13.9344,
+          "a_froid_ms": 12.8411,
+          "ecart_p95_objectif_ms": -186.6868,
+          "objectif_tenu": true
+        },
+        "cnn1d": {
+          "nb": 240,
+          "mediane_ms": 26.715,
+          "p95_ms": 27.7264,
+          "max_ms": 28.0466,
+          "a_froid_ms": 27.4126,
+          "ecart_p95_objectif_ms": -172.2736,
+          "objectif_tenu": true
+        }
+      }
+    },
+    "FD004": {
+      "chargement_s": {
+        "a_froid_s": 1.4557,
+        "suivants_s": [
+          0.9306,
+          0.884
+        ],
+        "mediane_suivants_s": 0.9073
+      },
+      "memoire_mo": {
+        "apres_imports_mo": 349.1,
+        "apres_premier_chargement_mo": 1894.6,
+        "fin_mo": 1894.6
+      },
+      "modeles_indisponibles": {},
+      "charge_systeme": {
+        "debut": [
+          16.8271484375,
+          22.01611328125,
+          18.8828125
+        ],
+        "fin": [
+          15.1962890625,
+          21.3955078125,
+          18.71533203125
+        ]
+      },
+      "modeles": {
+        "reference_naive": {
+          "nb": 240,
+          "mediane_ms": 8.6337,
+          "p95_ms": 9.0842,
+          "max_ms": 10.6957,
+          "a_froid_ms": 6.9254,
+          "ecart_p95_objectif_ms": -190.9158,
+          "objectif_tenu": true
+        },
+        "random_forest": {
+          "nb": 240,
+          "mediane_ms": 15.3979,
+          "p95_ms": 16.0763,
+          "max_ms": 17.9047,
+          "a_froid_ms": 14.0495,
+          "ecart_p95_objectif_ms": -183.9237,
+          "objectif_tenu": true
+        },
+        "xgboost_phase3": {
+          "nb": 240,
+          "mediane_ms": 9.4335,
+          "p95_ms": 10.0076,
+          "max_ms": 11.6506,
+          "a_froid_ms": 8.1023,
+          "ecart_p95_objectif_ms": -189.9924,
+          "objectif_tenu": true
+        },
+        "lightgbm": {
+          "nb": 240,
+          "mediane_ms": 8.9728,
+          "p95_ms": 9.486,
+          "max_ms": 11.0219,
+          "a_froid_ms": 7.5349,
+          "ecart_p95_objectif_ms": -190.514,
+          "objectif_tenu": true
+        },
+        "lstm": {
+          "nb": 240,
+          "mediane_ms": 23.8017,
+          "p95_ms": 24.3912,
+          "max_ms": 26.2342,
+          "a_froid_ms": 22.51,
+          "ecart_p95_objectif_ms": -175.6088,
+          "objectif_tenu": true
+        },
+        "lstm_1_reseau": {
+          "nb": 240,
+          "mediane_ms": 13.6324,
+          "p95_ms": 14.2825,
+          "max_ms": 16.0142,
+          "a_froid_ms": 12.0836,
+          "ecart_p95_objectif_ms": -185.7175,
+          "objectif_tenu": true
+        },
+        "cnn1d": {
+          "nb": 240,
+          "mediane_ms": 23.4003,
+          "p95_ms": 24.3054,
+          "max_ms": 26.1397,
+          "a_froid_ms": 21.6634,
+          "ecart_p95_objectif_ms": -175.6946,
+          "objectif_tenu": true
+        }
+      }
+    }
+  }
+}
