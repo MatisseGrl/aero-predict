@@ -12,6 +12,20 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+- **Qui** : Benjamin (avec Claude Code)
+- **Date** : 2026-11-11
+- **Quoi** : la démo Streamlit montre un 7e modèle, « LSTM (1 réseau) » (clé `lstm_1_reseau`), pour comparer un LSTM seul à la moyenne des 5. L'ancien « LSTM » s'affiche « LSTM (5 réseaux) » ; sa clé `lstm` ne change pas.
+  - Aucun réseau réentraîné : le LSTM seul relit `models/04h/<SOUS_JEU>__lstm_g42.pt`, le premier des 5 réseaux de l'ensemble (correspondance clé → type de réseau et graines : `RESEAUX_DEMO`, `src/inference.py`).
+  - RMSE test du LSTM seul : FD001 11,46 ; FD002 23,86 ; FD003 13,37 ; FD004 23,03, égales aux valeurs `lstm_g42` de `docs/resultats/04h/04h*_test.json` (contrôle à 1e-4 dans `scripts/publier_reseaux_04h.py`). Ensemble de 5 : 11,16 ; 22,38 ; 13,30 ; 23,75.
+  - Page « Comparer les modèles » : nouvel encadré « LSTM : 1 réseau ou 5 ? » (tableau et graphique des 5 graines et de leur moyenne, lus dans `04h*_test.json`).
+  - Page « Tester un moteur » : nouvelle section « Preuve en direct : le modèle ne triche pas ». En pause au vol t, le bouton « Saboter les vols futurs » multiplie par 1 000 puis efface les mesures des vols > t, trace un capteur avant et après, et affiche par modèle la prédiction normale, les deux prédictions sabotées et la valeur du fichier précalculé. Le calcul est `src.inference.preuve_anti_triche`, que `test_cycles_futurs_sans_effet` appelle aussi (mêmes assertions : égalité stricte pour le futur, 1e-4 pour le précalculé).
+  - L'évaluation de la Phase 4 et les notebooks de résultats restent à 6 modèles (`MODELES_INFERENCE` inchangé ; `src/evaluation_sous_jeu.py` ignore les clés propres à la démo).
+  - Tests : 54 réussis, 0 sauté ; `tests/test_anti_triche.py` (a) couvre les 7 modèles de la démo, plus un test sur le fichier de poids lu par le LSTM seul et un test de la preuve sur un moteur importé et au dernier cycle. Démo vérifiée dans le navigateur sur FD001 (moteur test 34, 7 modèles en direct, page de comparaison, preuve au vol 108 : 3 modèles identiques).
+- **Pourquoi** : demande de Benjamin pour la soutenance 2, montrer ce que la moyenne de 5 réseaux apporte par rapport à un seul.
+- **Impact** : la moyenne des 5 n'est pas la meilleure au test sur tous les sous-jeux : sur FD004, la graine 42 seule fait 23,03 contre 23,75 (7 alertes manquées contre 5), et la graine 44 seule 28,15 ; sur FD002, la graine 42 seule fait 23,86 contre 22,38. Le deck de soutenance annonce « 6 modèles » ; la démo en affiche 7. La preuve à l'écran montre que les modèles ne lisent pas le futur ; elle ne montre pas à elle seule que la prédiction est calculée à l'instant (aucun contrôle où saboter le passé fait changer la prédiction). Non vérifié dans l'interface : la preuve sur FD003 et FD004, sur un fichier importé, et le rendu sur vidéoprojecteur. Le nom « LSTM (5 réseaux) » apparaîtra dans les notebooks de résultats à leur prochaine régénération (non régénérés ici). XGBoost FD001 reste à 12,78 dans la démo sur cette machine (point ouvert de l'entrée précédente).
+
+### 2026-11-08 — Étape E : retrait des 14 anciens notebooks
+
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-11-08
 - **Quoi** : étape E du plan de réorganisation ([`docs/plan_refonte_notebooks.md`](plan_refonte_notebooks.md)) : les 14 anciens notebooks (01_eda_preparation, 01b, 02_target_engineering, 03_modelisation, 03b, 04a à 04h, 05) sont retirés de `notebooks/`, qui ne contient plus que `01_donnees`, `02_choix_du_modele`, `resultats/` (`_modele` et `FD001` à `FD004`) et `evolution`. Décision : [ADR-0008](decisions/0008-organisation-des-notebooks.md).

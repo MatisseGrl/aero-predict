@@ -15,7 +15,9 @@ Interface publique (utilisee par l'application et par le notebook 05) :
   exactement comme les modeles finaux de scripts/generer_predictions_arbres.py) et les deux reseaux du
   notebook 04h (models/04h/<SOUS_JEU>__<lstm|cnn1d>_g<graine>.pt, reglages Optuna confirmes ; le LSTM est la
   moyenne de 5 reseaux, graines 42 a 46, le modele retenu ; jamais reentraines ici : un fichier absent rend
-  seulement le modele indisponible, avec un message clair) ;
+  seulement le modele indisponible, avec un message clair). Sur demande (`modeles=MODELES_DEMO`, ce que fait
+  la demo Streamlit), aussi le LSTM seul "lstm_1_reseau" (graine 42, meme fichier de poids que la graine 42 de
+  l'ensemble ; correspondance cle -> type de reseau et graines : RESEAUX_DEMO) ;
 - `mesures_moteur_test(sous_jeu, moteur)` et `tirer_moteur_test(sous_jeu, graine)` : les mesures brutes d'un
   moteur du jeu de test, et sa RUL vraie au dernier cycle (RUL_FD00X.txt) ;
 - `lire_fichier_mesures(contenu)` : lit et valide un fichier de mesures importe (format C-MAPSS brut ou CSV) ;
@@ -23,7 +25,10 @@ Interface publique (utilisee par l'application et par le notebook 05) :
   de calcul en millisecondes ;
 - `predire_trajectoire(inference, mesures)` : `predire_au_cycle` repete a chaque cycle (une troncature par cycle) ;
 - `verite_moteur(mesures, rul_finale)` : la RUL vraie a chaque cycle (connue apres coup seulement) ;
-- `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules.
+- `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules ;
+- `preuve_anti_triche(inference, mesures, cycle, moteur)` : au cycle t, la prediction avec les vraies mesures,
+  avec les vols futurs multiplies par 1000, avec les vols futurs effaces, et la valeur du fichier precalcule
+  (bouton "Saboter les vols futurs" de la demo ET test `test_cycles_futurs_sans_effet` : la meme fonction).
 
 Calcul sur un seul coeur. Charger PyTorch et XGBoost / LightGBM dans le meme processus a deja bloque la suite
 de tests (deux bibliotheques OpenMP de calcul parallele, attente infinie dans __kmp_join_barrier, voir
@@ -76,10 +81,17 @@ import torch  # noqa: E402  (apres les modules du projet, voir ci-dessus)
 # Constantes
 # ---------------------------------------------------------------------------------------------------
 
-# les six modeles de la demo, dans l'ordre d'affichage (memes cles et meme ordre que src/contrat_predictions.py)
+# les six modeles EVALUES (Phase 4), dans l'ordre d'affichage (memes cles et meme ordre que src/contrat_predictions.py)
 # modeles a une ligne de features par cycle (scripts/generer_predictions_arbres.py) : reentraines ici s'ils manquent
 MODELES_ARBRES = ["reference_naive", "random_forest", "xgboost_phase3", "lightgbm"]
-MODELES_RESEAUX = ["lstm", "cnn1d"]  # jamais reentraines ici (poids produits par scripts/sauvegarder_poids_04h.py)
+# les deux reseaux evalues (notebooks de resultats, src/evaluation_sous_jeu.py) ; jamais reentraines ici (poids
+# produits par scripts/sauvegarder_poids_04h.py). Cette liste ne change pas : les notebooks de resultats lisent,
+# pour chacun, un fichier docs/resultats/04h/..._confirmation_<cle>.json
+MODELES_RESEAUX = ["lstm", "cnn1d"]
+# reseau montre SEULEMENT par la demo, pour comparer « 1 LSTM » et « 5 LSTM » (ajoute le 2026-11-11) : un seul des
+# 5 LSTM de l'ensemble, sans nouvel entrainement. Il n'entre pas dans l'evaluation de la Phase 4 (ce n'est pas un
+# modele retenu : l'ensemble l'a battu en validation croisee, notebook 04h)
+MODELES_RESEAUX_COMPARAISON = ["lstm_1_reseau"]
 
 # Reseaux de la demo : ceux du notebook 04h (reglages Optuna confirmes), dans models/04h/. Le LSTM affiche est la
 # moyenne simple des 5 graines retenues (ENSEMBLES_RETENUS, src/optimisation_reseaux.py) ; le CNN 1D est la
@@ -87,11 +99,41 @@ MODELES_RESEAUX = ["lstm", "cnn1d"]  # jamais reentraines ici (poids produits pa
 # notebook 03b ne sont plus utilises (archives dans models/archive_03b/ et sorties/predictions_archive_03b/).
 SOUS_DOSSIER_RESEAUX = "04h"
 GRAINES_CNN_DEMO = [42]
+# le LSTM seul de la demo : la graine 42, celle que la regle de l'ensemble a comparee a la moyenne des 5
+# (docs/resultats/04h/04h*_ensemble.json, "membres" / "lstm_g42") ; son fichier de poids existe deja
+GRAINES_LSTM_1_RESEAU = [42]
+
+# Correspondance EXPLICITE (le seul endroit ou elle est ecrite) : cle d'un reseau de la demo -> type de reseau
+# reellement charge et graines moyennees.
+# - "type_reseau" : l'architecture ("lstm" ou "cnn1d" de src/deep_learning.py), donc aussi le nom des fichiers de
+#   poids models/04h/<SOUS_JEU>__<type_reseau>_g<graine>.pt et la configuration de src/optimisation_reseaux.py
+#   (CONFIGS_RESEAUX_RETENUES). Exemple : "lstm_1_reseau" charge FD001__lstm_g42.pt, PAS un fichier
+#   FD001__lstm_1_reseau_g42.pt (qui n'existe pas) ;
+# - "graines" : la liste des graines moyennees ; None veut dire « celles de ENSEMBLES_RETENUS pour ce sous-jeu ».
+RESEAUX_DEMO = {}
+RESEAUX_DEMO["lstm"] = {"type_reseau": "lstm", "graines": None}  # moyenne des 5 LSTM retenus
+RESEAUX_DEMO["lstm_1_reseau"] = {"type_reseau": "lstm", "graines": GRAINES_LSTM_1_RESEAU}  # un seul LSTM
+RESEAUX_DEMO["cnn1d"] = {"type_reseau": "cnn1d", "graines": GRAINES_CNN_DEMO}  # un seul CNN 1D
+
+# tous les reseaux que la demo sait charger, dans l'ordre d'affichage du contrat (lstm, lstm_1_reseau, cnn1d)
+MODELES_RESEAUX_DEMO = []
+for _cle in MODELES_CONNUS:  # ordre de src/contrat_predictions.py
+    if _cle in RESEAUX_DEMO:
+        MODELES_RESEAUX_DEMO.append(_cle)
+
+# les six modeles evalues : valeur par defaut de `charger_modeles` (notebooks de resultats, evaluation)
 MODELES_INFERENCE = []
 for _cle in MODELES_ARBRES:
     MODELES_INFERENCE.append(_cle)
 for _cle in MODELES_RESEAUX:
     MODELES_INFERENCE.append(_cle)
+
+# tous les modeles de la demo Streamlit (les six evalues + le LSTM seul), dans l'ordre d'affichage
+MODELES_DEMO = []
+for _cle in MODELES_ARBRES:
+    MODELES_DEMO.append(_cle)
+for _cle in MODELES_RESEAUX_DEMO:
+    MODELES_DEMO.append(_cle)
 
 # dossier des modeles entraines (fichiers ignores par git) ; une variable d'environnement peut le remplacer
 # (utile aux tests automatiques, qui ecrivent des modeles legers dans un dossier temporaire)
@@ -126,6 +168,36 @@ TAILLE_LOT_RESEAU = 64
 # les tests automatiques qui prouvent l'absence de triche (noms affiches par l'application)
 TEST_EGALITE_PRECALCULE = "tests/test_anti_triche.py::test_direct_egal_precalcule"
 TEST_CYCLES_FUTURS = "tests/test_anti_triche.py::test_cycles_futurs_sans_effet"
+
+# Preuve anti-triche (`preuve_anti_triche`) : la MEME fonction sert a la demo (bouton "Saboter les vols futurs") et
+# au test TEST_CYCLES_FUTURS : ce que le jury voit a l'ecran est exactement ce que le test verifie.
+# colonnes sabotees : les 3 reglages et les 21 capteurs (unit_number et time_cycles restent intacts, sinon on ne
+# saurait plus quel vol est "le futur")
+COLONNES_SABOTEES = []
+for _colonne in COLUMNS:  # ordre du fichier brut (src/preprocessing.py)
+    if _colonne.startswith("op_setting_") or _colonne.startswith("sensor_"):
+        COLONNES_SABOTEES.append(_colonne)
+# premier sabotage : les vols futurs multiplies par 1000 (un modele qui les lirait changerait completement d'avis)
+FACTEUR_SABOTAGE = 1000.0
+# les deux sabotages, dans l'ordre d'affichage : "x1000" (multiplies par FACTEUR_SABOTAGE) et "efface" (NaN)
+MODES_SABOTAGE = ["x1000", "efface"]
+# ecart maximal admis entre la prediction en direct et le fichier precalcule (en cycles ; voir TAILLE_LOT_RESEAU)
+TOLERANCE_PRECALCULE = 1e-4
+
+# capteur trace par le graphique de la preuve : le premier de cette liste qui est garde par la preparation du
+# sous-jeu (un capteur constant, retire par la Phase 1, ne montrerait rien). sensor_11 (pression en sortie du
+# compresseur haute pression) monte nettement avec l'usure sur FD001 (docs/01_eda_preparation.md, figure du lissage)
+CAPTEURS_PREUVE_PREFERES = ["sensor_11", "sensor_4", "sensor_15", "sensor_7", "sensor_12", "sensor_2", "sensor_3"]
+# nom affiche des capteurs de la liste ci-dessus (grandeurs physiques de Saxena et al. 2008, tableau 2)
+LIBELLES_CAPTEURS = {
+    "sensor_2": "température en sortie du compresseur basse pression",
+    "sensor_3": "température en sortie du compresseur haute pression",
+    "sensor_4": "température en sortie de la turbine basse pression",
+    "sensor_7": "pression totale en sortie du compresseur haute pression",
+    "sensor_11": "pression statique en sortie du compresseur haute pression",
+    "sensor_12": "rapport débit de carburant / pression",
+    "sensor_15": "taux de dilution du moteur",
+}
 
 # cache du module "script des arbres" (charge une seule fois)
 _MODULE_SCRIPT_ARBRES = None
@@ -248,38 +320,79 @@ def chemin_artefact_arbres(sous_jeu, modele, dossier=None):
     return os.path.join(dossier_modeles(dossier), f"{sous_jeu}__{modele}.joblib")
 
 
+def type_reseau(modele):
+    """
+    Type de reseau (architecture) reellement charge pour une cle de reseau de la demo (voir RESEAUX_DEMO).
+
+    Exemple : "lstm" -> "lstm", "lstm_1_reseau" -> "lstm", "cnn1d" -> "cnn1d".
+
+    Parameters
+    ----------
+    modele : str
+        Une cle de RESEAUX_DEMO.
+
+    Returns
+    -------
+    str
+        "lstm" ou "cnn1d" : le type de src/deep_learning.py, le nom des fichiers de poids et la cle de la
+        configuration dans src/optimisation_reseaux.py (CONFIGS_RESEAUX_RETENUES).
+
+    Raises
+    ------
+    ValueError
+        Si la cle n'est pas un reseau de la demo.
+    """
+    if modele not in RESEAUX_DEMO:
+        raise ValueError(f"Réseau inconnu de la démo : {modele!r} (possibles : {', '.join(RESEAUX_DEMO)}).")
+    return RESEAUX_DEMO[modele]["type_reseau"]
+
+
 def graines_reseau(sous_jeu, modele):
     """
-    Graines des reseaux moyennes par la demo : les 5 du LSTM retenu (ENSEMBLES_RETENUS), la graine 42 du CNN.
+    Graines des reseaux moyennes par la demo (RESEAUX_DEMO) : les 5 du LSTM retenu (ENSEMBLES_RETENUS), la graine
+    42 du LSTM seul, la graine 42 du CNN.
 
     Parameters
     ----------
     sous_jeu : str
         "FD001" a "FD004".
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d").
 
     Returns
     -------
     list de int
         Les graines.
+
+    Raises
+    ------
+    ValueError
+        Si la cle n'est pas un reseau de la demo.
     """
-    if modele == "lstm" and sous_jeu in ENSEMBLES_RETENUS:
+    type_reseau(modele)  # leve ValueError si la cle est inconnue
+    graines = RESEAUX_DEMO[modele]["graines"]
+    if graines is not None:
+        return list(graines)  # graines ecrites dans RESEAUX_DEMO (LSTM seul, CNN 1D)
+    # graines None : l'ensemble retenu au notebook 04h pour ce sous-jeu
+    if sous_jeu in ENSEMBLES_RETENUS:
         return list(ENSEMBLES_RETENUS[sous_jeu]["graines"])
-    return list(GRAINES_CNN_DEMO)
+    return list(GRAINES_CNN_DEMO)  # sous-jeu sans ensemble retenu : la graine 42 seule (comportement d'avant)
 
 
 def chemins_poids_reseau(sous_jeu, modele, dossier=None):
     """
-    Chemins des poids d'un reseau de la demo : <dossier des modeles>/04h/<SOUS_JEU>__<modele>_g<graine>.pt,
+    Chemins des poids d'un reseau de la demo : <dossier des modeles>/04h/<SOUS_JEU>__<type_reseau>_g<graine>.pt,
     un fichier par graine (src.deep_learning.sauvegarder_modele, scripts/sauvegarder_poids_04h.py).
+
+    Le nom du fichier porte le TYPE de reseau, pas la cle de la demo : "lstm_1_reseau" lit
+    FD001__lstm_g42.pt, le meme fichier que la graine 42 de l'ensemble "lstm".
 
     Parameters
     ----------
     sous_jeu : str
         "FD001" a "FD004".
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d").
     dossier : str ou None, optionnel
         Dossier des modeles (None : `dossier_modeles()`).
 
@@ -288,9 +401,11 @@ def chemins_poids_reseau(sous_jeu, modele, dossier=None):
     list de str
         Les chemins des fichiers .pt.
     """
+    architecture = type_reseau(modele)  # "lstm" ou "cnn1d" : c'est lui qui nomme les fichiers de poids
     chemins = []
-    for graine in graines_reseau(sous_jeu, modele):
-        chemins.append(os.path.join(dossier_modeles(dossier), SOUS_DOSSIER_RESEAUX, f"{sous_jeu}__{modele}_g{graine}.pt"))
+    for graine in graines_reseau(sous_jeu, modele):  # un fichier par graine
+        nom_fichier = f"{sous_jeu}__{architecture}_g{graine}.pt"
+        chemins.append(os.path.join(dossier_modeles(dossier), SOUS_DOSSIER_RESEAUX, nom_fichier))
     return chemins
 
 
@@ -830,7 +945,8 @@ def obtenir_reseau(contexte, modele, dossier=None):
     contexte : dict
         Le contexte de preparation (complet ou leger).
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d") ; les fichiers lus sont ceux de
+        `chemins_poids_reseau` (nommes d'apres le type de reseau).
     dossier : str ou None, optionnel
         Dossier des modeles.
 
@@ -941,7 +1057,8 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     sous_jeu : str
         "FD001" a "FD004".
     modeles : list de str ou None, optionnel
-        Les modeles voulus (None : MODELES_INFERENCE, les trois).
+        Les modeles voulus, parmi MODELES_DEMO (None : MODELES_INFERENCE, les six modeles evalues ; la demo
+        Streamlit demande MODELES_DEMO, qui ajoute le LSTM seul "lstm_1_reseau").
     dossier : str ou None, optionnel
         Dossier des modeles (None : `dossier_modeles()`, models/ par defaut).
     entrainer_si_absent : bool, optionnel
@@ -973,7 +1090,7 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     indisponibles = {}
     messages = []
     for modele in modeles:
-        if modele not in MODELES_INFERENCE:
+        if modele not in MODELES_DEMO:  # les six modeles evalues et le LSTM seul de la demo
             indisponibles[modele] = "modèle inconnu de l'inférence en direct"
             continue
         try:
@@ -1006,6 +1123,11 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
                     entree["description"] = (f"{nom_modele(modele)}, moyenne de {len(reseau['modeles'])} réseaux "
                                              f"(graines {graines[0]} à {graines[-1]}), fenêtre de "
                                              f"{reseau['longueur_fenetre']} cycles")
+                if modele in MODELES_RESEAUX_COMPARAISON:
+                    # le LSTM seul : on dit quelle graine de l'ensemble il reprend (rien n'est reentraine)
+                    graines = graines_reseau(sous_jeu, modele)
+                    entree["description"] = (f"{nom_modele(modele)}, graine {graines[0]} (un des réseaux de "
+                                             f"l'ensemble), fenêtre de {reseau['longueur_fenetre']} cycles")
                 entree["colonnes_entree"] = reseau["colonnes_entree"]
                 entree["longueur_fenetre"] = reseau["longueur_fenetre"]
                 entree["ecart_initial"] = reseau["ecart_initial"]
@@ -1529,17 +1651,9 @@ def ecarts_aux_predictions_precalculees(inference, moteur, cycles, mesures=None,
     if modeles is None:
         modeles = list(inference["modeles"].keys())
 
-    # fichiers precalcules : une serie (moteur, cycle) -> RUL predite par modele
-    references = {}
-    absents = {}
-    for modele in modeles:
-        try:
-            df, _ = lire_predictions(sous_jeu, modele, dossier_predictions)
-        except (FileNotFoundError, ValueError) as erreur:
-            absents[modele] = f"fichier précalculé absent ou invalide ({erreur})"
-            continue
-        lignes_moteur = df[df["unit_number"] == int(moteur)]
-        references[modele] = lignes_moteur.set_index("time_cycles")["rul_predite"]
+    # fichiers precalcules : une serie (moteur, cycle) -> RUL predite par modele (meme lecture que la preuve
+    # affichee par la demo, `preuve_anti_triche`)
+    references, absents = predictions_precalculees_moteur(sous_jeu, moteur, modeles, dossier_predictions)
 
     lignes = []
     for cycle in cycles:
@@ -1559,6 +1673,259 @@ def ecarts_aux_predictions_precalculees(inference, moteur, cycles, mesures=None,
             ligne["ecart_absolu"] = abs(ligne["rul_directe"] - ligne["rul_precalculee"])
             lignes.append(ligne)
     return pd.DataFrame(lignes, columns=["modele", "time_cycles", "rul_directe", "rul_precalculee", "ecart_absolu"]), absents
+
+
+# ---------------------------------------------------------------------------------------------------
+# Preuve en direct que la demo ne triche pas (bouton de la page "Tester un moteur" ET tests/test_anti_triche.py)
+# ---------------------------------------------------------------------------------------------------
+
+def predictions_precalculees_moteur(sous_jeu, moteur, modeles, dossier_predictions=None):
+    """
+    Lit, pour un moteur test, la RUL predite a l'avance par chaque modele (fichiers sorties/predictions/).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    moteur : int
+        Le numero du moteur test.
+    modeles : list de str
+        Les modeles.
+    dossier_predictions : str ou None, optionnel
+        Dossier des fichiers precalcules (None : celui du contrat).
+
+    Returns
+    -------
+    (dict, dict)
+        modele -> serie pandas (index "time_cycles", valeur : RUL predite a l'avance), et les modeles sans
+        fichier precalcule lisible (modele -> raison).
+    """
+    references = {}
+    absents = {}
+    for modele in modeles:
+        # fichier <SOUS_JEU>__<modele>.csv.gz : absent ou invalide -> raison notee, jamais d'erreur bloquante
+        try:
+            df, _ = lire_predictions(sous_jeu, modele, dossier_predictions)
+        except (FileNotFoundError, ValueError) as erreur:
+            absents[modele] = f"fichier précalculé absent ou invalide ({erreur})"
+            continue
+        # les lignes de ce moteur seulement, rangees par cycle
+        lignes_moteur = df[df["unit_number"] == int(moteur)]
+        references[modele] = lignes_moteur.set_index("time_cycles")["rul_predite"]
+    return references, absents
+
+
+def saboter_futur(mesures, cycle, mode):
+    """
+    Copie des mesures dont les vols APRES le cycle t sont sabotes ; les vols 1..t restent intacts.
+
+    Exemple : t = 50, mode "x1000" -> les capteurs et reglages des vols 51, 52, ... sont multiplies par 1000 ;
+    mode "efface" -> ils sont remplaces par NaN (valeur manquante). Les colonnes sabotees sont COLONNES_SABOTEES.
+
+    Parameters
+    ----------
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur (colonnes de src/preprocessing.COLUMNS).
+    cycle : int
+        Le cycle t ("maintenant") : les vols de numero > t sont sabotes.
+    mode : str
+        "x1000" ou "efface" (MODES_SABOTAGE).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Une copie sabotee (les mesures d'origine ne sont pas modifiees).
+
+    Raises
+    ------
+    ValueError
+        Si le mode est inconnu.
+    """
+    if mode not in MODES_SABOTAGE:
+        raise ValueError(f"Sabotage inconnu : {mode!r} (attendu : {MODES_SABOTAGE}).")
+
+    # copie : les vraies mesures restent intactes pour la prediction de reference
+    sabotees = mesures.copy()
+    # colonnes de mesure en reels : certains capteurs sont des entiers dans le fichier brut, et un entier ne peut
+    # pas recevoir de NaN (la valeur des vols 1..t ne change pas : 392 devient 392.0)
+    for colonne in COLONNES_SABOTEES:
+        sabotees[colonne] = sabotees[colonne].astype(float)
+
+    # les vols du futur : numero de cycle strictement plus grand que t
+    masque_futur = sabotees["time_cycles"] > int(cycle)
+    if mode == "x1000":
+        # futur multiplie par 1000 : un modele qui lirait le futur changerait completement d'avis
+        sabotees.loc[masque_futur, COLONNES_SABOTEES] = sabotees.loc[masque_futur, COLONNES_SABOTEES] * FACTEUR_SABOTAGE
+    else:
+        # futur efface : la preparation refuserait des NaN si elle les recevait
+        sabotees.loc[masque_futur, COLONNES_SABOTEES] = np.nan
+    return sabotees
+
+
+def choisir_capteur_preuve(inference, mesures):
+    """
+    Le capteur trace par le graphique de la preuve : un capteur garde par la preparation, et qui varie.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `charger_modeles` (cle "contexte" : capteurs gardes apres retrait des capteurs constants).
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur.
+
+    Returns
+    -------
+    str
+        Le nom de colonne du capteur (ex. "sensor_11").
+    """
+    capteurs_gardes = inference["contexte"]["capteurs"]
+
+    # candidats : d'abord les capteurs preferes (CAPTEURS_PREUVE_PREFERES), puis les autres capteurs gardes
+    candidats = []
+    for capteur in CAPTEURS_PREUVE_PREFERES:
+        if capteur in capteurs_gardes:
+            candidats.append(capteur)
+    for capteur in capteurs_gardes:
+        if capteur not in candidats:
+            candidats.append(capteur)
+
+    # le premier candidat qui prend au moins deux valeurs sur ce moteur (sinon la courbe serait plate)
+    for capteur in candidats:
+        if mesures[capteur].nunique() > 1:
+            return capteur
+    if len(candidats) > 0:
+        return candidats[0]
+    return CAPTEURS_PREUVE_PREFERES[0]
+
+
+def preuve_anti_triche(inference, mesures, cycle, moteur=None, modeles=None, dossier_predictions=None):
+    """
+    Preuve en direct, au cycle t : le modele ne lit pas le futur, et le calcul en direct = le fichier precalcule.
+
+    C'est la fonction appelee par le bouton "Saboter les vols futurs" de la demo ET par le test
+    `test_cycles_futurs_sans_effet` (tests/test_anti_triche.py) : l'ecran montre exactement ce que le test verifie.
+
+    Pour chaque modele, quatre predictions au cycle t :
+    1. "rul_normale" : avec les vraies mesures (meme calcul que la page, `predire_au_cycle`) ;
+    2. "rul_futur_x1000" : avec les mesures des vols > t multipliees par 1000 (`saboter_futur`) ;
+    3. "rul_futur_efface" : avec les mesures des vols > t effacees (NaN) ;
+    4. "rul_precalculee" : la valeur du fichier sorties/predictions/<SOUS_JEU>__<modele>.csv.gz pour ce moteur
+       et ce cycle (seulement pour un moteur du jeu de test : un fichier importe n'a pas de fichier precalcule).
+    Verdicts : 2 et 3 doivent etre EXACTEMENT egales a 1 (au dernier chiffre pres) ; 4 a TOLERANCE_PRECALCULE pres.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `charger_modeles`.
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur (cycles 1..n).
+    cycle : int
+        Le cycle t ("maintenant").
+    moteur : int ou None, optionnel
+        Le numero du moteur dans test_FD00X.txt ; None pour un fichier importe (pas de comparaison au fichier
+        precalcule : un numero de moteur importe ne designe pas un moteur test).
+    modeles : list de str ou None, optionnel
+        Les modeles (None : tous les modeles disponibles).
+    dossier_predictions : str ou None, optionnel
+        Dossier des fichiers precalcules (None : celui du contrat).
+
+    Returns
+    -------
+    dict
+        "cycle" (t), "dernier_cycle" (n), "a_un_futur" (Vrai si t < n : il y a des vols a saboter),
+        "nb_cycles_recus" (cycles transmis aux modeles, = t), "mesures_x1000" et "mesures_effacees" (les mesures
+        sabotees, pour le graphique), "tableau" (DataFrame, une ligne par modele : modele, rul_normale,
+        rul_futur_x1000, rul_futur_efface, rul_precalculee, ecart_x1000, ecart_efface, ecart_precalcule,
+        identique_x1000, identique_efface, egal_precalcule), "precalcule_absent" (modele -> raison),
+        "verdict_futur" (bool : tous identiques), "verdict_precalcule" (bool, ou None si aucune comparaison).
+    """
+    cycle = int(cycle)
+    if modeles is None:
+        modeles = list(inference["modeles"].keys())
+    dernier_cycle = int(mesures["time_cycles"].max())
+
+    # 1. prediction de reference : les vraies mesures
+    normale = predire_au_cycle(inference, mesures, cycle, modeles)
+
+    # 2. futur multiplie par 1000
+    mesures_x1000 = saboter_futur(mesures, cycle, "x1000")
+    avec_x1000 = predire_au_cycle(inference, mesures_x1000, cycle, modeles)
+
+    # 3. futur efface
+    mesures_effacees = saboter_futur(mesures, cycle, "efface")
+    avec_effacees = predire_au_cycle(inference, mesures_effacees, cycle, modeles)
+
+    # 4. fichier precalcule : seulement pour un moteur du jeu de test
+    references = {}
+    absents = {}
+    if moteur is None:
+        for modele in modeles:
+            absents[modele] = "fichier importé : aucune prédiction calculée à l'avance pour ce moteur"
+    else:
+        references, absents = predictions_precalculees_moteur(inference["sous_jeu"], moteur, modeles,
+                                                              dossier_predictions)
+
+    # 5. une ligne par modele : les quatre predictions, les ecarts et les verdicts
+    lignes = []
+    for modele in modeles:
+        rul_normale = float(normale["predictions"][modele])
+        rul_x1000 = float(avec_x1000["predictions"][modele])
+        rul_efface = float(avec_effacees["predictions"][modele])
+
+        ligne = {}
+        ligne["modele"] = modele
+        ligne["rul_normale"] = rul_normale
+        ligne["rul_futur_x1000"] = rul_x1000
+        ligne["rul_futur_efface"] = rul_efface
+        ligne["ecart_x1000"] = abs(rul_x1000 - rul_normale)
+        ligne["ecart_efface"] = abs(rul_efface - rul_normale)
+        # egalite STRICTE : le futur ne doit rien changer, pas meme le dernier chiffre
+        ligne["identique_x1000"] = bool(rul_x1000 == rul_normale)
+        ligne["identique_efface"] = bool(rul_efface == rul_normale)
+
+        # comparaison au fichier precalcule (valeur manquante si le fichier ou le cycle manque)
+        ligne["rul_precalculee"] = np.nan
+        ligne["ecart_precalcule"] = np.nan
+        ligne["egal_precalcule"] = None
+        if modele in references:
+            serie = references[modele]
+            if cycle in serie.index:
+                rul_precalculee = float(serie.loc[cycle])
+                ligne["rul_precalculee"] = rul_precalculee
+                ligne["ecart_precalcule"] = abs(rul_normale - rul_precalculee)
+                ligne["egal_precalcule"] = bool(ligne["ecart_precalcule"] <= TOLERANCE_PRECALCULE)
+            else:
+                absents[modele] = f"moteur ou cycle {cycle} absent du fichier précalculé"
+        lignes.append(ligne)
+
+    colonnes = ["modele", "rul_normale", "rul_futur_x1000", "rul_futur_efface", "rul_precalculee", "ecart_x1000",
+                "ecart_efface", "ecart_precalcule", "identique_x1000", "identique_efface", "egal_precalcule"]
+    tableau = pd.DataFrame(lignes, columns=colonnes)
+
+    # verdicts d'ensemble : la preuve du futur vaut pour TOUS les modeles ; celle du fichier, pour ceux compares
+    verdict_futur = True
+    verdict_precalcule = None
+    for ligne in lignes:
+        if not ligne["identique_x1000"] or not ligne["identique_efface"]:
+            verdict_futur = False
+        if ligne["egal_precalcule"] is not None:
+            if verdict_precalcule is None:
+                verdict_precalcule = True
+            if not ligne["egal_precalcule"]:
+                verdict_precalcule = False
+
+    resultat = {}
+    resultat["cycle"] = cycle
+    resultat["dernier_cycle"] = dernier_cycle
+    resultat["a_un_futur"] = bool(cycle < dernier_cycle)
+    resultat["nb_cycles_recus"] = int(normale["nb_cycles_recus"])
+    resultat["mesures_x1000"] = mesures_x1000
+    resultat["mesures_effacees"] = mesures_effacees
+    resultat["tableau"] = tableau
+    resultat["precalcule_absent"] = absents
+    resultat["verdict_futur"] = verdict_futur
+    resultat["verdict_precalcule"] = verdict_precalcule
+    return resultat
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1595,13 +1962,14 @@ def construire_artefacts(sous_jeux=None, forcer=False):
             artefact, message = obtenir_modele_arbres(contexte, modele, None, True, True, forcer)  # models/
             if message != "":
                 print(f"  {sous_jeu} : {message}", flush=True)
-        inference = charger_modeles(sous_jeu, entrainer_si_absent=False)
+        # tous les modeles de la demo (le LSTM seul compris) : chacun est compare a son fichier precalcule
+        inference = charger_modeles(sous_jeu, modeles=MODELES_DEMO, entrainer_si_absent=False)
         moteur = lister_moteurs_test(sous_jeu)[0]
         mesures = mesures_moteur_test(sous_jeu, moteur)["mesures"]
         dernier = int(mesures["time_cycles"].max())
         ecarts, absents = ecarts_aux_predictions_precalculees(inference, moteur, [1, (dernier + 1) // 2, dernier],
                                                                mesures=mesures)
-        for modele in MODELES_INFERENCE:
+        for modele in MODELES_DEMO:
             ligne = {}
             ligne["sous_jeu"] = sous_jeu
             ligne["modele"] = modele

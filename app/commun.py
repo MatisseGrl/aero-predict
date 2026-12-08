@@ -174,7 +174,8 @@ def _modeles_inference_en_cache(sous_jeu, dossier, signatures):
     """
     from src import inference as inf  # import ici : seule cette page charge PyTorch
 
-    return inf.charger_modeles(sous_jeu, dossier=dossier)
+    # tous les modeles de la demo : les six evalues et le LSTM seul ("lstm_1_reseau"), pour comparer 1 et 5 LSTM
+    return inf.charger_modeles(sous_jeu, modeles=inf.MODELES_DEMO, dossier=dossier)
 
 
 def modeles_inference(sous_jeu):
@@ -197,7 +198,7 @@ def modeles_inference(sous_jeu):
     signatures = []
     for modele in inf.MODELES_ARBRES:
         signatures.append(dd.signature_fichier(inf.chemin_artefact_arbres(sous_jeu, modele, dossier)))
-    for modele in inf.MODELES_RESEAUX:
+    for modele in inf.MODELES_RESEAUX_DEMO:  # les reseaux de la demo, LSTM seul compris
         for chemin in inf.chemins_poids_reseau(sous_jeu, modele, dossier):  # un fichier par graine
             signatures.append(dd.signature_fichier(chemin))
     return _modeles_inference_en_cache(sous_jeu, dossier, tuple(signatures))

@@ -4,15 +4,16 @@ Preuves essentielles que le prototype ne triche pas. Lancement, depuis la racine
 (a) `test_direct_egal_precalcule` : au cycle t, la prediction calculee EN DIRECT a partir des seules mesures 1..t
     est egale (a 1e-4 cycle pres) a la prediction precalculee de sorties/predictions/<SOUS_JEU>__<modele>.csv.gz ;
 (b) `test_cycles_futurs_sans_effet` : remplacer les mesures des cycles > t par n'importe quoi ne change pas la
-    prediction au cycle t (le modele ne lit jamais le futur) ;
+    prediction au cycle t (le modele ne lit jamais le futur). Il appelle `src.inference.preuve_anti_triche`, la
+    fonction du bouton "Saboter les vols futurs" de la demo : l'ecran montre exactement ce que le test verifie ;
 (c) `test_fenetres_sans_autre_moteur_ni_futur` : chaque fenetre du LSTM / CNN 1D ne contient que des cycles <= t
     du moteur de la ligne ;
 (d) `test_preparation_apprise_sur_le_train` : scalers min-max et K-Means des regimes appris sur le train seulement ;
 (e) `test_ecart_etat_initial_causal_et_par_moteur` : la variable "ecart a l'etat initial" (option ecart_initial,
     notebook 04e) au cycle t ne depend ni des cycles > t ni des autres moteurs.
 
-(a) et (b) portent sur les six modeles de la demo (reference naive, Random Forest, XGBoost, LightGBM, LSTM,
-CNN 1D) et utilisent les vrais modeles de models/ : un modele dont les fichiers n'ont pas encore ete generes
+(a) et (b) portent sur tous les modeles de la demo (reference naive, Random Forest, XGBoost, LightGBM, LSTM a 5
+reseaux, LSTM a 1 reseau, CNN 1D : src.inference.MODELES_DEMO) et utilisent les vrais modeles de models/ : un modele dont les fichiers n'ont pas encore ete generes
 (python scripts/preparer_demo.py) est saute, avec la raison. Rien n'est ecrit sur le disque. Pour tenir en moins
 d'une minute, (a) compare un echantillon fixe : deux moteurs test par sous-jeu et cinq cycles par moteur.
 """
@@ -43,16 +44,18 @@ from src.sous_jeux import (  # noqa: E402
     preparer_sous_jeu,
 )
 
-TOLERANCE_EGALITE = 1e-4  # cycles : ecart maximal admis entre inference en direct et fichier precalcule
+# cycles : ecart maximal admis entre inference en direct et fichier precalcule (1e-4, la meme valeur que la demo)
+TOLERANCE_EGALITE = inf.TOLERANCE_PRECALCULE
 COMMANDE_PREPARATION = "python scripts/preparer_demo.py"
 
 # l'objet d'inference du DERNIER sous-jeu charge : un seul a la fois en memoire (une Random Forest pese lourd)
 _INFERENCE_COURANTE = {}
 
-# les cas de (a), sous-jeu par sous-jeu : les six modeles d'un sous-jeu sont testes a la suite (un chargement)
+# les cas de (a), sous-jeu par sous-jeu : les modeles de la demo (MODELES_DEMO, le LSTM seul compris) d'un
+# sous-jeu sont testes a la suite (un chargement)
 CAS_DIRECT = []
 for _sous_jeu in SOUS_JEUX:
-    for _modele in inf.MODELES_INFERENCE:
+    for _modele in inf.MODELES_DEMO:
         CAS_DIRECT.append((_sous_jeu, _modele))
 
 
@@ -76,41 +79,97 @@ def inference_reelle(sous_jeu):
     if _INFERENCE_COURANTE.get("sous_jeu") != sous_jeu:
         _INFERENCE_COURANTE.clear()  # libere les modeles du sous-jeu precedent
         _INFERENCE_COURANTE["sous_jeu"] = sous_jeu
-        _INFERENCE_COURANTE["inference"] = inf.charger_modeles(sous_jeu, entrainer_si_absent=True, sauvegarder=False)
+        # tous les modeles de la demo (MODELES_DEMO), comme l'application Streamlit
+        _INFERENCE_COURANTE["inference"] = inf.charger_modeles(sous_jeu, modeles=inf.MODELES_DEMO,
+                                                               entrainer_si_absent=True, sauvegarder=False)
     return _INFERENCE_COURANTE["inference"]
 
 
+def test_lstm_1_reseau_reprend_la_graine_42():
+    """Le LSTM seul de la demo lit le fichier de poids de la graine 42 de l'ensemble (aucun fichier a part)."""
+    for sous_jeu in SOUS_JEUX:
+        chemins_seul = inf.chemins_poids_reseau(sous_jeu, "lstm_1_reseau")
+        chemins_ensemble = inf.chemins_poids_reseau(sous_jeu, "lstm")
+        # un seul fichier : models/04h/<SOUS_JEU>__lstm_g42.pt, qui est aussi le premier membre de l'ensemble
+        assert len(chemins_seul) == 1
+        assert os.path.basename(chemins_seul[0]) == f"{sous_jeu}__lstm_g42.pt"
+        assert chemins_seul[0] in chemins_ensemble
+        # meme architecture que l'ensemble ; le CNN 1D et l'ensemble gardent leurs fichiers d'avant
+        assert inf.type_reseau("lstm_1_reseau") == "lstm"
+        assert os.path.basename(inf.chemins_poids_reseau(sous_jeu, "cnn1d")[0]) == f"{sous_jeu}__cnn1d_g42.pt"
+        assert len(chemins_ensemble) == 5
+
+
 def test_cycles_futurs_sans_effet():
-    """(b) Mesures des cycles > t multipliees par 1000 ou effacees (NaN) : predictions au cycle t identiques."""
+    """
+    (b) Mesures des cycles > t multipliees par 1000 ou effacees (NaN) : predictions au cycle t identiques.
+
+    Le test appelle `inf.preuve_anti_triche`, la fonction du bouton "Saboter les vols futurs" de la demo : ce que
+    le jury voit a l'ecran est exactement ce qui est verifie ici.
+    """
     inference = inference_reelle("FD001")
     moteur = inf.mesures_moteur_test("FD001", 1)
     mesures = moteur["mesures"]
 
-    # les colonnes de mesure : 3 reglages et 21 capteurs (unit_number et time_cycles restent intacts)
+    # les colonnes sabotees sont bien les 3 reglages et les 21 capteurs (unit_number et time_cycles restent intacts)
     colonnes_mesures = []
     for colonne in COLUMNS:
         if colonne.startswith("sensor_") or colonne.startswith("op_setting_"):
             colonnes_mesures.append(colonne)
+    assert inf.COLONNES_SABOTEES == colonnes_mesures
 
     for cycle in [1, 15, 31, moteur["nb_cycles"] - 1]:
-        reference = inf.predire_au_cycle(inference, mesures, cycle)
+        preuve = inf.preuve_anti_triche(inference, mesures, cycle, moteur=1)
 
-        # futur multiplie par 1000 : un modele qui lirait le futur changerait completement d'avis
-        absurdes = mesures.copy()
-        masque_futur = absurdes["time_cycles"] > cycle
-        absurdes.loc[masque_futur, colonnes_mesures] = absurdes.loc[masque_futur, colonnes_mesures] * 1000.0
-        avec_absurdes = inf.predire_au_cycle(inference, absurdes, cycle)
+        # le sabotage a vraiment eu lieu : futur x 1000 ou efface, passe (cycles 1..t) intact
+        masque_futur = mesures["time_cycles"] > cycle
+        masque_passe = mesures["time_cycles"] <= cycle
+        futur_vrai = mesures.loc[masque_futur, colonnes_mesures].to_numpy(dtype=float)
+        futur_x1000 = preuve["mesures_x1000"].loc[masque_futur, colonnes_mesures].to_numpy(dtype=float)
+        futur_efface = preuve["mesures_effacees"].loc[masque_futur, colonnes_mesures].to_numpy(dtype=float)
+        assert np.array_equal(futur_x1000, futur_vrai * 1000.0)
+        assert np.all(np.isnan(futur_efface))
+        passe_vrai = mesures.loc[masque_passe, colonnes_mesures].to_numpy(dtype=float)
+        for sabotees in [preuve["mesures_x1000"], preuve["mesures_effacees"]]:
+            assert np.array_equal(sabotees.loc[masque_passe, colonnes_mesures].to_numpy(dtype=float), passe_vrai)
 
-        # futur efface (NaN) : la preparation refuserait des NaN si elle les recevait
-        effacees = mesures.copy()
-        effacees.loc[effacees["time_cycles"] > cycle, colonnes_mesures] = np.nan
-        avec_effacees = inf.predire_au_cycle(inference, effacees, cycle)
+        assert preuve["nb_cycles_recus"] == cycle  # seuls les cycles 1..t ont ete transmis
+        tableau = preuve["tableau"]
+        assert len(tableau) > 0
+        for position in range(len(tableau)):
+            ligne = tableau.iloc[position]
+            # egalite STRICTE (meme assertion qu'avant la mise en commun avec la demo)
+            assert ligne["rul_futur_x1000"] == ligne["rul_normale"], ligne["modele"]
+            assert ligne["rul_futur_efface"] == ligne["rul_normale"], ligne["modele"]
+            # le fichier precalcule, quand il existe : meme tolerance que test_direct_egal_precalcule
+            if ligne["egal_precalcule"] is not None:
+                assert ligne["ecart_precalcule"] <= TOLERANCE_EGALITE, ligne["modele"]
+        # les verdicts affiches par la demo disent la meme chose que les assertions ci-dessus
+        assert preuve["verdict_futur"] is True
+        assert preuve["verdict_precalcule"] in [True, None]
 
-        assert reference["nb_cycles_recus"] == cycle  # seuls les cycles 1..t ont ete transmis
-        assert len(reference["predictions"]) > 0
-        for modele in reference["predictions"]:
-            assert avec_absurdes["predictions"][modele] == reference["predictions"][modele]
-            assert avec_effacees["predictions"][modele] == reference["predictions"][modele]
+
+def test_preuve_moteur_importe_et_dernier_cycle():
+    """Preuve de la demo : un fichier importe (moteur=None) n'est jamais compare a un fichier precalcule ;
+    au dernier cycle, il n'y a aucun vol futur a saboter (et les predictions restent identiques)."""
+    inference = inference_reelle("FD001")
+    moteur = inf.mesures_moteur_test("FD001", 1)
+    mesures = moteur["mesures"]
+    dernier = moteur["nb_cycles"]
+
+    # fichier importe : aucune valeur precalculee, une raison par modele, verdict "pas de comparaison"
+    preuve = inf.preuve_anti_triche(inference, mesures, 20, moteur=None, modeles=["xgboost_phase3"])
+    assert preuve["verdict_precalcule"] is None
+    assert preuve["tableau"]["egal_precalcule"].iloc[0] is None
+    assert "xgboost_phase3" in preuve["precalcule_absent"]
+    assert preuve["a_un_futur"] is True
+
+    # dernier cycle : rien a saboter, mesures sabotees = vraies mesures
+    preuve = inf.preuve_anti_triche(inference, mesures, dernier, moteur=1, modeles=["xgboost_phase3"])
+    assert preuve["a_un_futur"] is False
+    assert np.array_equal(preuve["mesures_x1000"][inf.COLONNES_SABOTEES].to_numpy(dtype=float),
+                          mesures[inf.COLONNES_SABOTEES].to_numpy(dtype=float))
+    assert preuve["verdict_futur"] is True
 
 
 @pytest.mark.parametrize("sous_jeu, modele", CAS_DIRECT)

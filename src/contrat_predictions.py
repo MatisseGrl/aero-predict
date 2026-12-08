@@ -58,13 +58,18 @@ VERSION_CONTRAT = 1
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 
 # les modeles connus : cle (utilisee dans les noms de fichiers) -> nom affiche ; l'ordre sert a l'affichage
-# (les quatre modeles du notebook 05, section B, puis les deux reseaux du notebook 03b)
+# (les quatre modeles du notebook 05, section B, puis les reseaux du notebook 04h).
+# "lstm" est la moyenne de 5 LSTM (graines 42 a 46), le modele retenu ; "lstm_1_reseau" est UN seul de ces
+# LSTM (graine 42, memes reglages), ajoute le 2026-11-11 pour comparer « 1 LSTM » et « 5 LSTM » dans la demo
+# (il ne fait pas partie de l'evaluation de la Phase 4, voir src/evaluation_sous_jeu.py). Mis cote a cote,
+# « LSTM » tout court devenait ambigu : le nom affiche de "lstm" precise donc « 5 réseaux » (la cle ne change pas).
 MODELES_CONNUS = {
     "reference_naive": "Référence naïve (moyenne)",
     "random_forest": "Random Forest",
     "xgboost_phase3": "XGBoost",
     "lightgbm": "LightGBM",
-    "lstm": "LSTM",
+    "lstm": "LSTM (5 réseaux)",
+    "lstm_1_reseau": "LSTM (1 réseau)",
     "cnn1d": "CNN 1D",
 }
 

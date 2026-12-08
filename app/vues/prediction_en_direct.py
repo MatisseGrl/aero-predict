@@ -6,12 +6,18 @@ depuis un fichier) ; Lecture fait arriver les cycles un par un ; a chaque nouvea
 la RUL a partir des seules mesures 1..t (`src.inference.predire_au_cycle`) : rien n'est lu dans un fichier de
 predictions. La RUL vraie reste cachee jusqu'au bouton "Reveler la vraie RUL".
 
+Sous la courbe, la section "Preuve en direct : le modele ne triche pas" : un clic sur "Saboter les vols futurs"
+multiplie par 1000 puis efface les mesures des vols > t et refait predire chaque modele coche au vol t
+(`src.inference.preuve_anti_triche`, la fonction du test automatique `test_cycles_futurs_sans_effet`) ; graphique
+du capteur saccage, tableau des predictions (identiques) et une phrase de conclusion.
+
 La lecture automatique est un "fragment" Streamlit (`st.fragment(run_every=...)`), relance a intervalle regulier
 sans relancer toute la page (meme mecanique que l'ancienne page de rejeu).
 """
 
 import time
 
+import pandas as pd
 import streamlit as st
 
 from app import commun, figures
@@ -44,6 +50,7 @@ CLE_JETON = "live_jeton"  # compteur : un nouveau numero a chaque nouveau moteur
 CLE_GRAINE = "live_graine_tirage"  # graine du tirage, seulement si un test la fixe (sinon tirage libre)
 CLE_NUMERO = "live_numero"  # liste deroulante du numero de moteur
 CLE_ERREUR_IMPORT = "live_erreur_import"  # message d'erreur du dernier import
+CLE_PREUVE = "live_preuve"  # derniere preuve anti-triche calculee : {"identite": ..., "preuve": ...}, ou absent
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -320,6 +327,231 @@ def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps):
             st.caption(f"{commun.fr(temps['temps_ms'][modele])} ms (+ {commun.fr(temps['temps_preparation_ms'])} ms de préparation)")
 
 
+def texte_verdict(identique, ecart):
+    """
+    Le texte de la colonne "Verdict" du tableau de la preuve, pour un modele.
+
+    Parameters
+    ----------
+    identique : bool
+        Vrai si les deux predictions avec le futur sabote sont exactement egales a la prediction normale.
+    ecart : float
+        Le plus grand ecart (en cycles) entre une prediction sabotee et la prediction normale.
+
+    Returns
+    -------
+    str
+        "✓ identique", ou "✗ différent" suivi de l'ecart.
+    """
+    if identique:
+        return "✓ identique"
+    return f"✗ différent (écart {commun.fr(ecart, 4)})"
+
+
+def texte_precalcule(egal, valeur):
+    """
+    Le texte de la colonne "Calculée à l'avance (fichier)" pour un modele.
+
+    Parameters
+    ----------
+    egal : bool ou None
+        Vrai si la prediction en direct = le fichier (a 1e-4 cycle pres) ; None : pas de fichier a comparer.
+    valeur : float
+        La valeur lue dans le fichier (NaN si absente).
+
+    Returns
+    -------
+    str
+        La valeur et son verdict, ou "—".
+    """
+    if egal is None:
+        return "—"
+    if egal:
+        return f"{commun.fr(valeur, 2)}  ✓ même valeur"
+    return f"{commun.fr(valeur, 2)}  ✗ différente"
+
+
+def colorer_verdict(texte):
+    """
+    Style d'une cellule du tableau de la preuve : vert si elle commence par ✓, rouge si elle contient ✗.
+
+    Parameters
+    ----------
+    texte : str
+        Le texte de la cellule.
+
+    Returns
+    -------
+    str
+        Une regle CSS (couleur et graisse du texte), ou une chaine vide.
+    """
+    if "✗" in str(texte):
+        return f"color: {figures.COULEUR_DANGER}; font-weight: 700"
+    if "✓" in str(texte):
+        return "color: #1B7F3B; font-weight: 600"
+    return ""
+
+
+def tableau_preuve_affiche(preuve):
+    """
+    Le tableau affiche sous le graphique de la preuve : une ligne par modele coche, en francais simple.
+
+    Parameters
+    ----------
+    preuve : dict
+        Le resultat de `src.inference.preuve_anti_triche`.
+
+    Returns
+    -------
+    pandas.io.formats.style.Styler
+        Le tableau, verdicts colores (vert : identique, rouge : different).
+    """
+    tableau = preuve["tableau"]
+    lignes = []
+    for position in range(len(tableau)):
+        ligne = tableau.iloc[position]
+        # verdict du futur : les DEUX sabotages doivent laisser la prediction exactement inchangee
+        identique = bool(ligne["identique_x1000"]) and bool(ligne["identique_efface"])
+        ecart = max(float(ligne["ecart_x1000"]), float(ligne["ecart_efface"]))
+        affichee = {}
+        affichee["Modèle"] = dd.nom_modele(ligne["modele"])
+        affichee["Prédiction normale"] = commun.fr(ligne["rul_normale"], 2)
+        affichee["Futur × 1 000"] = commun.fr(ligne["rul_futur_x1000"], 2)
+        affichee["Futur effacé"] = commun.fr(ligne["rul_futur_efface"], 2)
+        affichee["Verdict"] = texte_verdict(identique, ecart)
+        affichee["Calculée à l'avance (fichier)"] = texte_precalcule(ligne["egal_precalcule"], ligne["rul_precalculee"])
+        lignes.append(affichee)
+    tableau_affiche = pd.DataFrame(lignes)
+    # couleurs des deux colonnes de verdict (Styler pandas, rendu tel quel par st.dataframe)
+    return tableau_affiche.style.map(colorer_verdict, subset=["Verdict", "Calculée à l'avance (fichier)"])
+
+
+def afficher_preuve_en_direct(inference, moteur, cycle, modeles):
+    """
+    Section "Preuve en direct : le modèle ne triche pas" : on sabote les vols futurs, les predictions ne bougent pas.
+
+    Deroule a l'oral : (1) le graphique montre un capteur, les vols 1..t recus par le modele et le trait
+    "maintenant" ; (2) clic sur "Saboter les vols futurs" : `src.inference.preuve_anti_triche` (la fonction du
+    test automatique) multiplie par 1000 puis efface les vols > t et refait predire chaque modele coche au vol t ;
+    (3) le graphique montre le futur saccage, le tableau montre les memes predictions, une phrase conclut.
+
+    Pour ne pas ralentir la lecture animee, rien n'est calcule pendant la lecture (message "mettre en pause") :
+    le calcul n'a lieu qu'au clic. La preuve affichee est oubliee des que le vol, le moteur ou les modeles changent.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `charger_modeles`.
+    moteur : dict
+        Le moteur installe (cles "sous_jeu", "moteur", "mesures", "origine", "jeton", "nb_cycles").
+    cycle : int
+        Le dernier vol recu t.
+    modeles : list de str
+        Les modeles coches.
+
+    Returns
+    -------
+    None
+    """
+    st.subheader("Preuve en direct : le modèle ne triche pas", anchor=False)
+    st.caption("Expérience : on saccage les vols qui n'ont pas encore eu lieu, puis on redemande à chaque modèle "
+               "sa prédiction pour le vol actuel. Un modèle qui lirait l'avenir changerait d'avis.")
+
+    # pendant la lecture : aucun calcul (la page n'est pas redessinee a chaque vol, seule la zone de lecture l'est)
+    if st.session_state.get(CLE_LECTURE, False):
+        st.info("Mettre la lecture en pause pour faire la preuve sur le vol en cours.", icon=":material/pause:")
+        return
+    nb_vols = int(moteur["nb_cycles"])
+    if cycle >= nb_vols:
+        # dernier vol : aucun vol futur, donc rien a saboter (et une preuve vide ne prouverait rien)
+        st.info(
+            f"Vol {cycle} : c'est le dernier vol de ce moteur, il n'y a aucun vol futur à saboter. "
+            "Pour faire la preuve : « Début », puis « Lecture », puis « Pause » en cours de route.",
+            icon=":material/info:",
+        )
+        return
+
+    mesures = moteur["mesures"]
+    capteur = inf.choisir_capteur_preuve(inference, mesures)
+    numero_capteur = capteur.replace("sensor_", "")
+    libelle = inf.LIBELLES_CAPTEURS.get(capteur, "mesure du moteur")
+    titre = f"Capteur {numero_capteur} : {libelle}"
+
+    # la preuve en memoire n'est valable que pour CE moteur, CE vol et CES modeles
+    identite = (moteur["sous_jeu"], moteur["jeton"], int(cycle), tuple(modeles))
+    if st.button("Saboter les vols futurs", icon=":material/bolt:", type="primary", key="live_bouton_preuve",
+                 help=f"Multiplie par 1 000, puis efface, les mesures des vols {cycle + 1} à {nb_vols}, "
+                      f"et refait calculer chaque modèle au vol {cycle}."):
+        # un fichier importe n'est pas un moteur du jeu de test : pas de comparaison au fichier precalcule
+        numero_test = None
+        if moteur["origine"] != "import":
+            numero_test = int(moteur["moteur"])
+        with st.spinner("Sabotage des vols futurs, puis nouveau calcul de chaque modèle…"):
+            preuve = inf.preuve_anti_triche(inference, mesures, cycle, moteur=numero_test, modeles=list(modeles))
+        st.session_state[CLE_PREUVE] = {"identite": identite, "preuve": preuve}
+
+    preuve = None
+    memoire = st.session_state.get(CLE_PREUVE)
+    if memoire is not None and memoire["identite"] == identite:
+        preuve = memoire["preuve"]
+
+    # graphique : avant le clic, les vraies mesures seules ; apres, les trois panneaux (vrai, x 1000, efface)
+    if preuve is None:
+        figure = figures.figure_preuve_sabotage(mesures, capteur, cycle, titre)
+        description = f"{titre} : vols 1 à {cycle} reçus par le modèle, vols suivants pas encore transmis."
+    else:
+        figure = figures.figure_preuve_sabotage(mesures, capteur, cycle, titre, preuve["mesures_x1000"],
+                                                preuve["mesures_effacees"])
+        description = (f"{titre} : vraies mesures, puis vols {cycle + 1} à {nb_vols} multipliés par 1 000, "
+                       f"puis effacés ; les vols 1 à {cycle} ne changent pas.")
+    st.plotly_chart(figure, key="live_graphique_preuve", config=figures.CONFIG_PLOTLY, alt=description)
+    if moteur["sous_jeu"] in ["FD002", "FD004"]:
+        # sous-jeux a 6 regimes : la mesure brute saute d'un regime a l'autre, ce n'est pas un defaut du graphique
+        st.caption("Les sauts de la courbe viennent des 6 régimes de vol (altitude, vitesse) de ce sous-jeu, "
+                   "pas de l'usure.")
+    if preuve is None:
+        return  # pas encore de sabotage : ni tableau, ni conclusion
+
+    # tableau : une ligne par modele coche
+    st.dataframe(tableau_preuve_affiche(preuve), hide_index=True, key="live_tableau_preuve",
+                 alt=f"Prédiction de chaque modèle au vol {cycle}, avec le futur vrai, multiplié par 1 000 et effacé.")
+
+    # conclusion en une phrase, en rouge si une preuve echoue (rien n'est cache)
+    nb_modeles = len(preuve["tableau"])
+    if preuve["verdict_futur"]:
+        if nb_modeles == 1:
+            phrase = "Le modèle donne exactement la même prédiction, que le futur soit vrai, multiplié par 1 000 ou effacé : il ne lit pas l'avenir."
+        else:
+            phrase = (f"Les {nb_modeles} modèles donnent exactement la même prédiction, que le futur soit vrai, "
+                      "multiplié par 1 000 ou effacé : ils ne lisent pas l'avenir.")
+        st.success(phrase, icon=":material/verified:")
+    else:
+        fautifs = []
+        for position in range(nb_modeles):
+            ligne = preuve["tableau"].iloc[position]
+            if not (bool(ligne["identique_x1000"]) and bool(ligne["identique_efface"])):
+                fautifs.append(dd.nom_modele(ligne["modele"]))
+        st.error(f"Preuve échouée : la prédiction de {', '.join(fautifs)} change quand on sabote le futur. "
+                 "Ce modèle lit des vols qu'il ne devrait pas connaître.", icon=":material/error:")
+
+    # comparaison au fichier precalcule : un echec est affiche en rouge ; une absence est expliquee
+    if preuve["verdict_precalcule"] is False:
+        st.error("Le calcul en direct ne retombe pas sur la valeur du fichier calculé à l'avance (écart de plus "
+                 f"de {commun.fr(inf.TOLERANCE_PRECALCULE, 4)} vol) : le modèle affiché n'est pas celui qui a été évalué.",
+                 icon=":material/error:")
+    elif preuve["verdict_precalcule"] is True:
+        st.caption("Dernière colonne : le calcul en direct retombe sur la valeur que le script d'évaluation avait "
+                   f"calculée à l'avance (`sorties/predictions/`, écart inférieur à {commun.fr(inf.TOLERANCE_PRECALCULE, 4)} vol) : "
+                   "la démo montre bien les modèles évalués.")
+    elif moteur["origine"] == "import":
+        st.caption("Dernière colonne vide : un fichier importé n'a pas de prédiction calculée à l'avance.")
+    else:
+        st.caption("Dernière colonne vide : fichiers de prédictions calculées à l'avance absents "
+                   f"(`{commun.COMMANDE_PREPARATION}`).")
+    st.caption(f"Ce calcul est celui du test automatique `{inf.TEST_CYCLES_FUTURS}` (même fonction, "
+               "`src.inference.preuve_anti_triche`).")
+
+
 def afficher_preuves(inference, sous_jeu):
     """
     Encadre ferme "Pourquoi ce n'est pas truque ?" : quatre faits verifiables et les tests qui les prouvent.
@@ -365,7 +597,7 @@ with colonne_sous_jeu:
 
 inference = commun.modeles_inference(sous_jeu)  # en cache : preparation apprise sur le train + modeles
 modeles_possibles = []
-for modele in inf.MODELES_INFERENCE:
+for modele in inf.MODELES_DEMO:  # ordre d'affichage : arbres, LSTM (5 reseaux), LSTM (1 reseau), CNN 1D
     if modele in inference["modeles"]:
         modeles_possibles.append(modele)
 
@@ -533,4 +765,9 @@ def zone_lecture():
 
 
 zone_lecture()
+
+# preuve en direct (sabotage des vols futurs) : des qu'au moins un vol a ete recu
+cycle_recu = int(st.session_state.get(CLE_CYCLE, 0))
+if cycle_recu >= 1:
+    afficher_preuve_en_direct(inference, moteur, cycle_recu, modeles_choisis)
 afficher_preuves(inference, sous_jeu)
