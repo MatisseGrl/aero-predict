@@ -97,9 +97,9 @@
   },
   "315_support_soutenance_finale.md": {
     "pdf": "20261208-#PPE27-P-3462-#315.pdf",
-    "pdf_sha256": "6c58034ae61cf9ce0561a70a052951474cbda9091b9e53be38244e045de49755",
+    "pdf_sha256": "b2a984d20365b7c4ebea4e6379c52ba82a4d837f1788e3dd837bc1edd52468c6",
     "script_sha256": "0e4c4efd0f899bd276581aebb5f6a2f3e0879457d989e12d57bdb372000584a0",
-    "source_sha256": "49c7b3b2c435ee6b67d6f423b56acd150222e15a05a6ee949300adbad73c10b1",
+    "source_sha256": "cf295ed833d424ae1e283ddc48faa1524af3714912988a6fcb508ff8120f46a2",
     "style_sha256": "dba106f4c42d1912bf1cbdb758b55cd873b3f839503575f648f59f1082ac2d92",
     "verdict": "OK"
   }

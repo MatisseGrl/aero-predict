@@ -20,6 +20,12 @@ Lancement, depuis la racine du depot : python -m pytest -p no:cacheprovider -q t
     FD004 aux metriques_test du fichier de predictions (regle de plateforme de XGBoost comprise) et le refus immediat d'un
     numero de moteur inconnu.
 
+(h) option --demonstration (aucun artefact necessaire) : `test_lignes_de_verdict_extraites_de_l_affichage`,
+    `test_commande_chronometree_*` (code de sortie, sortie et delai depasse decode), `test_plan_et_mesure_des_rejeux_*`,
+    `test_prediction_complete_*` (une cle de dict ne suffit pas), `test_ecriture_de_l_archive_et_section_du_readme`,
+    `test_readme_sans_mesure_de_demonstration_inchange` et `test_archive_demonstration_versionnee_coherente`, qui se
+    saute tant que l'archive versionnee n'existe pas.
+
 Les tests (c) et (e) se sautent proprement, avec la commande a lancer, quand l'archive ou les modeles manquent.
 """
 
@@ -371,3 +377,200 @@ def test_moteur_inexistant_refuse_avant_le_rejeu(moteur, capsys, monkeypatch):
     sortie = capsys.readouterr().out
     assert code == 1
     assert "REFUS" in sortie and "Rien n'a été rejoué" in sortie
+
+
+# ---------------------------------------------------------------------------------------------------
+# Option --demonstration : durees des rejeux et de l'ouverture de la page (aucun artefact necessaire)
+# ---------------------------------------------------------------------------------------------------
+
+def sortie_factice_de_rejeu(duree_s=1.5, code=0):
+    """Fabrique le dict que renvoie `lancer_commande_chronometree`, avec un affichage de rejeu plausible."""
+    sortie = ("[1/3] Rechargement\n"
+              "      XGBoost              12.73   12.73   +0.00       223.5   223.5    +0.0   identique au rapport\n"
+              "      un texte sans verdict\n"
+              "  Aucun écart. Durée totale (imports compris) : 6.1 s\n")
+    return {"duree_s": duree_s, "code_sortie": code, "delai_depasse": False, "sortie": sortie}
+
+
+def page_factice():
+    """Fabrique un resultat de mesure de la page : 1 premiere ouverture et 2 suivantes."""
+    ouvertures = []
+    for rang, total in [(1, 1.4), (2, 0.4), (3, 0.5)]:
+        imports = 0.0
+        if rang == 1:
+            imports = 2.0
+        ouvertures.append({"rang": rang, "imports_s": imports, "ouverture_s": total / 2, "choix_moteur_s": total / 4, "prediction_s": total / 4,
+                           "total_s": total, "exceptions": 0, "prediction_affichee": True})
+    changements = []
+    for vers, total in [("FD002", 3.0), ("FD001", 0.5)]:
+        changements.append({"vers": vers, "sous_jeu_s": total / 2, "choix_moteur_s": total / 4, "prediction_s": total / 4,
+                            "total_s": total, "exceptions": 0, "prediction_affichee": True})
+    return {"ouvertures": ouvertures, "changements": changements, "cycle": 5, "duree_processus_s": 4.0, "code_sortie": 0, "sortie": "ouverture 1 : 1.4 s\n"}
+
+
+def archive_factice(rejeux, propre=True):
+    """Assemble une archive de demonstration a partir de rejeux factices et d'une page factice."""
+    conditions = {"commit": "abc123", "arbre_de_travail_propre": propre, "systeme": "SystemeEssai", "processeur": "CPU essai"}
+    debut = mp.datetime.datetime(2026, 12, 8, 10, 0, 0)
+    fin = mp.datetime.datetime(2026, 12, 8, 10, 1, 0)
+    return mp.assembler_archive_demonstration(rejeux, page_factice(), conditions, [1.0, 1.1, 1.2], [1.3, 1.2, 1.2], debut, fin)
+
+
+def test_lignes_de_verdict_extraites_de_l_affichage():
+    """Seules les lignes de verdict et de duree totale sont gardees, sans espaces de bord."""
+    lignes = mp.extraire_lignes_verdict(sortie_factice_de_rejeu()["sortie"])
+    assert len(lignes) == 2
+    assert lignes[0].endswith("identique au rapport")
+    assert lignes[1].startswith("Aucun écart")
+
+
+def test_commande_chronometree_garde_code_et_sortie():
+    """Une commande triviale : duree, code de sortie et texte affiche (sortie standard et erreurs) sont gardes."""
+    resultat = mp.lancer_commande_chronometree([sys.executable, "-c", "import sys; print('bonjour'); sys.stderr.write('oups'); sys.exit(3)"])
+    assert resultat["code_sortie"] == 3
+    assert resultat["delai_depasse"] is False
+    assert "bonjour" in resultat["sortie"]
+    assert "oups" in resultat["sortie"]
+    assert resultat["duree_s"] >= 0.0
+
+
+def test_commande_chronometree_delai_depasse():
+    """Un sous-processus trop lent est arrete et signale, sans code de sortie."""
+    resultat = mp.lancer_commande_chronometree([sys.executable, "-c", "import time; time.sleep(30)"], delai_s=1)
+    assert resultat["delai_depasse"] is True
+    assert resultat["code_sortie"] is None
+    # ce que le sous-processus avait deja affiche est garde en texte (pas « b'...' »), erreurs comprises
+    resultat = mp.lancer_commande_chronometree(
+        [sys.executable, "-c", "import sys, time; print('avant', flush=True); sys.stderr.write('erreur'); sys.stderr.flush(); time.sleep(30)"],
+        delai_s=3)
+    assert resultat["delai_depasse"] is True
+    assert "avant" in resultat["sortie"]
+    assert "erreur" in resultat["sortie"]
+    assert "b'" not in resultat["sortie"]
+
+
+def test_prediction_complete_exige_toutes_les_valeurs_et_aucune_exception():
+    """Une liste vide (cle creee avant le calcul), une liste trop courte ou une exception ne comptent pas comme une prediction."""
+    complet = {"live_predictions": {"xgboost": [1.0] * mp.CYCLE_PAGE, "lstm": [2.0] * mp.CYCLE_PAGE}}
+    assert mp.prediction_complete(complet, 0) is True
+    assert mp.prediction_complete(complet, 1) is False
+    assert mp.prediction_complete({}, 0) is False
+    assert mp.prediction_complete({"live_predictions": {}}, 0) is False
+    assert mp.prediction_complete({"live_predictions": {"xgboost": []}}, 0) is False
+    assert mp.prediction_complete({"live_predictions": {"xgboost": [1.0] * mp.CYCLE_PAGE, "lstm": [2.0]}}, 0) is False
+
+
+def test_plan_et_mesure_des_rejeux_avec_executeur_factice():
+    """3 rejeux de FD001, puis FD002, puis FD004 moteur 25 : les commandes passees a l'executeur sont les bonnes."""
+    commandes = []
+
+    def executeur(commande):
+        """Remplace le sous-processus : memorise la commande et renvoie un affichage factice."""
+        commandes.append(commande)
+        return sortie_factice_de_rejeu(duree_s=2.0 + len(commandes))
+
+    mesures = mp.mesurer_rejeux(3, executer=executeur)
+    assert len(mesures) == 5
+    assert len(commandes) == 5
+    assert commandes[0][0] == sys.executable
+    assert commandes[0][1].endswith("rejouer_pour_le_jury.py")
+    assert commandes[3][2:] == ["--sous-jeu", "FD002"]
+    assert commandes[4][2:] == ["--sous-jeu", "FD004", "--moteur", "25"]
+    assert mesures[0]["nom"].startswith("FD001")
+    assert mesures[4]["commande"].endswith("--moteur 25")
+    assert mesures[1]["duree_s"] == 4.0
+    assert len(mesures[0]["lignes_verdict"]) == 2
+
+
+def test_ecriture_de_l_archive_et_section_du_readme(tmp_path):
+    """JSON et sortie brute ecrits, section ajoutee sans toucher au README de latence, remplacee (pas dupliquee) au rappel."""
+    rejeux = []
+    for nom, duree in [("FD001 (rejeu 1)", 6.0), ("FD001 (rejeu 2)", 7.0), ("FD001 (rejeu 3)", 5.0), ("FD002", 17.0)]:
+        rejeux.append({"nom": nom, "commande": "python scripts/rejouer_pour_le_jury.py", "duree_s": duree, "code_sortie": 0,
+                       "delai_depasse": False, "lignes_verdict": ["identique | ok"], "sortie": "texte affiche par " + nom + "\n"})
+    archive = archive_factice(rejeux, propre=False)
+    # resume sur les seuls rejeux FD001 : minimum 5, mediane 6, maximum 7
+    assert archive["resume_rejeux_fd001"]["min_s"] == 5.0
+    assert archive["resume_rejeux_fd001"]["mediane_s"] == 6.0
+    assert archive["resume_rejeux_fd001"]["max_s"] == 7.0
+    assert archive["commit_affiche"] == "abc123 + modifications locales"
+    assert archive["premiere_ouverture_total_s"] == 1.4
+    assert archive["ouvertures_suivantes_total_s"]["nb"] == 2
+    assert archive["premiere_ouverture_imports_s"] == 2.0
+    assert len(archive["changements_de_sous_jeu"]) == 2
+
+    dossier = str(tmp_path)
+    readme = os.path.join(dossier, "README.md")
+    with open(readme, "w", encoding="utf-8") as fichier:
+        fichier.write("# Mesures de performance\n\nSection de latence inchangee.\n")
+    noms = mp.ecrire_demonstration(archive, rejeux, page_factice(), dossier, "2026-12-08_1001")
+    assert noms == ("demonstration_2026-12-08_1001.json", "demonstration_2026-12-08_1001_sortie_brute.txt")
+    with open(os.path.join(dossier, noms[1]), "r", encoding="utf-8") as fichier:
+        brut = fichier.read()
+    assert "texte affiche par FD002" in brut
+    assert "ouverture 1 : 1.4 s" in brut
+    # une archive existante n'est jamais ecrasee
+    assert mp.ecrire_demonstration(archive, rejeux, page_factice(), dossier, "2026-12-08_1001") is None
+
+    assert mp.completer_readme_demonstration(dossier) is True
+    assert mp.completer_readme_demonstration(dossier) is True  # rappel : la section est remplacee, pas dupliquee
+    with open(readme, "r", encoding="utf-8") as fichier:
+        texte = fichier.read()
+    assert texte.startswith("# Mesures de performance\n\nSection de latence inchangee.")
+    assert texte.count(mp.MARQUEUR_SECTION_DEMONSTRATION) == 1
+    assert "## Durées de la démonstration" in texte
+    assert "abc123 + modifications locales" in texte
+    assert "SANS navigateur" in texte
+    assert "Imports (s)" in texte
+    assert "| vers FD002 |" in texte  # changement de sous-jeu publie
+    assert "(3 passages ne donnent pas" in texte
+    assert "identique / ok" in texte  # la barre verticale d'un verdict ne casse pas le tableau
+
+
+def test_readme_sans_mesure_de_demonstration_inchange(tmp_path):
+    """Sans mesure de demonstration dans le dossier, le README n'est pas touche."""
+    readme = os.path.join(str(tmp_path), "README.md")
+    with open(readme, "w", encoding="utf-8") as fichier:
+        fichier.write("# Latence\n")
+    assert mp.completer_readme_demonstration(str(tmp_path)) is False
+    with open(readme, "r", encoding="utf-8") as fichier:
+        assert fichier.read() == "# Latence\n"
+
+
+def test_archive_demonstration_versionnee_coherente():
+    """L'archive de demonstration versionnee (si elle existe) est coherente : codes de sortie, durees, resume, sortie brute."""
+    fichiers = sorted(glob.glob(os.path.join(mp.DOSSIER_MESURES, "demonstration_*.json")))
+    if len(fichiers) == 0:
+        pytest.skip("aucune archive de demonstration (lancer python scripts/mesurer_performances.py --demonstration)")
+    import json
+    with open(fichiers[-1], "r", encoding="utf-8") as fichier:
+        archive = json.load(fichier)
+    noms = []
+    durees_fd001 = []
+    for rejeu in archive["rejeux"]:
+        noms.append(rejeu["nom"])
+        assert rejeu["duree_s"] > 0
+        assert rejeu["code_sortie"] == 0, rejeu["nom"]
+        assert len(rejeu["lignes_verdict"]) > 0
+        if rejeu["nom"].startswith("FD001"):
+            durees_fd001.append(rejeu["duree_s"])
+    assert "FD002" in noms
+    assert "FD004 moteur 25" in noms
+    assert archive["resume_rejeux_fd001"] == mp.resumer_durees(durees_fd001)
+    assert len(archive["page_tester_un_moteur"]["ouvertures"]) >= 2
+    assert archive["premiere_ouverture_imports_s"] > 0
+    assert archive["premiere_ouverture_total_s"] >= archive["premiere_ouverture_imports_s"]
+    for changement in archive["page_tester_un_moteur"]["changements"]:
+        assert changement["prediction_affichee"] is True
+        assert changement["exceptions"] == 0
+    for ouverture in archive["page_tester_un_moteur"]["ouvertures"]:
+        assert ouverture["prediction_affichee"] is True
+        assert ouverture["exceptions"] == 0
+    assert len(archive["charge_systeme"]["debut"]) == 3
+    assert len(archive["charge_systeme"]["fin"]) == 3
+    assert archive["commit_affiche"].startswith(archive["conditions"]["commit"])
+    brut = fichiers[-1][:-len(".json")] + "_sortie_brute.txt"
+    assert os.path.exists(brut)
+    # le README des mesures cite cette archive
+    with open(os.path.join(mp.DOSSIER_MESURES, "README.md"), "r", encoding="utf-8") as fichier:
+        assert os.path.basename(fichiers[-1]) in fichier.read()

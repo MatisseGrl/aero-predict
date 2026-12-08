@@ -98,24 +98,67 @@ Avant de coder le schéma SQL (`engines` / `sensor_readings` / `predictions`), m
 
 ## Structure du repo
 
+Arborescence vérifiée le 2026-12-08 avec `git ls-files`. Les dossiers `sorties/` (journaux et sorties de calcul) et `.venv/` ne sont pas versionnés.
+
 ```
 aero-predict/
 ├── AGENTS.md                  # ce fichier — source de vérité (standard agents.md)
 ├── CLAUDE.md                  # pointeur : `@AGENTS.md` (import Claude Code)
-├── .pre-commit-config.yaml    # hook git local : nettoie les outputs des notebooks avant commit
-├── CONTRIBUTING.md            # workflow git d'équipe (branches, commits, PR)
+├── README.md                  # vue d'ensemble, installation, lancement
+├── CONTRIBUTING.md            # workflow git d'équipe (branches, commits, PR, ADR)
 ├── CONTRIBUTORS.md            # qui est qui dans l'équipe
-├── README.md                  # vue d'ensemble, mis à jour à chaque phase
+├── requirements.txt           # dépendances directes
+├── requirements-lock.txt      # versions figées de l'environnement (ADR-0009)
+├── .pre-commit-config.yaml    # hook git local : nettoie les outputs des notebooks avant commit
 ├── .github/
-│   └── PULL_REQUEST_TEMPLATE.md
-├── docs/
-│   ├── cahier_des_charges.md  # référence complète du projet
-│   ├── 00_brief_original.md   # brief pédagogique source (Digityser)
-│   ├── STATUS.md              # état global : phase actuelle, dernière modif (qui/quoi/pourquoi)
-│   ├── decisions/              # ADR : décisions structurantes, jamais réécrites une fois actées
-│   │   ├── template.md
-│   │   └── NNNN-titre-court.md
-│   └── 0X_phase.md            # un fichier par phase, créé une fois la phase validée
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/
+│       └── tests.yml          # intégration continue : environnement figé, tests, arbres FD001, rejeu du LSTM
+├── app/                       # application de démonstration Streamlit (lancement : `streamlit run app/tableau_de_bord.py`)
+│   ├── tableau_de_bord.py     # point d'entrée, 4 pages
+│   ├── commun.py              # caches et petits éléments Streamlit partagés par les pages
+│   ├── figures.py             # figures Plotly, sans dépendance à Streamlit
+│   └── vues/                  # les 4 pages
+│       ├── exploration.py          # « Explorer les signaux » : capteurs d'un moteur d'entraînement
+│       ├── prediction_en_direct.py # « Tester un moteur » (page par défaut) : RUL prédite en direct, cycle après cycle
+│       ├── comparaison.py          # « Comparer les modèles » : métriques de test par sous-jeu
+│       └── influence.py            # « Expliquer une prédiction » : contributions des capteurs (valeurs de Shapley)
+├── src/                       # code réutilisable (importé par app/, scripts/, tests/)
+│   ├── preprocessing.py       # pipeline FD001 : capteurs constants, normalisation, lissage
+│   ├── features.py            # construction des features (46 features, option « écart à l'état initial »)
+│   ├── sous_jeux.py           # préparation des sous-jeux FD001 à FD004 avec une interface unique
+│   ├── modeles.py             # fabriques de modèles (arbres, référence naïve) et pertes sur mesure
+│   ├── deep_learning.py       # réseaux LSTM et CNN 1D
+│   ├── optimisation_reseaux.py # recherche d'hyperparamètres Optuna des réseaux
+│   ├── config_modele.py       # réglages retenus et leur provenance
+│   ├── evaluation.py          # métriques (RMSE, MAE, score NASA, ...)
+│   ├── evaluation_sous_jeu.py # évaluation complète d'un sous-jeu
+│   ├── figures_resultats.py   # figures des notebooks de résultats
+│   ├── inference.py           # prédiction en direct d'un moteur à partir de ses seules mesures 1..t
+│   ├── contrat_predictions.py # contrat d'échange des fichiers de prédictions
+│   ├── alertes.py             # décision d'alerte de maintenance
+│   ├── incertitude.py         # incertitude des chiffres de test (bootstrap)
+│   ├── intervalle.py          # intervalles de prédiction
+│   ├── robustesse.py          # essais : historique tronqué, bruit, capteur figé
+│   ├── explicabilite.py       # valeurs de Shapley des modèles à arbres
+│   ├── donnees_demo.py        # accès aux données de l'application, sans Streamlit
+│   └── journal.py             # journal d'événements de l'application
+├── scripts/                   # scripts en ligne de commande (entraînement, mesures, génération)
+│   ├── entrainer_deep_learning.py, optimiser_reseaux.py # entraînement et recherche Optuna des réseaux
+│   ├── nuit_04h.sh, nuit_04h_fd003_fd004_mac.sh         # calculs de nuit (arrêt : arreter_04h*.sh)
+│   ├── sauvegarder_poids_04h.py, publier_reseaux_04h.py # poids des réseaux (models/04h/)
+│   ├── generer_predictions_arbres.py, valider_arbres_finaux.py # arbres finaux
+│   ├── mesurer_performances.py, mesurer_incertitude.py, mesurer_robustesse.py, calibrer_intervalles.py # mesures (docs/resultats/)
+│   ├── generer_notebooks_resultats.py # génère notebooks/resultats/FD00X.ipynb
+│   ├── generer_livrables.py, generer_figures_livrables.py, generer_matrice_conformite.py # documents à déposer
+│   ├── preparer_demo.py       # prépare tout ce que l'application lit, en une commande
+│   └── rejouer_pour_le_jury.py # rejoue en direct les chiffres publiés (FD001)
+├── tests/                     # tests pytest (lancement : `python -m pytest`)
+│   ├── test_exigences.py      # table des exigences ; docstrings et code non condensé
+│   ├── test_anti_triche.py    # preuves que le direct égale le précalculé (pas de triche)
+│   └── test_*.py              # un fichier par module ou par sujet
+├── models/
+│   └── 04h/                   # poids des réseaux finaux : LSTM et CNN 1D, 5 graines, 4 sous-jeux
 ├── notebooks/                 # organisation fixée par l'ADR-0008 (anciens notebooks 01 à 05 : tag git v1-avant-reorganisation)
 │   ├── 01_donnees.ipynb       # préparation des 4 sous-jeux
 │   ├── 02_choix_du_modele.ipynb  # tout ce qui est décidé, sur FD001 (cible, features, réglages, diagnostics)
@@ -123,9 +166,32 @@ aero-predict/
 │   │   ├── _modele.ipynb      # seul notebook de résultats écrit à la main
 │   │   └── FD00X.ipynb        # générés par scripts/generer_notebooks_resultats.py, jamais modifiés à la main
 │   └── evolution.ipynb        # le parcours du projet, avant / après
-├── src/                       # code réutilisable, créé au fur et à mesure des besoins (Phase 1+)
-├── data/                      # dataset NASA C-MAPSS (déjà versionné)
-└── requirements.txt
+├── data/                      # dataset NASA C-MAPSS (versionné)
+└── docs/
+    ├── cahier_des_charges.md  # référence complète du projet
+    ├── 00_brief_original.md   # brief pédagogique source (Digityser)
+    ├── 00_etat_de_l_art.md ... 03_modelisation.md # documentation technique par phase (phases terminées)
+    ├── 04_pistes_non_retenues.md # ce qui a été essayé et écarté
+    ├── protocole_evaluation.md   # protocole d'évaluation obligatoire (règle 11)
+    ├── comparaison_v1_v2.md   # comparaison avant / après la réorganisation
+    ├── plan_refonte_notebooks.md # plan de la réorganisation (historique, ADR-0008)
+    ├── retour_experience.md   # retour d'expérience du projet
+    ├── STATUS.md              # état global : phase actuelle, dernière modif (qui/quoi/pourquoi)
+    ├── decisions/             # ADR : décisions structurantes, jamais réécrites une fois actées
+    │   ├── template.md
+    │   └── NNNN-titre-court.md
+    ├── exigences/             # exigences testables (exigences.csv) et leur mode d'emploi
+    ├── recette/               # matrice de conformité (matrice_conformite.md, générée)
+    ├── livrables/             # 13 des 15 documents à déposer, en Markdown (103 et 209 : exports fournis par l'équipe), `pdf/` (générés), `figures/`
+    ├── figures/               # figures citées par les documents de phase
+    ├── soutenances/           # consignes de la soutenance 2 (PDF)
+    └── resultats/             # chiffres versionnés, produits par les scripts
+        ├── 03b/               # réseaux à réglages fixés à l'avance (exécution du 2026-11-04) : validation croisée, test, candidats
+        ├── 04h/               # recherche Optuna et confirmations des réseaux
+        ├── incertitude/       # bootstrap sur les moteurs de test
+        ├── intervalles/       # calibration des intervalles de prédiction
+        ├── mesures/           # latence et performances mesurées
+        └── robustesse/        # historique tronqué, bruit, capteur figé
 ```
 
 ## Ce que je ne veux pas

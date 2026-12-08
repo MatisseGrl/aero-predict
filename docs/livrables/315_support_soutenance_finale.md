@@ -18,35 +18,31 @@ orientation: paysage
 .diapo .boite strong { font-size: 10pt; }
 .diapo [class^="st-"] { font-size: 8.5pt; }
 .diapo img { display: block; margin: 2pt auto; }
+/* diapositives allégées : texte plus gros, lisible à distance */
+.diapo.grand h2 { font-size: 22pt; margin-bottom: 10pt; }
+.diapo.grand p, .diapo.grand li { font-size: 15pt; }
+.diapo.grand table, .diapo.grand th, .diapo.grand td { font-size: 14pt !important; }
+.diapo.grand p.petit { font-size: 9pt; margin-top: 10pt; }
 .deux { display: flex; gap: 8pt; align-items: flex-start; }
 .deux > div { flex: 1 1 0; }
 </style>
 
-<div class="diapo">
+<div class="diapo grand">
 
-## 1. Le problème, les engagements, ce qui est livré
+## 1. Satisfaites : 55 exigences sur 80 ; 16 partielles, 8 non satisfaites, 1 non testée
 
-**Problème.** Estimer la durée de vie restante (RUL, en cycles de vol) d'un moteur d'avion à partir de ses capteurs. Surestimer est plus grave que sous-estimer : le score NASA le pénalise davantage. Données NASA C-MAPSS, simulées : aucun résultat ne vaut pour de vrais moteurs.
+**Problème.** Estimer la durée de vie restante (RUL, en cycles) d'un moteur d'avion à partir de ses capteurs ; surestimer est plus grave, le score NASA le pénalise davantage. Données NASA C-MAPSS **simulées** : aucun résultat ne vaut pour de vrais moteurs.
 
-**Engagement.** Soutenance 1 (2026-10-01) : 54 services fonctionnels et deux critères de réussite (RMSE, score NASA) ; rapport de prototypage (2026-11-08) : 24 exigences. La [matrice de conformité](../recette/matrice_conformite.md) suit 80 exigences : 55 satisfaites, 16 partiellement, 8 non satisfaites, 1 non testée (commit 86e2b5c).
-
-| Taux de conformité | Strict (satisfaites seules) | Indicatif (partielle = 0,5) |
+| Conformité aux 80 exigences | Strict | Indicatif (partielle = 0,5) |
 |---|---|---|
-| Périmètre initial, 80 exigences | **55 / 80 = 69 %** | 63 / 80 = 79 % |
-| Hors bonus (Phase 6 et Transformer), 73 exigences | **54 / 73 = 74 %** | 61,5 / 73 = 84 % |
+| Périmètre initial | **55 / 80 = 69 %** | 79 % |
+| Hors bonus (Phase 6, Transformer) | **54 / 73 = 74 %** | 84 % |
 
-| Ce qui n'est pas livré | Pourquoi | Preuve |
-|---|---|---|
-| Authentification et rôles (SE-01, SE-02) | démonstration locale, un seul utilisateur | [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md) |
-| API, base de données, Docker Compose, simulateur de flotte, MLflow (EX-20, EX-21, EX-24) | Phase 6, bonus du cahier des charges ; environ 28 heures estimées à 9 jours de la soutenance | ADR-0010 |
-| Transformer (CO-19, EX-19) | option du cahier des charges | ADR-0010 |
-| Données préparées conservées (DO-03) | fenêtres construites à la volée ; écartée par aucune décision écrite | [matrice](../recette/matrice_conformite.md) seule |
-| 16 partielles, dont : intervalle (couverture sous la cible), influence des capteurs (arbres seulement), EX-10 (borne de k lue dans le test), EX-16 (XGBoost dépend de la plateforme) ; SHAP remplacé par les contributions natives des arbres | voir diapositives 8 et 9 | [matrice](../recette/matrice_conformite.md) |
+**Non livré** : authentification et rôles ; API, base SQL, Docker Compose, simulateur de flotte, MLflow (Phase 6, bonus) ; Transformer ; données préparées conservées (écartées sans décision écrite). **16 partielles, 8 non satisfaites, 1 non testée** : détail dans la matrice.
 
-<p class="petit">L'ADR-0010 a le statut « Proposée » : l'équipe ne l'a pas validée. La grille parle d'un « périmètre modifié » : l'équipe n'en a décidé aucun, le seul périmètre calculé en plus de l'initial est « hors bonus ». Sources : matrice de conformité (86e2b5c), ADR-0010.</p>
+<p class="petit">80 exigences = 54 services (soutenance 1, 2026-10-01) + 24 exigences (rapport de prototypage, 2026-11-08) + 2 critères de réussite. Périmètre des autres lignes : ADR-0010, statut « Proposée », non validée par l'équipe ; il ne couvre pas les données préparées. Sources : [matrice de conformité](../recette/matrice_conformite.md) (commit 86e2b5c), [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md).</p>
 
 </div>
-
 <div class="diapo">
 
 ## 2. Architecture finale : ce qui existe, avec son statut réel
@@ -72,46 +68,41 @@ orientation: paysage
 
 </div>
 
-<div class="diapo">
+<div class="diapo grand">
 
-## 3. La démonstration : sept scénarios, 28 minutes sur 45
+## 3. Sept scénarios de démonstration, 28 minutes sur 45
 
-Chaque page de l'application affiche sous son titre le statut réel de ce qu'elle montre. Les résultats ci-dessous ont été **observés le 2026-12-08 sans serveur** (`streamlit.testing`) : aucun scénario n'a été joué dans un navigateur réel, aucune capture de plan B n'est versionnée.
+Observés le 2026-12-08 **sans serveur** (`streamlit.testing`) : aucun scénario n'a été joué dans un navigateur réel, aucune capture de plan B n'est versionnée.
 
-| Scénario | Ce que le jury voit | Statut des éléments | Résultat observé |
-|---|---|---|---|
-| **1. Nominal** (5 min) | FD001, moteur 34 (203 vols) : lecture vol par vol, alerte, journal | prédictions, alerte, journal : <span class="st-livre">réel</span> ; flux de vols, GMAO : <span class="st-simule">simulé</span> ; vraie RUL : <span class="st-preenregistre">préenregistré</span> | vol 203, vraie RUL 7 : XGBoost 3,2, LSTM 6,0, CNN 1D 5,5 ; alerte (seuil 30) au vol 181 pour XGBoost et LSTM ; dès le vol 178 pour le CNN 1D, vraie RUL 32 : fausse alerte |
-| **2. Valeur ajoutée** (5 min) | 7 modèles comparés, intervalle et sa couverture, influence des capteurs | contributions, bornes de l'intervalle : <span class="st-livre">réel</span> ; demi-largeur, couverture, tableau de « Comparer » : <span class="st-preenregistre">préenregistré</span> | FD001 : référence moyenne 43,07, XGBoost 12,78, LSTM (5 réseaux) 11,16 ; FD003 : XGBoost 11,78 devant le LSTM 13,30, à dire |
-| **3. Situation dégradée** (4 min) | fichier refusé, moteur très court, vols futurs sabotés | <span class="st-livre">réel</span> | refus avec la ligne et la colonne fautives ; prédictions identiques avec futur vrai, multiplié par 1 000 ou effacé |
-| **4. Mesure devant le jury** (2 min) | `python scripts/rejouer_pour_le_jury.py` : recharge les modèles, prédit les 100 moteurs de FD001, recalcule RMSE et score NASA | calcul : <span class="st-livre">réel</span> ; chiffres publiés, latence archivée : <span class="st-preenregistre">préenregistré</span> | 5,7 à 7,1 s sur 4 rejeux (314) ; LSTM 11,16 / 227,2, identique au rapport ; XGBoost 12,78 contre 12,73 publié (plateforme, diapositive 8) |
-| **5. À la demande** (5 min) | le jury choisit sous-jeu, moteur, seuil, ou importe un fichier | <span class="st-livre">réel</span> ; flux de vols : <span class="st-simule">simulé</span> | premier chargement des modèles d'un sous-jeu : 0,88 à 1,52 s ([mesures](../resultats/mesures/README.md)) ; 3,1 s vues de la page (observation d'agent, non versionnée) |
-| **6. Panne d'un artefact** (3 min) | un poids `.pt` illisible dans une copie de `models/` ; page « Tester un moteur » | avertissement et modèles restants : <span class="st-livre">réel</span> | la page s'ouvre ; le CNN 1D est indisponible, fichier nommé ; XGBoost et LSTM prédisent encore ; un `.joblib` illisible serait réentraîné (avertissement) |
-| **7. Cas limite** (4 min) | FD004, moteur 25 (486 vols), puis suivi sans les 100 premiers vols | <span class="st-livre">réel</span> ; vraie RUL : <span class="st-preenregistre">préenregistré</span> | vol 486, vraie RUL 39 : XGBoost 65,1 (+26), LSTM 19,7, CNN 1D 14,8 : surestimation dite, non cachée |
+| Scénario | Ce que le jury voit |
+|---|---|
+| 1. Nominal | FD001, moteur 34 : prédictions vol par vol, alerte au seuil de 30 cycles, journal |
+| 2. Valeur ajoutée | 7 modèles comparés, intervalle et sa couverture, influence des capteurs |
+| 3. Situation dégradée | fichier refusé, moteur très court, vols futurs sabotés sans effet |
+| 4. Mesure en direct | `rejouer_pour_le_jury.py` : recalcul des 100 moteurs de FD001 ; durée mesurée : `docs/resultats/mesures/` |
+| 5. À la demande | le jury choisit sous-jeu, moteur, seuil ou fichier |
+| 6. Panne d'un artefact | un poids illisible : le réseau est indisponible, les autres prédisent |
+| 7. Cas limite | FD004, moteur 25 : XGBoost surestime de 26 cycles, dit et non caché |
 
-**Plan B** : `notebooks/resultats/FD001.ipynb` (section 7), ou `rejouer_pour_le_jury.py --moteur 34`. **Non montré** : API, base, authentification, Docker, MLflow, Transformer (non livrés).
-
-<p class="petit">Sources : [314 scénarios de démonstration](314_scenarios_de_demonstration.md) ; durée du rejeu : 5,7 à 7,1 s sur 4 rejeux, non faits sur la machine de démonstration (314).</p>
+<p class="petit">Préenregistrés : vraie RUL, tableau « Comparer », couvertures, chiffres publiés ; simulés : flux de vols, boîte GMAO ; non montré : API, base, authentification, Docker, MLflow, Transformer (non livrés). Plan B : `notebooks/resultats/FD001.ipynb`. Résultats chiffrés, statuts et durées : [314 scénarios](314_scenarios_de_demonstration.md).</p>
 
 </div>
+<div class="diapo grand">
 
-<div class="diapo">
+## 4. Les tests passent, mais un test sauté ne prouve rien
 
-## 4. Intégration et qualité : tests, intégration continue, pannes
+| Preuve | Résultat |
+|---|---|
+| Avec les modèles (Mac arm64) | **354 réussis**, 0 échec, 0 sauté |
+| Copie sans artefact | **268 réussis, 86 sautés**, 0 échec |
+| Intégration continue (Linux x86_64) | **279 réussis, 75 sautés** |
 
-| Preuve | Résultat | Source |
-|---|---|---|
-| Tests avec les modèles (Mac arm64) | **354 réussis**, 0 échec, 0 sauté, 201 s | [matrice](../recette/matrice_conformite.md), commit 86e2b5c |
-| Tests sur une copie sans artefact | **268 réussis, 86 sautés**, 0 échec : un test sauté ne prouve rien | [STATUS](../STATUS.md), lot 5 |
-| Intégration continue, Linux x86_64 (GitHub Actions) | **279 réussis, 75 sautés** (run 48158450930), vertes depuis `2291fa0` | [tests.yml](../../.github/workflows/tests.yml), STATUS |
+- **Pannes testées** : un `.pt` illisible rend le réseau indisponible, fichier nommé ; un `.joblib` illisible est réentraîné, avec avertissement.
+- **Non détecté** : corruption silencieuse d'un `.pt` ; mauvais sous-jeu sous 10 cycles. **Non testé** : la page ouverte avec un fichier corrompu.
 
-- **Pannes testées** : un `.pt` illisible rend le réseau indisponible, nom du fichier affiché ; un `.joblib` illisible est réentraîné et réécrit par « Tester un moteur » (avertissement), indisponible sur « Expliquer » ; le test appelle `charger_modeles` sans entraînement, aucun test n'ouvre la page avec un fichier corrompu ([tests/test_pannes.py](../../tests/test_pannes.py)) ; un fichier d'un sous-jeu à un régime sous un sous-jeu à six est refusé, **sauf sous 10 cycles** (STATUS, lot 5).
-- **Non détecté** : la **corruption silencieuse d'un `.pt`** (octets altérés au milieu).
-- **Remplacer un composant** : essai côte à côte d'un LSTM seul à côté de l'ensemble de 5 réseaux ; XGBoost par LightGBM non fait. Parties touchées et vérification : [dossier 312](312_qualite_technique_et_integration.md), §4 ; temps de modification non estimé.
-
-<p class="petit">Sources : matrice de conformité, STATUS, dossier 312 (interfaces, dette).</p>
+<p class="petit">Remplacer un composant : LSTM seul ajouté à côté de l'ensemble (pas un remplacement en service) ; XGBoost par LightGBM non réalisé ; temps non estimé, voir [312](312_qualite_technique_et_integration.md) §4. Sources : [matrice](../recette/matrice_conformite.md) (86e2b5c), [STATUS](../STATUS.md) lot 5, [tests.yml](../../.github/workflows/tests.yml), [tests/test_pannes.py](../../tests/test_pannes.py).</p>
 
 </div>
-
 <div class="diapo">
 
 ## 5. Indicateurs et objectifs : d'où vient chaque objectif
@@ -161,9 +152,9 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 
 </div>
 
-<div class="diapo">
+<div class="diapo grand">
 
-## 8. Reproductibilité : ce qui se rejoue, ce qui change d'une machine à l'autre
+## 8. XGBoost donne 12,44 à 12,78 selon la plateforme : référence par plateforme
 
 | XGBoost final de FD001, test officiel | RMSE | Score NASA |
 |---|---|---|
@@ -171,23 +162,13 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 | Mac arm64 (Apple M5 Pro) | 12,78 | 232,5 |
 | Linux x86_64 (GitHub Actions) | 12,44 | 210,1 |
 
-Cycle par cycle, les prédictions diffèrent sur les 13 096 lignes de FD001 (jusqu'à 10,6 cycles). **Cause non établie** ; hypothèse non vérifiée : le sous-échantillonnage des réglages finaux. La tolérance de 0,10 de l'ADR-0009 est **infirmée** et remplacée par une référence par plateforme ([ADR-0011](../decisions/0011-reference-xgboost-par-plateforme.md), proposée). Sous Linux, la référence naïve, Random Forest, LightGBM, XGBoost de base, l'ensemble de 5 LSTM et les 12 réseaux republiés depuis les poids versionnés redonnent les chiffres du Mac.
+- **Cause non établie** ; hypothèse non vérifiée : le sous-échantillonnage. La tolérance de 0,10 (ADR-0009) est **infirmée** ; [ADR-0011](../decisions/0011-reference-xgboost-par-plateforme.md), proposée.
+- **Rejoué à l'identique** sous Linux : référence naïve, Random Forest, LightGBM, ensemble de 5 LSTM.
+- **Non essayé** : Windows, une personne extérieure à l'équipe, la recette complète sur l'état final du code (elle date de `a3bb43b`).
 
-| Recette dans un environnement neuf (copie propre de `a3bb43b`, `requirements-lock.txt`, Mac) | Durée |
-|---|---|
-| Installation (1,5 Go) | 62 s |
-| `scripts/preparer_demo.py` | 14 min 2 s |
-| `scripts/valider_arbres_finaux.py` | 7 min 0 s |
-| Même script avec `--complements` | 32 min 23 s |
-| `pytest` : 248 réussis, 0 sauté (nombre de tests à ce commit) | non chronométré |
-| `scripts/rejouer_pour_le_jury.py` | aucun écart ([STATUS](../STATUS.md), lot 5) ; durée non versionnée |
-
-**Non essayé** : Windows, toute prise en main par une personne extérieure à l'équipe, la recette complète sur l'état final du code (elle date de `a3bb43b`).
-
-<p class="petit">Sources : [ADR-0011](../decisions/0011-reference-xgboost-par-plateforme.md) et son complément daté, [STATUS](../STATUS.md) (lots 4 et 5), [313 kit de transmission](313_kit_de_transmission.md).</p>
+<p class="petit">Durées de la recette et du rejeu : [STATUS](../STATUS.md) lots 4 et 5, [313 kit](313_kit_de_transmission.md) ; durée mesurée : `docs/resultats/mesures/`. Sources : ADR-0011, STATUS.</p>
 
 </div>
-
 <div class="diapo">
 
 ## 9. Limites et domaine de validité : mesurés, pas supposés
@@ -214,40 +195,16 @@ Cycle par cycle, les prédictions diffèrent sur les 13 096 lignes de FD001 (jus
 
 </div>
 
-<div class="diapo">
+<div class="diapo grand">
 
-## 10. Transmission et retour d'expérience
+## 10. Transmission essayée par des machines seulement ; aucun document de la finale relu par un membre
 
-<div class="deux">
-<div>
+- **Essayée par un agent** (Claude Code) dans une copie propre, plus l'intégration continue sous Linux. Aucun membre ni tiers ne l'a suivie ; ni Windows, ni navigateur réel.
+- **Aucun document de la finale (101 à 315) n'a été relu par un membre.** Écrit avec Claude Code, dirigé par des membres ; un jury blanc d'agents a relevé 77 corrections, aucun niveau vert.
+- **Qui a fait quoi** : chaque membre présente sa part à l'oral ; ce support n'attribue aucune contribution.
+- **Hypothèses infirmées** : « un réseau entraîné une fois représente le modèle » (CNN 1D : 17,3 à 21,3 selon la graine) ; « XGBoost redonne les mêmes arbres sur toute machine » (12,44 à 12,78).
+- **Erreur** : protection de `main` affirmée, non appliquée ; coût : aucune relecture externe pendant la période solo.
 
-**Transmission** ([kit 313](313_kit_de_transmission.md), 4 pages et [README](../../README.md))
-
-- **Essayée par des machines seulement** : un agent (Claude Code) a rejoué la recette dans une copie propre, sur le Mac de l'équipe (diapositive 8) ; l'intégration continue tourne sous Linux. Aucun membre ni aucun tiers ne l'a suivie, aucune machine Windows, aucun scénario répété dans un navigateur réel.
-- **Où commencer** : README, [STATUS](../STATUS.md), [matrice](../recette/matrice_conformite.md).
-- **Qui a fait quoi** : chaque membre présente sa part à l'oral ; ce support n'attribue aucune contribution. 3 membres sans commit ; référents et testeurs non confirmés depuis la soutenance 1.
-- **Écrit avec Claude Code**, dirigé par des membres. **Aucun document de la finale (101 à 315) n'a été relu par un membre** ; un jury blanc d'agents a relevé 77 corrections, aucun niveau vert.
-
-</div>
-<div>
-
-**Retour d'expérience** ([texte complet](../retour_experience.md), proposé, à valider par l'équipe)
-
-| Hypothèse infirmée | Mesure |
-|---|---|
-| un réseau entraîné une fois représente le modèle | CNN 1D : 17,3 à 21,3 selon la graine |
-| XGBoost redonne les mêmes arbres sur toute machine | 12,44 à 12,78 selon la plateforme |
-
-| Erreur | Coût |
-|---|---|
-| protection de `main` affirmée, non appliquée | aucune relecture externe |
-| EX-10 déclarée vérifiée sans trace | passée non satisfaite le 2026-12-08, partielle aujourd'hui |
-
-**À faire différemment** (déduit, à confirmer par l'équipe) : tester sur une machine extérieure dès les premiers modèles ; faire relire par un membre avant de présenter.
-
-</div>
-</div>
-
-<p class="petit">Sources : [retour_experience.md](../retour_experience.md), [312 qualité](312_qualite_technique_et_integration.md) (historique git), [STATUS](../STATUS.md).</p>
+<p class="petit">À faire différemment (à confirmer par l'équipe) : tester sur une machine extérieure dès les premiers modèles ; ne déclarer une exigence vérifiée qu'avec une preuve versionnée (EX-10). 3 membres sans commit ; référents et testeurs non confirmés. Retour d'expérience proposé, à valider par l'équipe : [texte complet](../retour_experience.md). Sources : [kit 313](313_kit_de_transmission.md), [312](312_qualite_technique_et_integration.md), [STATUS](../STATUS.md).</p>
 
 </div>

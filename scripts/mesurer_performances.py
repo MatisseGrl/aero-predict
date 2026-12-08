@@ -47,6 +47,13 @@ Utilisation, depuis la racine du depot (duree : quelques minutes) :
     python scripts/mesurer_performances.py --sous-jeux FD001      # un seul sous-jeu (essai rapide)
     python scripts/mesurer_performances.py --repetitions 5        # 5 series de latence au lieu de 3
     python scripts/mesurer_performances.py --dossier-sortie /tmp/essai   # ecrit ailleurs que dans docs/ (verification)
+    python scripts/mesurer_performances.py --demonstration       # durees de la demonstration (rejeux du jury, ouverture de la page)
+
+Option --demonstration : mesure, en sous-processus avec le meme interpreteur, la duree de `scripts/rejouer_pour_le_jury.py`
+(3 fois pour FD001, puis FD002, puis FD004 moteur 25) et le temps d'ouverture de la page « Tester un moteur » jusqu'a une
+prediction (streamlit AppTest : temps de rendu SANS navigateur). Elle ecrit demonstration_<date>_<HHMM>.json et
+demonstration_<date>_<HHMM>_sortie_brute.txt dans docs/resultats/mesures/ et ajoute une section au README, sans toucher
+aux archives de latence.
 """
 
 import argparse
@@ -654,6 +661,642 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
     lignes.append("")
     with open(chemin, "w", encoding="utf-8") as fichier:
         fichier.write("\n".join(lignes))
+    # une mesure de demonstration deja archivee dans ce dossier reste dans le README (section ajoutee a la fin)
+    completer_readme_demonstration(os.path.dirname(os.path.abspath(chemin)))
+
+
+# ---------------------------------------------------------------------------------------------------
+# Option --demonstration : durees de la demonstration devant le jury (rejeux et ouverture de la page)
+# ---------------------------------------------------------------------------------------------------
+
+NB_REJEUX_DEFAUT = 3  # rejeux complets de FD001 (dispersion d'un rejeu a l'autre)
+NB_OUVERTURES_SUIVANTES_DEFAUT = 2  # ouvertures de la page apres la premiere (meme processus)
+DELAI_COMMANDE_S = 900  # un rejeu dure environ 20 a 120 s : marge pour une machine chargee
+PREFIXE_DEMONSTRATION = "demonstration_"
+MARQUEUR_SECTION_DEMONSTRATION = "<!-- section-demonstration -->"
+MOTS_DES_VERDICTS = ["identique", "ECART", "non référencée", "objectif tenu", "Aucun écart", "Durée totale"]
+CYCLE_PAGE = 5  # nombre de vols recus avant d'afficher la prediction (comme tests/test_application.py)
+DELAI_PAGE_S = 180  # delai maximal d'un run de l'application dans AppTest
+
+
+def lancer_commande_chronometree(commande, delai_s=DELAI_COMMANDE_S):
+    """
+    Lance une commande dans un sous-processus, la chronometre et garde ce qu'elle affiche.
+
+    Parameters
+    ----------
+    commande : list de str
+        La commande complete (interpreteur compris).
+    delai_s : float, optionnel
+        Delai maximal en secondes ; au-dela, le sous-processus est arrete.
+
+    Returns
+    -------
+    dict
+        "duree_s", "code_sortie" (None si le delai est depasse), "delai_depasse" et "sortie" (texte affiche,
+        erreurs comprises).
+    """
+    debut = time.perf_counter()
+    resultat = {}
+    resultat["delai_depasse"] = False
+    try:
+        execution = subprocess.run(commande, cwd=RACINE_DEPOT, capture_output=True, text=True, timeout=delai_s)
+        resultat["code_sortie"] = execution.returncode
+        resultat["sortie"] = execution.stdout + execution.stderr
+    except subprocess.TimeoutExpired as erreur:
+        resultat["code_sortie"] = None
+        resultat["delai_depasse"] = True
+        resultat["sortie"] = "DELAI DEPASSE (" + str(delai_s) + " s)\n"
+        # en cas de delai depasse, subprocess renvoie des octets meme avec text=True : on les decode
+        for reste in [erreur.stdout, erreur.stderr]:
+            if isinstance(reste, bytes):
+                reste = reste.decode("utf-8", "replace")
+            if reste is not None:
+                resultat["sortie"] = resultat["sortie"] + reste
+    resultat["duree_s"] = round(time.perf_counter() - debut, 2)
+    return resultat
+
+
+def extraire_lignes_verdict(texte):
+    """
+    Garde les lignes d'un affichage de rejeu qui portent un verdict ou la duree totale.
+
+    Parameters
+    ----------
+    texte : str
+        Tout ce que le rejeu a affiche.
+
+    Returns
+    -------
+    list de str
+        Les lignes retenues, sans espaces de bord.
+    """
+    retenues = []
+    for ligne in texte.splitlines():
+        for mot in MOTS_DES_VERDICTS:
+            if mot in ligne:
+                retenues.append(ligne.strip())
+                break
+    return retenues
+
+
+def plan_des_rejeux(nb_rejeux):
+    """
+    Liste les rejeux a chronometrer : N fois FD001, puis FD002, puis FD004 moteur 25 (une fois chacun).
+
+    Parameters
+    ----------
+    nb_rejeux : int
+        Nombre de rejeux complets de FD001.
+
+    Returns
+    -------
+    list de tuple (str, list de str)
+        Pour chaque rejeu : son nom et ses arguments apres le script (sans interpreteur).
+    """
+    plan = []
+    for rang in range(nb_rejeux):
+        plan.append(("FD001 (rejeu " + str(rang + 1) + ")", []))
+    plan.append(("FD002", ["--sous-jeu", "FD002"]))
+    plan.append(("FD004 moteur 25", ["--sous-jeu", "FD004", "--moteur", "25"]))
+    return plan
+
+
+def mesurer_rejeux(nb_rejeux, executer=lancer_commande_chronometree):
+    """
+    Chronometre les rejeux du plan, a la suite, chacun dans son sous-processus (jamais en parallele).
+
+    Parameters
+    ----------
+    nb_rejeux : int
+        Nombre de rejeux complets de FD001.
+    executer : fonction, optionnel
+        Prend la commande, renvoie le dict de `lancer_commande_chronometree` (remplacable dans les tests).
+
+    Returns
+    -------
+    list de dict
+        Par rejeu : "nom", "commande", "duree_s", "code_sortie", "delai_depasse", "lignes_verdict" et "sortie".
+    """
+    script = os.path.join("scripts", "rejouer_pour_le_jury.py")
+    mesures = []
+    for nom, arguments in plan_des_rejeux(nb_rejeux):
+        commande = [sys.executable, script] + arguments
+        print("Rejeu " + nom + " ...", flush=True)
+        resultat = executer(commande)
+        mesure = {}
+        mesure["nom"] = nom
+        mesure["commande"] = ("python " + script + " " + " ".join(arguments)).strip()
+        mesure["duree_s"] = resultat["duree_s"]
+        mesure["code_sortie"] = resultat["code_sortie"]
+        mesure["delai_depasse"] = resultat["delai_depasse"]
+        mesure["lignes_verdict"] = extraire_lignes_verdict(resultat["sortie"])
+        mesure["sortie"] = resultat["sortie"]
+        mesures.append(mesure)
+        print("  " + str(mesure["duree_s"]) + " s, code de sortie " + str(mesure["code_sortie"]), flush=True)
+    return mesures
+
+
+def prediction_complete(etat, nb_exceptions):
+    """
+    Dit si la page a bien affiche des predictions completes : aucune exception et CYCLE_PAGE valeurs par modele.
+
+    Parameters
+    ----------
+    etat : dict-like
+        L'etat de session de l'application (cle "live_predictions" : modele -> liste des RUL predites).
+    nb_exceptions : int
+        Nombre d'exceptions affichees par l'application.
+
+    Returns
+    -------
+    bool
+        True seulement si tout est la (la page cree la liste d'un modele AVANT de la remplir : une cle ne suffit pas).
+    """
+    if nb_exceptions != 0:
+        return False
+    if "live_predictions" not in etat:
+        return False
+    predictions = etat["live_predictions"]
+    if len(predictions) == 0:
+        return False
+    for modele in predictions:
+        if len(predictions[modele]) != CYCLE_PAGE:
+            return False
+    return True
+
+
+def choisir_moteur_et_predire(application, sous_jeu):
+    """
+    Dans une application AppTest deja lancee : choisit un sous-jeu puis le moteur 1, recoit CYCLE_PAGE vols et calcule.
+
+    Parameters
+    ----------
+    application : streamlit.testing.v1.AppTest
+        L'application, deja lancee une fois.
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        "sous_jeu_s" (changer de sous-jeu : modeles charges si besoin), "choix_moteur_s", "prediction_s", "total_s",
+        "exceptions" et "prediction_affichee".
+    """
+    mesure = {}
+    debut = time.perf_counter()
+    application.selectbox(key="live_sous_jeu").select(sous_jeu).run()
+    t_sous_jeu = time.perf_counter()
+    application.selectbox(key="live_numero").select(1).run()
+    t_choix = time.perf_counter()
+    application.session_state["live_cycle"] = CYCLE_PAGE
+    application.run()
+    t_fin = time.perf_counter()
+    mesure["sous_jeu_s"] = round(t_sous_jeu - debut, 3)
+    mesure["choix_moteur_s"] = round(t_choix - t_sous_jeu, 3)
+    mesure["prediction_s"] = round(t_fin - t_choix, 3)
+    mesure["total_s"] = round(t_fin - debut, 3)
+    mesure["exceptions"] = len(application.exception)
+    mesure["prediction_affichee"] = prediction_complete(application.session_state, mesure["exceptions"])
+    return mesure
+
+
+def mesurer_ouverture_de_la_page(nb_suivantes):
+    """
+    Mesure, SANS navigateur, l'ouverture de la page « Tester un moteur » jusqu'a une prediction (streamlit AppTest).
+
+    La premiere ouverture du processus est chronometree depuis l'import des bibliotheques de calcul (torch, xgboost,
+    lightgbm, scikit-learn : l'application les importe a la premiere ouverture) et comprend le chargement des modeles
+    de FD001. Viennent ensuite `nb_suivantes` ouvertures dans le meme processus (caches chauds), puis deux changements
+    de sous-jeu dans la page deja ouverte : vers FD002 (modeles de FD002 a charger) puis retour vers FD001 (deja
+    charges). Chaque ouverture : (1) lancer l'application, (2) choisir FD001 puis le moteur 1, (3) recevoir CYCLE_PAGE
+    vols et calculer les predictions, comme tests/test_application.py. C'est un temps de rendu cote serveur Python :
+    il ne contient ni le navigateur, ni le reseau, ni l'affichage reel des graphiques.
+
+    Parameters
+    ----------
+    nb_suivantes : int
+        Nombre d'ouvertures apres la premiere.
+
+    Returns
+    -------
+    dict
+        "ouvertures" (liste de dict : rang, imports_s, ouverture_s, choix_moteur_s, prediction_s, total_s, exceptions,
+        prediction_affichee ; imports_s est compte dans total_s de la premiere ouverture et vaut 0 ensuite),
+        "changements" (liste de dict de `choisir_moteur_et_predire`, plus "vers") et "cycle".
+    """
+    debut_imports = time.perf_counter()
+    if RACINE_DEPOT not in sys.path:
+        sys.path.insert(0, RACINE_DEPOT)
+    from src import inference  # noqa: F401  (xgboost avant torch, voir src/deep_learning.py)
+    from streamlit.testing.v1 import AppTest
+    imports_s = round(time.perf_counter() - debut_imports, 3)
+
+    chemin_application = os.path.join(RACINE_DEPOT, "app", "tableau_de_bord.py")
+    ouvertures = []
+    application = None
+    for rang in range(1 + nb_suivantes):
+        ouverture = {}
+        ouverture["rang"] = rang + 1
+        ouverture["imports_s"] = 0.0
+        if rang == 0:
+            ouverture["imports_s"] = imports_s
+        debut = time.perf_counter()
+        application = AppTest.from_file(chemin_application, default_timeout=DELAI_PAGE_S)
+        application.run()
+        t_ouverture = time.perf_counter()
+        etapes = choisir_moteur_et_predire(application, "FD001")
+        ouverture["ouverture_s"] = round(t_ouverture - debut, 3)
+        ouverture["choix_moteur_s"] = round(etapes["sous_jeu_s"] + etapes["choix_moteur_s"], 3)
+        ouverture["prediction_s"] = etapes["prediction_s"]
+        ouverture["total_s"] = round(ouverture["imports_s"] + ouverture["ouverture_s"] + etapes["total_s"], 3)
+        ouverture["exceptions"] = etapes["exceptions"]
+        ouverture["prediction_affichee"] = etapes["prediction_affichee"]
+        ouvertures.append(ouverture)
+        print("  ouverture " + str(rang + 1) + " : " + str(ouverture["total_s"]) + " s", flush=True)
+    # changements de sous-jeu dans la derniere application ouverte : FD002 (froid) puis retour a FD001 (chaud)
+    changements = []
+    for sous_jeu in ["FD002", "FD001"]:
+        changement = choisir_moteur_et_predire(application, sous_jeu)
+        changement["vers"] = sous_jeu
+        changements.append(changement)
+        print("  changement vers " + sous_jeu + " : " + str(changement["total_s"]) + " s", flush=True)
+    return {"ouvertures": ouvertures, "changements": changements, "cycle": CYCLE_PAGE}
+
+
+def mesurer_page_en_sous_processus(nb_suivantes, dossier_temporaire):
+    """
+    Lance `mesurer_ouverture_de_la_page` dans un processus neuf (la premiere ouverture est alors vraiment la premiere).
+
+    Parameters
+    ----------
+    nb_suivantes : int
+        Nombre d'ouvertures apres la premiere.
+    dossier_temporaire : str
+        Dossier ou le sous-processus ecrit son resultat JSON.
+
+    Returns
+    -------
+    dict
+        Le resultat de `mesurer_ouverture_de_la_page`, plus "duree_processus_s" et "code_sortie" ; "ouvertures" est
+        vide si le sous-processus a echoue.
+    """
+    fichier_sortie = os.path.join(dossier_temporaire, "page.json")
+    commande = [sys.executable, os.path.abspath(__file__), "--worker-page", "--sortie", fichier_sortie,
+                "--nb-ouvertures-suivantes", str(nb_suivantes)]
+    execution = lancer_commande_chronometree(commande)
+    resultat = {"ouvertures": [], "changements": [], "cycle": CYCLE_PAGE}
+    if execution["code_sortie"] == 0 and os.path.exists(fichier_sortie):
+        with open(fichier_sortie, "r", encoding="utf-8") as fichier:
+            resultat = json.load(fichier)
+    else:
+        print("  ECHEC de la mesure de la page :\n" + execution["sortie"][-2000:])
+    resultat["duree_processus_s"] = execution["duree_s"]
+    resultat["code_sortie"] = execution["code_sortie"]
+    resultat["sortie"] = execution["sortie"]
+    return resultat
+
+
+def relever_charge():
+    """
+    Releve la charge de la machine (os.getloadavg : moyennes sur 1, 5 et 15 minutes).
+
+    Returns
+    -------
+    list de float
+        Les trois moyennes, arrondies a 2 decimales ([] si le systeme ne la fournit pas).
+    """
+    try:
+        valeurs = os.getloadavg()
+    except (OSError, AttributeError):
+        return []
+    charge = []
+    for valeur in valeurs:
+        charge.append(round(valeur, 2))
+    return charge
+
+
+def resumer_durees(durees):
+    """
+    Resume quelques durees : minimum, mediane, maximum (trop peu de valeurs pour un 95e centile).
+
+    Parameters
+    ----------
+    durees : list de float
+        Les durees en secondes.
+
+    Returns
+    -------
+    dict
+        "nb", "min_s", "mediane_s", "max_s" (valeurs vides : seulement "nb" a 0).
+    """
+    if len(durees) == 0:
+        return {"nb": 0}
+    resume = {}
+    resume["nb"] = len(durees)
+    resume["min_s"] = round(min(durees), 2)
+    resume["mediane_s"] = round(float(np.median(durees)), 2)
+    resume["max_s"] = round(max(durees), 2)
+    return resume
+
+
+def assembler_archive_demonstration(rejeux, page, conditions, charge_debut, charge_fin, heure_debut, heure_fin):
+    """
+    Assemble le JSON archive de la mesure des durees de la demonstration (sans les textes affiches, a part).
+
+    Parameters
+    ----------
+    rejeux : list de dict
+        Resultat de `mesurer_rejeux`.
+    page : dict
+        Resultat de `mesurer_page_en_sous_processus`.
+    conditions : dict
+        Resultat de `relever_conditions`.
+    charge_debut, charge_fin : list de float
+        Charge de la machine avant et apres la mesure.
+    heure_debut, heure_fin : datetime.datetime
+        Debut et fin de la mesure.
+
+    Returns
+    -------
+    dict
+        L'archive, sans les champs "sortie".
+    """
+    archive = {}
+    archive["type"] = "demonstration"
+    archive["date"] = heure_fin.date().isoformat()
+    archive["heure_debut"] = heure_debut.strftime("%H:%M:%S")
+    archive["heure_fin"] = heure_fin.strftime("%H:%M:%S")
+    archive["script"] = "scripts/mesurer_performances.py --demonstration"
+    archive["conditions"] = conditions
+    commit = conditions["commit"]
+    if not conditions["arbre_de_travail_propre"]:
+        commit = commit + " + modifications locales"
+    archive["commit_affiche"] = commit
+    archive["charge_systeme"] = {"debut": charge_debut, "fin": charge_fin}
+    rejeux_sans_sortie = []
+    durees_fd001 = []
+    for rejeu in rejeux:
+        copie = {}
+        for cle in rejeu:
+            if cle != "sortie":
+                copie[cle] = rejeu[cle]
+        rejeux_sans_sortie.append(copie)
+        if rejeu["nom"].startswith("FD001") and rejeu["code_sortie"] == 0:
+            durees_fd001.append(rejeu["duree_s"])
+    archive["rejeux"] = rejeux_sans_sortie
+    archive["resume_rejeux_fd001"] = resumer_durees(durees_fd001)
+    page_sans_sortie = {}
+    for cle in page:
+        if cle != "sortie":
+            page_sans_sortie[cle] = page[cle]
+    archive["page_tester_un_moteur"] = page_sans_sortie
+    ouvertures = page["ouvertures"]
+    archive["mesure_sans_navigateur"] = True
+    archive["premiere_ouverture_total_s"] = None  # imports des bibliotheques de calcul COMPRIS
+    archive["premiere_ouverture_imports_s"] = None
+    suivantes = []
+    for ouverture in ouvertures:
+        if ouverture["rang"] == 1:
+            archive["premiere_ouverture_total_s"] = ouverture["total_s"]
+            archive["premiere_ouverture_imports_s"] = ouverture["imports_s"]
+        else:
+            suivantes.append(ouverture["total_s"])
+    archive["ouvertures_suivantes_total_s"] = resumer_durees(suivantes)
+    archive["changements_de_sous_jeu"] = page.get("changements", [])
+    return archive
+
+
+def ecrire_demonstration(archive, rejeux, page, dossier_sortie, horodatage):
+    """
+    Ecrit le JSON archive et la sortie brute (textes affiches par les rejeux et par la mesure de la page).
+
+    Parameters
+    ----------
+    archive : dict
+        Resultat de `assembler_archive_demonstration`.
+    rejeux : list de dict
+        Resultat de `mesurer_rejeux` (avec "sortie").
+    page : dict
+        Resultat de `mesurer_page_en_sous_processus` (avec "sortie").
+    dossier_sortie : str
+        Dossier d'ecriture (cree si besoin).
+    horodatage : str
+        "AAAA-MM-JJ_HHMM", partie variable du nom des fichiers.
+
+    Returns
+    -------
+    tuple (str, str) ou None
+        Les noms du JSON et du fichier brut ; None si le JSON existe deja (une archive n'est jamais ecrasee).
+    """
+    os.makedirs(dossier_sortie, exist_ok=True)
+    nom_json = PREFIXE_DEMONSTRATION + horodatage + ".json"
+    nom_brut = PREFIXE_DEMONSTRATION + horodatage + "_sortie_brute.txt"
+    if os.path.exists(os.path.join(dossier_sortie, nom_json)):
+        return None
+    with open(os.path.join(dossier_sortie, nom_json), "w", encoding="utf-8") as fichier:
+        json.dump(archive, fichier, indent=2, ensure_ascii=False)
+        fichier.write("\n")
+    with open(os.path.join(dossier_sortie, nom_brut), "w", encoding="utf-8") as fichier:
+        for rejeu in rejeux:
+            fichier.write("=" * 100 + "\n")
+            fichier.write("REJEU " + rejeu["nom"] + " : " + rejeu["commande"] + "\n")
+            fichier.write("duree " + str(rejeu["duree_s"]) + " s, code de sortie " + str(rejeu["code_sortie"]) + "\n")
+            fichier.write("=" * 100 + "\n")
+            fichier.write(rejeu["sortie"] + "\n")
+        fichier.write("=" * 100 + "\n")
+        fichier.write("OUVERTURE DE LA PAGE (AppTest) : processus de " + str(page.get("duree_processus_s")) + " s, code de sortie "
+                      + str(page.get("code_sortie")) + "\n")
+        fichier.write("=" * 100 + "\n")
+        fichier.write(str(page.get("sortie", "")) + "\n")
+    return nom_json, nom_brut
+
+
+def lignes_section_demonstration(archive, nom_json, nom_brut):
+    """
+    Redige la section « Durées de la démonstration » du README des mesures.
+
+    Parameters
+    ----------
+    archive : dict
+        Le JSON d'une mesure de demonstration.
+    nom_json, nom_brut : str
+        Noms des deux fichiers de cette mesure (cites dans la section).
+
+    Returns
+    -------
+    list de str
+        Les lignes de la section, marqueur compris.
+    """
+    conditions = archive["conditions"]
+    lignes = []
+    lignes.append(MARQUEUR_SECTION_DEMONSTRATION)
+    lignes.append("## Durées de la démonstration")
+    lignes.append("")
+    lignes.append("Mesure du " + archive["date"] + " (de " + archive["heure_debut"] + " à " + archive["heure_fin"] + "), faite par "
+                  "`python scripts/mesurer_performances.py --demonstration`. Valeurs : [`" + nom_json + "`](" + nom_json
+                  + "). Textes affichés par les rejeux : [`" + nom_brut + "`](" + nom_brut + ").")
+    lignes.append("")
+    lignes.append("- Commit du code mesuré : `" + archive["commit_affiche"] + "`")
+    lignes.append("- Plateforme : " + conditions["systeme"] + ", " + str(conditions["processeur"]))
+    lignes.append("- Charge de la machine (`os.getloadavg`, 1, 5 et 15 minutes) : " + str(archive["charge_systeme"]["debut"])
+                  + " au début, " + str(archive["charge_systeme"]["fin"]) + " à la fin.")
+    if not conditions["arbre_de_travail_propre"]:
+        lignes.append("- ATTENTION : l'arbre de travail contenait des modifications non commitées : mesure NON définitive, à régénérer après le commit.")
+    lignes.append("")
+    lignes.append("| Rejeu | Commande | Durée (s) | Code de sortie | Lignes de verdict affichées |")
+    lignes.append("|---|---|---|---|---|")
+    for rejeu in archive["rejeux"]:
+        verdicts = " ; ".join(rejeu["lignes_verdict"])
+        verdicts = verdicts.replace("|", "/")
+        lignes.append("| " + rejeu["nom"] + " | `" + rejeu["commande"] + "` | " + str(rejeu["duree_s"]) + " | " + str(rejeu["code_sortie"]) + " | " + verdicts + " |")
+    lignes.append("")
+    resume = archive["resume_rejeux_fd001"]
+    if resume["nb"] > 0:
+        lignes.append("Rejeu complet de FD001, " + str(resume["nb"]) + " passages réussis : minimum " + str(resume["min_s"]) + " s, médiane "
+                      + str(resume["mediane_s"]) + " s, maximum " + str(resume["max_s"]) + " s (" + str(resume["nb"]) + " passages ne donnent pas un 95e centile).")
+        lignes.append("")
+    lignes.append("Ouverture de la page « Tester un moteur » jusqu'à une prédiction (FD001, moteur 1, "
+                  + str(archive["page_tester_un_moteur"]["cycle"]) + " vols reçus) :")
+    lignes.append("")
+    lignes.append("| Ouverture | Imports (s) | Lancer l'application (s) | Choisir le moteur (s) | Prédictions (s) | Total (s) | Prédiction affichée |")
+    lignes.append("|---|---|---|---|---|---|---|")
+    for ouverture in archive["page_tester_un_moteur"]["ouvertures"]:
+        nom = "première du processus"
+        if ouverture["rang"] > 1:
+            nom = "suivante n° " + str(ouverture["rang"] - 1)
+        lignes.append("| " + nom + " | " + str(ouverture["imports_s"]) + " | " + str(ouverture["ouverture_s"]) + " | "
+                      + str(ouverture["choix_moteur_s"]) + " | " + str(ouverture["prediction_s"]) + " | " + str(ouverture["total_s"])
+                      + " | " + str(ouverture["prediction_affichee"]) + " |")
+    lignes.append("")
+    lignes.append("Le total de la première ouverture contient l'import des bibliothèques de calcul (colonne « Imports ») et le "
+                  "chargement des modèles de FD001 ; les suivantes, dans le même processus, n'ont ni l'un ni l'autre.")
+    lignes.append("")
+    changements = archive["page_tester_un_moteur"].get("changements", [])
+    if len(changements) > 0:
+        lignes.append("Changement de sous-jeu dans la page déjà ouverte (moteur 1, " + str(archive["page_tester_un_moteur"]["cycle"])
+                      + " vols reçus) : le premier passage par FD002 charge ses modèles, le retour à FD001 les trouve déjà chargés.")
+        lignes.append("")
+        lignes.append("| Changement | Changer de sous-jeu (s) | Choisir le moteur (s) | Prédictions (s) | Total (s) | Prédiction affichée |")
+        lignes.append("|---|---|---|---|---|---|")
+        for changement in changements:
+            lignes.append("| vers " + changement["vers"] + " | " + str(changement["sous_jeu_s"]) + " | " + str(changement["choix_moteur_s"])
+                          + " | " + str(changement["prediction_s"]) + " | " + str(changement["total_s"]) + " | "
+                          + str(changement["prediction_affichee"]) + " |")
+        lignes.append("")
+    lignes.append("Ce qu'il ne faut pas lire dans ces chiffres :")
+    lignes.append("")
+    lignes.append("- Le temps de la page est un temps de rendu SANS navigateur (`streamlit.testing.v1.AppTest`, comme `tests/test_application.py`) : "
+                  "il ne contient ni le navigateur, ni le réseau, ni le dessin des graphiques. Un chargement dans un vrai navigateur n'est pas mesuré ici.")
+    lignes.append("- Une seule machine, quelques passages, une charge qui n'est pas contrôlée : ces durées sont des ordres de grandeur, pas des garanties.")
+    lignes.append("- Les rejeux sont lancés à la suite, chacun dans un processus neuf, avec le même interpréteur que ce script ; le cache disque du système peut déjà contenir les modèles.")
+    lignes.append("")
+    return lignes
+
+
+def completer_readme_demonstration(dossier):
+    """
+    Ajoute (ou remplace) la section « Durées de la démonstration » a la fin du README des mesures, si une mesure existe.
+
+    Le README de latence reste intact : on coupe seulement a partir du marqueur de section, puis on re-ecrit la
+    section depuis la derniere mesure de demonstration du dossier. Sans README ni mesure, ne fait rien.
+
+    Parameters
+    ----------
+    dossier : str
+        Le dossier des mesures (celui du README).
+
+    Returns
+    -------
+    bool
+        True si la section a ete ecrite.
+    """
+    chemin_readme = os.path.join(dossier, "README.md")
+    fichiers = sorted(glob_json_demonstration(dossier))
+    if len(fichiers) == 0 or not os.path.exists(chemin_readme):
+        return False
+    chemin_json = fichiers[-1]
+    with open(chemin_json, "r", encoding="utf-8") as fichier:
+        archive = json.load(fichier)
+    nom_json = os.path.basename(chemin_json)
+    nom_brut = nom_json[:-len(".json")] + "_sortie_brute.txt"
+    with open(chemin_readme, "r", encoding="utf-8") as fichier:
+        texte = fichier.read()
+    position = texte.find(MARQUEUR_SECTION_DEMONSTRATION)
+    if position >= 0:
+        texte = texte[:position]
+    texte = texte.rstrip("\n") + "\n\n"
+    section = "\n".join(lignes_section_demonstration(archive, nom_json, nom_brut))
+    with open(chemin_readme, "w", encoding="utf-8") as fichier:
+        fichier.write(texte + section)
+    return True
+
+
+def glob_json_demonstration(dossier):
+    """
+    Liste les JSON de mesure de demonstration d'un dossier.
+
+    Parameters
+    ----------
+    dossier : str
+        Le dossier des mesures.
+
+    Returns
+    -------
+    list de str
+        Les chemins des fichiers demonstration_*.json.
+    """
+    chemins = []
+    for nom in os.listdir(dossier):
+        if nom.startswith(PREFIXE_DEMONSTRATION) and nom.endswith(".json"):
+            chemins.append(os.path.join(dossier, nom))
+    return chemins
+
+
+def mesurer_la_demonstration(arguments):
+    """
+    Mesure les durees de la demonstration (rejeux et ouverture de la page) et les archive.
+
+    Parameters
+    ----------
+    arguments : argparse.Namespace
+        Les options : nb_rejeux, nb_ouvertures_suivantes, dossier_sortie.
+
+    Returns
+    -------
+    int
+        0 si tout a reussi (tous les codes de sortie nuls et la page affichee), 1 sinon.
+    """
+    heure_debut = datetime.datetime.now()
+    charge_debut = relever_charge()
+    dossier_temporaire = tempfile.mkdtemp(prefix="mesures_demo_")
+    rejeux = mesurer_rejeux(arguments.nb_rejeux)
+    print("Ouverture de la page (sans navigateur) ...", flush=True)
+    page = mesurer_page_en_sous_processus(arguments.nb_ouvertures_suivantes, dossier_temporaire)
+    heure_fin = datetime.datetime.now()
+    charge_fin = relever_charge()
+    archive = assembler_archive_demonstration(rejeux, page, relever_conditions(), charge_debut, charge_fin, heure_debut, heure_fin)
+    dossier_sortie = os.path.abspath(arguments.dossier_sortie)
+    ecrit = ecrire_demonstration(archive, rejeux, page, dossier_sortie, heure_fin.strftime("%Y-%m-%d_%H%M"))
+    if ecrit is None:
+        print("REFUS : une mesure de demonstration existe deja pour cette minute (relancer dans une minute)")
+        return 1
+    completer_readme_demonstration(dossier_sortie)
+    print("")
+    for rejeu in archive["rejeux"]:
+        print(f"{rejeu['nom']:<20} {rejeu['duree_s']:7.1f} s   code {rejeu['code_sortie']}")
+    print("Page : première ouverture " + str(archive["premiere_ouverture_total_s"]) + " s ; suivantes " + str(archive["ouvertures_suivantes_total_s"]))
+    print(f"\nFichiers ecrits dans {dossier_sortie} : {ecrit[0]}, {ecrit[1]}")
+    reussi = page["code_sortie"] == 0 and len(page["ouvertures"]) > 0
+    for rejeu in rejeux:
+        if rejeu["code_sortie"] != 0:
+            reussi = False
+    for ouverture in page["ouvertures"] + page.get("changements", []):
+        if not ouverture["prediction_affichee"] or ouverture["exceptions"] != 0:
+            reussi = False
+    if reussi:
+        return 0
+    return 1
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -713,6 +1356,12 @@ def main(argv=None):
                            help="series successives de la mesure de latence (defaut : 3) ; le CSV brut porte une colonne serie")
     analyseur.add_argument("--dossier-sortie", default=DOSSIER_MESURES,
                            help="dossier des trois fichiers ecrits (defaut : docs/resultats/mesures/) ; pour verifier sans toucher a docs/")
+    analyseur.add_argument("--demonstration", action="store_true",
+                           help="mesure les durees de la demonstration (rejeux du jury, ouverture de la page) au lieu de la latence")
+    analyseur.add_argument("--nb-rejeux", type=int, default=NB_REJEUX_DEFAUT, help="avec --demonstration : rejeux complets de FD001 (defaut : 3)")
+    analyseur.add_argument("--nb-ouvertures-suivantes", type=int, default=NB_OUVERTURES_SUIVANTES_DEFAUT,
+                           help="avec --demonstration : ouvertures de la page apres la premiere (defaut : 2)")
+    analyseur.add_argument("--worker-page", action="store_true", help="usage interne : mesure l'ouverture de la page dans ce processus")
     analyseur.add_argument("--worker", choices=SOUS_JEUX, help="usage interne : mesure UN sous-jeu dans ce processus")
     analyseur.add_argument("--sortie", help="usage interne : fichier JSON du sous-processus")
     arguments = analyseur.parse_args(argv)
@@ -723,6 +1372,19 @@ def main(argv=None):
     # temporaire pour ne pas ajouter d'evenements de mesure au journal de la demonstration
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["AERO_PREDICT_DOSSIER_JOURNAL"] = tempfile.mkdtemp(prefix="journal_mesures_")
+
+    # mode sous-processus de la page : ouvertures successives de l'application, resultat ecrit dans un fichier
+    if arguments.worker_page:
+        resultat = mesurer_ouverture_de_la_page(arguments.nb_ouvertures_suivantes)
+        with open(arguments.sortie, "w", encoding="utf-8") as fichier:
+            json.dump(resultat, fichier)
+        return 0
+
+    # mode demonstration : durees des rejeux du jury et de l'ouverture de la page
+    if arguments.demonstration:
+        if arguments.nb_rejeux < 1:
+            analyseur.error("--nb-rejeux doit etre au moins 1")
+        return mesurer_la_demonstration(arguments)
 
     # mode sous-processus : mesure d'un seul sous-jeu, resultat ecrit dans un fichier
     if arguments.worker:

@@ -1954,6 +1954,11 @@ def predire_un_modele(entree, preparees, membres=None):
         # une ligne : les features du cycle t (meme ordre que le train), RUL negative ramenee a 0
         ligne = preparees[entree["feature_cols"]].iloc[[-1]]
         prediction = np.asarray(entree["objet"].predict(ligne), dtype=float)
+        # une ligne en entree : une seule valeur attendue en sortie ; toute autre forme (valeurs en trop, plusieurs
+        # colonnes) viole l'interface d'un modele et ne doit pas passer en silence (tests/test_remplacement.py)
+        if prediction.shape != (1,):
+            raise ValueError(f"Prédiction inexploitable : le modèle a rendu une sortie de forme {prediction.shape} "
+                             f"pour une seule ligne, une valeur attendue.")
         return float(np.clip(prediction, a_min=0.0, a_max=None)[0])
 
     # reseau : fenetre des `longueur` derniers cycles (1..t seulement, remplissage par le cycle 1 au debut)
