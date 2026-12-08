@@ -131,7 +131,7 @@ def ajouter_zone_alerte(fig, seuil_alerte):
 # Page "Tester un moteur"
 # ---------------------------------------------------------------------------------------------------
 
-def figure_prediction_en_direct(predictions, seuil_alerte, titre, cycle_max_axe, rul_max_axe, verite=None):
+def figure_prediction_en_direct(predictions, seuil_alerte, titre, cycle_max_axe, rul_max_axe, verite=None, bande=None):
     """
     Trace la RUL predite EN DIRECT par chaque modele, du cycle 1 au cycle courant, et la verite si revelee.
 
@@ -153,6 +153,9 @@ def figure_prediction_en_direct(predictions, seuil_alerte, titre, cycle_max_axe,
         La plus grande RUL a afficher (fixe l'axe vertical).
     verite : pandas.DataFrame ou None, optionnel
         Lignes des cycles 1..t : "time_cycles", "rul_vraie", "rul_vraie_cappee" ; None : verite cachee.
+    bande : tuple (str, list de float, list de float) ou None, optionnel
+        L'intervalle du modele principal : (cle du modele, bornes basses, bornes hautes) aux cycles 1..t, trace
+        comme une bande translucide de la couleur du modele, sous les courbes. None : pas de bande.
 
     Returns
     -------
@@ -161,6 +164,21 @@ def figure_prediction_en_direct(predictions, seuil_alerte, titre, cycle_max_axe,
     """
     fig = go.Figure()
     ajouter_zone_alerte(fig, seuil_alerte)
+
+    # bande de l'intervalle (deux traces : la borne haute invisible, puis la borne basse remplie jusqu'a elle)
+    if bande is not None and len(bande[1]) > 0:
+        modele_bande, bornes_basses, bornes_hautes = bande
+        cycles_bande = list(range(1, len(bornes_basses) + 1))
+        nom_bande = MODELES_CONNUS.get(modele_bande, modele_bande)
+        fig.add_trace(go.Scatter(
+            x=cycles_bande, y=bornes_hautes, mode="lines", line={"width": 0}, showlegend=False,
+            legendgroup=modele_bande, hovertemplate=f"Borne haute {nom_bande} : " + "%{y:.0f} cycles<extra></extra>",
+        ))
+        fig.add_trace(go.Scatter(
+            x=cycles_bande, y=bornes_basses, mode="lines", line={"width": 0}, fill="tonexty",
+            fillcolor=couleur_modele(modele_bande), opacity=0.2, name=f"Intervalle {nom_bande}",
+            legendgroup=modele_bande, hovertemplate=f"Borne basse {nom_bande} : " + "%{y:.0f} cycles<extra></extra>",
+        ))
 
     # verite (seulement si elle a ete revelee)
     if verite is not None and len(verite) > 0:

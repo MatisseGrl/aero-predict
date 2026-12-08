@@ -79,23 +79,35 @@ LECTEURS_A_ARGUMENT = ["charger_sous_jeu", "load_fd001"]
 LISTE_BLANCHE_APPELANTS = {
     # evaluation finale : preparation du jeu de test de FD001, memes transformations que le train
     "src/features.py::preparer_test": "evaluation finale (FD001)",
-    # evaluation finale : charge le train ET le test d'un sous-jeu en une seule fois (lecture groupee)
-    "src/sous_jeux.py::preparer_sous_jeu": "evaluation finale et generation des predictions de test (lecture groupee)",
+    # evaluation finale : ajoute le test d'un sous-jeu a un contexte deja appris sur le train (preparer_sous_jeu_train)
+    "src/sous_jeux.py::ajouter_test_au_contexte": "evaluation finale et generation des predictions de test",
     # evaluation finale : plancher du RMSE sur la RUL brute (comptage des moteurs dont la RUL depasse 125)
     "src/evaluation_sous_jeu.py::plancher_rmse_rul_brute": "evaluation finale (notebooks de resultats)",
     # demonstration : rejeu d'un moteur du jeu de test dans l'application
     "src/inference.py::mesures_moteur_test": "demonstration (rejeu d'un moteur de test)",
     "src/inference.py::lister_moteurs_test": "demonstration (liste des moteurs de test)",
+    # explicabilite : l'importance globale decrit un modele deja entraine sur les moteurs de test, ne regle rien
+    "src/explicabilite.py::importance_globale": "explicabilite (description d'un modele deja entraine)",
 }
+
+# Noms qu'aucun import ne doit renommer ni aucun texte designer : les lecteurs, et les fonctions qui chargent le
+# test pour les autres (si l'une etait appelee sous un alias, le parcours des appels ne verrait plus le chemin).
+NOMS_SURVEILLES = LECTEURS_DU_TEST + [
+    "preparer_test", "preparer_sous_jeu", "ajouter_test_au_contexte", "preparer_tableaux", "preparer_fenetres",
+    "preparer_donnees", "ajouter_test_aux_donnees", "predictions_test_dernier_cycle",
+]
 
 # Points d'entree du code de SELECTION (choix de reglages, de variables, de preparation) : ils ne devraient
 # jamais atteindre un lecteur du test, meme indirectement. Chaque ligne : (fichier, fonction).
 RACINES_DE_SELECTION = [
+    ("scripts/optimiser_reseaux.py", "etape_ensemble"),  # choix des ensembles de reseaux (decoupages neufs)
+    ("scripts/entrainer_deep_learning.py", "etape_candidats"),  # choix des versions des reseaux (A, B, A+B)
     ("scripts/optimiser_reseaux.py", "objectif"),  # fonction minimisee par Optuna (un essai)
     ("scripts/optimiser_reseaux.py", "etape_optuna"),  # recherche des reglages des reseaux
     ("scripts/optimiser_reseaux.py", "etape_confirmer"),  # confirmation sur 3 decoupages neufs
     ("scripts/optimiser_reseaux.py", "etape_ablation"),  # choix des variables d'entree
     ("scripts/generer_predictions_arbres.py", "lancer_ablations"),  # choix de la preparation (FD002, FD004)
+    ("scripts/generer_predictions_arbres.py", "choisir_jeux_features"),  # choix du jeu de features (CV sur le train)
     ("scripts/entrainer_deep_learning.py", "etape_choix_entrees"),  # choix des entrees des reseaux
 ]
 
@@ -183,10 +195,12 @@ def analyser_code():
     (le resultat est alors une sur-approximation : il peut signaler un chemin qui n'existe pas, jamais en
     manquer un). Les chemins trouves sont affiches en entier, pour etre verifies a la main.
 
-    Limites assumees (raccourcis) : l'analyse suit les noms, pas les valeurs ; un alias d'import et un chemin
-    de test construit hors des 3 modules des lecteurs sont refuses par `test_aucun_alias_ni_chemin_du_test_hors_des_lecteurs`,
-    mais un lecteur qui construirait son chemin d'une autre facon (os.path.join, pathlib) passerait ; et tant que
-    le test de selection est en xfail strict, seul un NOUVEAU chemin direct est attrape, pas un nouveau chemin indirect.
+    Limites assumees (raccourcis) : l'analyse suit les noms, pas les valeurs ; un alias d'import, un nom de
+    lecteur ou de preparation du test ecrit comme texte (`getattr(module, "charger_sous_jeu")`) et un chemin de
+    test construit hors des 3 modules des lecteurs sont refuses par `test_aucun_alias_ni_chemin_du_test_hors_des_lecteurs`,
+    mais un lecteur qui construirait son chemin d'une autre facon (os.path.join, pathlib) passerait, et un nom
+    construit par calcul (`"charger_" + "sous_jeu"`) aussi. Les chemins indirects, eux, sont attrapes par
+    `test_le_code_de_selection_ne_charge_jamais_le_test` (parcours en largeur sur tous les appels).
 
     Returns
     -------
@@ -256,6 +270,8 @@ MODULES_DES_LECTEURS = ["src/features.py", "src/sous_jeux.py", "src/preprocessin
 MOTIFS_DE_CHEMIN_DU_TEST = ["test_FD", "RUL_FD", "data/test_", "data/RUL_", "/RUL_"]
 ETIQUETTES_SANS_LECTURE = {
     "app/vues/prediction_en_direct.py": "etiquette affichee : nom du fichier d'ou vient le moteur rejoue",
+    "scripts/calibrer_intervalles.py": "texte du rapport : decrit la mesure de couverture, cite RUL_FD00X.txt, ne lit rien",
+    "app/vues/influence.py": "legende affichee : cite data/test_FD00X.txt d'ou viennent les moteurs decrits, ne lit rien",
     "scripts/generer_predictions_arbres.py": "texte de description de la methode : cite RUL_FD00X.txt, ne lit rien",
     "src/evaluation_sous_jeu.py": "texte du pied de page des notebooks : liste les fichiers lus, ne lit rien",
 }
@@ -263,7 +279,8 @@ ETIQUETTES_SANS_LECTURE = {
 
 def lister_alias_de_lecteurs():
     """
-    Cherche les imports qui renomment un lecteur du test (`from ... import charger_sous_jeu as lire`).
+    Cherche les imports qui renomment un lecteur du test ou une fonction qui prepare le test
+    (`from ... import charger_sous_jeu as lire`), et les textes qui designent un de ces noms (`getattr`).
 
     Un alias rendrait l'analyse des appels aveugle : le nom appele ne serait plus celui du lecteur.
 
@@ -280,8 +297,10 @@ def lister_alias_de_lecteurs():
         for noeud in ast.walk(arbre):
             if isinstance(noeud, (ast.Import, ast.ImportFrom)):
                 for alias in noeud.names:
-                    if alias.name in LECTEURS_DU_TEST and alias.asname is not None:
+                    if alias.name in NOMS_SURVEILLES and alias.asname is not None:
                         trouves.append(f"{relatif}:{noeud.lineno} {alias.name} as {alias.asname}")
+            if isinstance(noeud, ast.Constant) and isinstance(noeud.value, str) and noeud.value in NOMS_SURVEILLES:
+                trouves.append(f"{relatif}:{noeud.lineno} texte {noeud.value!r} (appel indirect ?)")
     return trouves
 
 
@@ -317,7 +336,7 @@ def lister_chemins_du_test_hors_des_lecteurs():
 
 
 def test_aucun_alias_ni_chemin_du_test_hors_des_lecteurs():
-    """EX-10 (garde-fou) : aucun lecteur du test n'est renomme a l'import, et aucun chemin de fichier de test n'est construit hors des 3 modules des lecteurs."""
+    """EX-10 (garde-fou) : aucun lecteur ni aucune preparation du test n'est renomme a l'import ou designe par un texte, et aucun chemin de fichier de test n'est construit hors des 3 modules des lecteurs."""
     assert lister_alias_de_lecteurs() == [], "alias de lecteur du test (l'analyse des appels ne le voit plus)"
     assert lister_chemins_du_test_hors_des_lecteurs() == [], "chemin de fichier de test construit hors des lecteurs"
 
@@ -336,6 +355,9 @@ def test_les_lecteurs_du_test_et_les_racines_de_selection_sont_connus():
     # chaque point d'entree de selection existe encore (sinon le test de selection ne prouverait rien)
     for fichier, nom in RACINES_DE_SELECTION:
         assert fichier + "::" + nom in par_fonction, f"racine de selection introuvable : {fichier}::{nom}"
+    # l'analyse n'est pas aveugle : depuis l'evaluation finale (qui, elle, a le droit de lire le test) elle trouve un chemin
+    assert chemin_vers_un_lecteur("etape_final", par_nom) is not None, "l'analyse ne voit plus le test depuis l'evaluation finale"
+    assert chemin_vers_un_lecteur("predictions_test_dernier_cycle", par_nom) is not None, "l'analyse ne voit plus le test depuis les predictions de test"
 
 
 def test_seules_les_fonctions_de_la_liste_blanche_appellent_un_lecteur_du_test():
@@ -355,14 +377,8 @@ def test_seules_les_fonctions_de_la_liste_blanche_appellent_un_lecteur_du_test()
     assert perimes == [], f"entrees de la liste blanche qui n'appellent plus de lecteur : {perimes}"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "EX-10 NON SATISFAITE : le code de selection charge le test. scripts/optimiser_reseaux.py appelle "
-    "opt.preparer_tableaux(...) qui charge train ET test dans le meme dictionnaire (src/optimisation_reseaux.py), "
-    "meme quand seul le train est utilise ; lancer_ablations passe par preparer_sous_jeu, qui charge aussi le test. "
-    "L'analyse statique ne dit pas si ces valeurs servent a choisir ; "
-    "elle montre que la separation n'est pas structurelle. A corriger : charger le test seulement a l'etape finale."))
 def test_le_code_de_selection_ne_charge_jamais_le_test():
-    """EX-10 : aucun point d'entree de selection (Optuna, ablations, choix des entrees) n'atteint un lecteur du test."""
+    """EX-10 : aucun point d'entree de selection (Optuna, ablations, choix des entrees, candidats, ensembles) n'atteint, directement ou par un appel indirect, un lecteur du test."""
     par_fonction, par_nom = analyser_code()
     chemins_trouves = []
     for fichier, nom in RACINES_DE_SELECTION:
@@ -370,6 +386,23 @@ def test_le_code_de_selection_ne_charge_jamais_le_test():
         if chemin is not None:
             chemins_trouves.append(fichier + "::" + " -> ".join(chemin))
     assert chemins_trouves == [], "le code de selection atteint un lecteur du test :\n" + "\n".join(chemins_trouves)
+
+
+def test_les_valeurs_de_k_figees_sont_celles_de_la_regle_sur_les_donnees():
+    """EX-10 : la table VALEURS_ECART_INITIAL_PAR_SOUS_JEU (qui evite de lire le test dans la selection) redonne, pour les 4 sous-jeux, la regle d'origine : k strictement plus petit que le plus court moteur test, ou [20] si aucun ne passe."""
+    from src.optimisation_reseaux import VALEURS_ECART_INITIAL_PAR_SOUS_JEU, valeurs_ecart_initial
+
+    for sous_jeu in DESCRIPTION_SOUS_JEUX:
+        test = charger_sous_jeu(sous_jeu, "test")  # un test peut lire le test : il ne sert pas a choisir
+        plus_court = int(test.groupby("unit_number")["time_cycles"].max().min())  # cycles du plus court moteur test
+        attendu = []
+        for k in [20, 25, 30]:
+            if k < plus_court:
+                attendu.append(k)
+        if len(attendu) == 0:
+            attendu.append(20)
+        assert VALEURS_ECART_INITIAL_PAR_SOUS_JEU[sous_jeu] == attendu, sous_jeu
+        assert valeurs_ecart_initial(sous_jeu) == attendu, sous_jeu
 
 
 # ---------------------------------------------------------------------------------------------------

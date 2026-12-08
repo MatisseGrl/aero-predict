@@ -1,17 +1,18 @@
 """
-Application de demo du prototype Aero Predict (application web locale Streamlit), trois pages.
+Application de demo du prototype Aero Predict (application web locale Streamlit), quatre pages.
 
 Lancement, depuis la racine du depot :
 
     streamlit run app/tableau_de_bord.py
 
 Ce fichier ne fait que quatre choses : regler le calcul parallele sur un seul coeur (voir ci-dessous), rendre
-`import src...` et `import app...` possibles, regler la page (titre, largeur) et declarer les trois pages
+`import src...` et `import app...` possibles, regler la page (titre, largeur) et declarer les quatre pages
 (navigation multipage `st.navigation`) :
 
 1. "Tester un moteur" (app/vues/prediction_en_direct.py, page par defaut) : prediction de la RUL en direct ;
 2. "Comparer les modeles" (app/vues/comparaison.py) : metriques de test des fichiers sorties/predictions/ ;
-3. "Explorer les signaux" (app/vues/exploration.py) : capteurs d'un moteur d'entrainement, avant et apres la preparation.
+3. "Explorer les signaux" (app/vues/exploration.py) : capteurs d'un moteur d'entrainement, avant et apres la preparation ;
+4. "Expliquer une prediction" (app/vues/influence.py) : capteurs qui font monter ou descendre la RUL predite (XGBoost, LightGBM).
 """
 
 import os
@@ -46,11 +47,12 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# les trois pages, dans l'ordre de la demo (chemins relatifs a ce fichier)
+# les quatre pages, dans l'ordre de la demo (chemins relatifs a ce fichier)
 PAGES = [
     st.Page("vues/prediction_en_direct.py", title="Tester un moteur", icon=":material/flight_takeoff:", default=True),
     st.Page("vues/comparaison.py", title="Comparer les modèles", icon=":material/compare_arrows:", url_path="comparaison"),
     st.Page("vues/exploration.py", title="Explorer les signaux", icon=":material/monitoring:", url_path="exploration"),
+    st.Page("vues/influence.py", title="Expliquer une prédiction", icon=":material/insights:", url_path="influence"),
 ]
 
 page = st.navigation(PAGES, position="top")  # menu horizontal en haut, pas de barre laterale

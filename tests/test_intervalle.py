@@ -1,0 +1,323 @@
+"""
+Tests de l'intervalle autour de la RUL predite (services IH-06 et CO-28) : src/intervalle.py, scripts/calibrer_intervalles.py,
+src/inference.py et la page "Tester un moteur".
+
+Lancement, depuis la racine du depot : python -m pytest -q -p no:cacheprovider tests/test_intervalle.py
+
+Les tests de calcul (a la main, sur de petits tableaux), de coherence des fichiers versionnes de
+docs/resultats/intervalles/ et de lecture du code du script ne lisent ni models/ ni sorties/. Les deux tests qui
+ont besoin des reseaux ou de la page (enveloppe des 5 LSTM, affichage AppTest) se sautent, avec la commande a lancer,
+quand ces artefacts manquent (comme tests/test_application.py).
+"""
+
+import ast
+import json
+import os
+import sys
+import types
+
+import numpy as np
+import pytest
+
+# racine du depot (dossier parent de tests/) importable, pour "import src..." quel que soit le dossier de lancement
+RACINE_DEPOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if RACINE_DEPOT not in sys.path:
+    sys.path.insert(0, RACINE_DEPOT)
+
+from src import inference as inf  # noqa: E402  (xgboost avant torch, voir src/deep_learning.py)
+from src import intervalle  # noqa: E402
+from src.contrat_predictions import SOUS_JEUX  # noqa: E402
+from src.sous_jeux import charger_sous_jeu  # noqa: E402
+from tests.test_application import COMMANDE_PREPARATION, ouvrir_application  # noqa: E402
+from tests.test_entrees_invalides import texte_moteur  # noqa: E402  (ecrit un moteur de test en texte C-MAPSS)
+
+CHEMIN_SCRIPT = os.path.join(RACINE_DEPOT, "scripts", "calibrer_intervalles.py")
+
+
+# ---------------------------------------------------------------------------------------------------
+# Calcul, a la main sur de petits tableaux
+# ---------------------------------------------------------------------------------------------------
+
+def test_indice_de_tranche_aux_bornes():
+    """Une prediction egale a une borne passe dans la tranche du dessus ; 0 est dans la premiere, 130 dans la derniere."""
+    bornes = (30.0, 60.0, 100.0)
+    assert intervalle.indice_tranche(0.0, bornes) == 0
+    assert intervalle.indice_tranche(29.9, bornes) == 0
+    assert intervalle.indice_tranche(30.0, bornes) == 1
+    assert intervalle.indice_tranche(59.0, bornes) == 1
+    assert intervalle.indice_tranche(60.0, bornes) == 2
+    assert intervalle.indice_tranche(100.0, bornes) == 3
+    assert intervalle.indice_tranche(130.0, bornes) == 3
+
+
+def test_demi_largeur_calculee_a_la_main():
+    """
+    Dix erreurs absolues 1, 2, 2, 3, 4, 5, 6, 8, 9, 20 dans une tranche : le quantile a 90 % est la 9e plus petite, 9.
+
+    Les trois autres tranches ont une seule erreur (3, 4, 5) : leur demi-largeur est cette erreur.
+    """
+    erreurs = [1, 2, 2, 3, 4, 5, 6, 8, 9, 20]
+    predictions = []
+    vrais = []
+    for erreur in erreurs:  # tranche 1 (de 30 a 60) : prediction 45, vraie valeur 45 + erreur
+        predictions.append(45.0)
+        vrais.append(45.0 + erreur)
+    predictions = predictions + [10.0, 80.0, 120.0]  # une prediction dans chacune des trois autres tranches
+    vrais = vrais + [13.0, 76.0, 125.0]  # erreurs 3, 4, 5
+    demi_largeurs, effectifs = intervalle.demi_largeurs_par_tranche(predictions, vrais, (30.0, 60.0, 100.0), 0.9)
+    assert demi_largeurs == [3.0, 9.0, 4.0, 5.0]
+    assert effectifs == [1, 10, 1, 1]
+
+
+def test_tranche_vide_leve_une_erreur():
+    """Une tranche sans aucune prediction n'a pas d'erreur a quantiler : erreur claire, jamais une demi-largeur inventee."""
+    with pytest.raises(ValueError, match="aucune prediction"):
+        intervalle.demi_largeurs_par_tranche([10.0, 20.0], [12.0, 18.0], (30.0, 60.0, 100.0))
+
+
+def test_intervalle_arbres_et_borne_a_zero():
+    """Prediction 45, demi-largeur 9 : [36 ; 54]. Prediction 3, demi-largeur 5 : la borne basse est 0, pas -2."""
+    demi_largeurs = [5.0, 9.0, 20.0, 12.0]
+    bornes = (30.0, 60.0, 100.0)
+    assert intervalle.intervalle_arbres(45.0, demi_largeurs, bornes) == (36.0, 54.0)
+    assert intervalle.intervalle_arbres(3.0, demi_largeurs, bornes) == (0.0, 8.0)
+
+
+def test_enveloppe_contient_la_moyenne():
+    """L'enveloppe de 5 predictions est (minimum, maximum) et contient leur moyenne."""
+    valeurs = [110.0, 112.0, 114.0, 115.0, 119.0]
+    bas, haut = intervalle.enveloppe(valeurs)
+    assert (bas, haut) == (110.0, 119.0)
+    assert bas <= float(np.mean(valeurs)) <= haut
+    assert intervalle.enveloppe([42.0]) == (42.0, 42.0)  # un seul membre : intervalle reduit a un point
+
+
+def test_couverture_d_un_cas_construit():
+    """Vraies valeurs 10, 20, 30 ; intervalles [8;12], [25;35], [28;32] : seul le deuxieme manque, couverture 2/3 ; bornes comprises."""
+    assert intervalle.couverture([10, 20, 30], [8, 25, 28], [12, 35, 32]) == pytest.approx(2.0 / 3.0)
+    assert intervalle.couverture([10, 20], [10, 20], [10, 20]) == 1.0  # la vraie valeur sur la borne est dedans
+    with pytest.raises(ValueError):
+        intervalle.couverture([], [], [])
+
+
+# ---------------------------------------------------------------------------------------------------
+# Fichiers versionnes de docs/resultats/intervalles/
+# ---------------------------------------------------------------------------------------------------
+
+def lire_fichier_calibration(sous_jeu):
+    """Lit docs/resultats/intervalles/intervalles_<SOUS_JEU>.json (versionne dans git : son absence est un echec, pas un saut)."""
+    chemin = inf.chemin_calibration_intervalles(sous_jeu)
+    assert os.path.exists(chemin), f"{chemin} absent : lancer python scripts/calibrer_intervalles.py"
+    with open(chemin, "r", encoding="utf-8") as fichier:
+        return json.load(fichier)
+
+
+def test_fichiers_versionnes_coherents():
+    """
+    Pour chaque sous-jeu : niveau vise 0,9, 4 tranches de demi-largeurs positives qui couvrent TOUTES les lignes du
+    train (somme des effectifs = nombre de lignes), couvertures entre 0 et 1, couverture en validation >= 0,9.
+    """
+    for sous_jeu in SOUS_JEUX:
+        fichier = lire_fichier_calibration(sous_jeu)
+        assert fichier["sous_jeu"] == sous_jeu
+        assert fichier["niveau_vise"] == 0.9
+        assert fichier["bornes_tranches"] == [30.0, 60.0, 100.0]
+        nb_lignes_train = len(charger_sous_jeu(sous_jeu, "train"))
+        assert sorted(fichier["modeles"].keys()) == sorted(inf.MODELES_INTERVALLE_ARBRES)
+        for modele in fichier["modeles"]:
+            fiche = fichier["modeles"][modele]
+            assert len(fiche["demi_largeurs"]) == 4
+            assert len(fiche["nb_residus"]) == 4
+            for valeur in fiche["demi_largeurs"]:
+                assert valeur > 0.0
+            for effectif in fiche["nb_residus"]:
+                assert effectif > 0  # aucune tranche vide
+            assert sum(fiche["nb_residus"]) == nb_lignes_train  # chaque prediction tombe dans une tranche
+            assert 0.0 <= fiche["couverture_test"] <= 1.0
+            assert fiche["couverture_validation"] >= fichier["niveau_vise"]  # quantile "au-dessus" : jamais moins que le niveau
+            assert fiche["largeur_moyenne_test"] > 0.0
+            assert fiche["nb_moteurs_test"] > 0
+        assert 0.0 <= fichier["lstm"]["couverture_test"] <= 1.0
+        assert fichier["lstm"]["largeur_moyenne_test"] >= 0.0
+        for cle in ["date", "commit", "versions"]:
+            assert cle in fichier
+
+
+def test_calibration_ne_recoit_aucune_donnee_de_test():
+    """
+    Lecture du code (arbre syntaxique) : `calibrer_modele` ne prend que X, y, groups et config du train, ne nomme rien
+    qui touche au test, et `calibrer_sous_jeu` fige les demi-largeurs de TOUS les modeles avant le premier appel
+    qui lit le test (`mesurer_sur_le_test`).
+    """
+    with open(CHEMIN_SCRIPT, "r", encoding="utf-8") as fichier:
+        arbre = ast.parse(fichier.read())
+    fonctions = {}
+    for noeud in ast.walk(arbre):
+        if isinstance(noeud, ast.FunctionDef):
+            fonctions[noeud.name] = noeud
+
+    calibration = fonctions["calibrer_modele"]
+    arguments = []
+    for argument in calibration.args.args:
+        arguments.append(argument.arg)
+    assert arguments == ["X", "y", "groups", "config"]  # aucun parametre qui puisse porter des donnees de test
+
+    interdits = ["test", "lire_predictions", "charger_sous_jeu", "mesures_moteur_test", "lister_moteurs"]
+    for noeud in ast.walk(calibration):
+        nom = None
+        if isinstance(noeud, ast.Name):
+            nom = noeud.id
+        if isinstance(noeud, ast.Attribute):
+            nom = noeud.attr
+        if nom is None:
+            continue
+        for mot in interdits:
+            assert mot not in nom.lower(), f"calibrer_modele nomme {nom!r}"
+
+    # ordre dans calibrer_sous_jeu : tous les appels a calibrer_modele precedent le premier appel qui lit le test
+    ligne_derniere_calibration = 0
+    ligne_premiere_mesure = 10 ** 9
+    for noeud in ast.walk(fonctions["calibrer_sous_jeu"]):
+        if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name):
+            if noeud.func.id == "calibrer_modele":
+                ligne_derniere_calibration = max(ligne_derniere_calibration, noeud.lineno)
+            if noeud.func.id == "mesurer_sur_le_test":
+                ligne_premiere_mesure = min(ligne_premiere_mesure, noeud.lineno)
+    assert 0 < ligne_derniere_calibration < ligne_premiere_mesure < 10 ** 9
+
+    # ce que l'appelant PASSE : X vient de contexte["train"][...], y de contexte["y"], groups de contexte["groups"]
+    attendus = [("train", True), ("y", False), ("groups", False)]
+    nb_appels = 0
+    for noeud in ast.walk(fonctions["calibrer_sous_jeu"]):
+        if not (isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name) and noeud.func.id == "calibrer_modele"):
+            continue
+        nb_appels += 1
+        for position in range(3):
+            cle_attendue, avec_colonnes = attendus[position]
+            argument = noeud.args[position]
+            assert isinstance(argument, ast.Subscript)
+            if avec_colonnes:  # contexte["train"][colonnes] : on remonte d'un niveau jusqu'a contexte["train"]
+                assert isinstance(argument.value, ast.Subscript)
+                argument = argument.value
+            assert isinstance(argument.value, ast.Name) and argument.value.id == "contexte"
+            assert isinstance(argument.slice, ast.Constant) and argument.slice.value == cle_attendue
+    assert nb_appels >= 1  # au moins un appel a verifier
+
+
+# ---------------------------------------------------------------------------------------------------
+# Inference : l'intervalle au cycle t
+# ---------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def inference_factice(monkeypatch):
+    """Un objet d'inference sans modele reel : preparation sans effet, un seul modele a arbres qui predit toujours 42."""
+    monkeypatch.setattr(inf, "appliquer_preparation", lambda contexte, recues: recues)
+    monkeypatch.setattr(inf, "predire_un_modele", lambda entree, preparees: 42.0)
+    return {"sous_jeu": "FD001", "modeles": {"xgboost_phase3": {}}, "contexte": None}
+
+
+def test_intervalle_au_cycle_t_contient_la_prediction(inference_factice):
+    """Au cycle t, l'intervalle d'un modele a arbres est prediction -/+ la demi-largeur de sa tranche et contient la prediction."""
+    mesures = inf.lire_fichier_mesures(texte_moteur(nb_cycles=3), "FD001")
+    resultat = inf.predire_au_cycle(inference_factice, mesures, 3)
+    un_intervalle = resultat["intervalles"]["xgboost_phase3"]
+    fichier = lire_fichier_calibration("FD001")
+    demi = fichier["modeles"]["xgboost_phase3"]["demi_largeurs"][1]  # 42 cycles : tranche de 30 a 60
+    assert un_intervalle["nature"] == "calibre"
+    assert un_intervalle["bas"] == pytest.approx(42.0 - demi)
+    assert un_intervalle["haut"] == pytest.approx(42.0 + demi)
+    assert un_intervalle["bas"] <= resultat["predictions"]["xgboost_phase3"] <= un_intervalle["haut"]
+    assert resultat["message_intervalle"] == ""
+
+
+def test_sans_fichier_de_calibration_pas_d_intervalle_et_un_message(inference_factice, tmp_path, monkeypatch):
+    """Fichier absent, puis fichier illisible : aucune erreur, pas d'intervalle, un message qui donne la commande a lancer."""
+    mesures = inf.lire_fichier_mesures(texte_moteur(nb_cycles=3), "FD001")
+    monkeypatch.setattr(inf, "DOSSIER_INTERVALLES", str(tmp_path))  # dossier vide
+    resultat = inf.predire_au_cycle(inference_factice, mesures, 3)
+    assert resultat["intervalles"] == {}
+    assert resultat["predictions"]["xgboost_phase3"] == 42.0  # la prediction, elle, est inchangee
+    assert "python scripts/calibrer_intervalles.py" in resultat["message_intervalle"]
+
+    (tmp_path / "intervalles_FD001.json").write_text("{ ceci n'est pas du JSON", encoding="utf-8")
+    resultat = inf.predire_au_cycle(inference_factice, mesures, 3)
+    assert resultat["intervalles"] == {}
+    assert "illisible" in resultat["message_intervalle"]
+
+
+def test_fichier_partiellement_corrompu_ne_plante_pas(inference_factice, tmp_path, monkeypatch):
+    """Un modele sans "demi_largeurs", ou avec un mauvais nombre de tranches, donne "illisible" et pas d'intervalle : jamais d'erreur."""
+    mesures = inf.lire_fichier_mesures(texte_moteur(nb_cycles=3), "FD001")
+    monkeypatch.setattr(inf, "DOSSIER_INTERVALLES", str(tmp_path))
+    contenus = [
+        {"bornes_tranches": [30.0, 60.0, 100.0], "modeles": {"xgboost_phase3": {}}},  # demi_largeurs absent
+        {"bornes_tranches": [30.0, 60.0, 100.0], "modeles": {"xgboost_phase3": {"demi_largeurs": [1.0, 2.0]}}},  # 2 au lieu de 4
+    ]
+    for contenu in contenus:
+        (tmp_path / "intervalles_FD001.json").write_text(json.dumps(contenu), encoding="utf-8")
+        resultat = inf.predire_au_cycle(inference_factice, mesures, 3)
+        assert resultat["intervalles"] == {}
+        assert "illisible" in resultat["message_intervalle"]
+
+
+def test_ligne_de_source_du_lstm_dit_non_calibree_sans_fichier():
+    """
+    Sans fichier de calibration, la ligne de source d'une enveloppe de reseaux dit quand meme "non calibree"
+    (la page ne peut pas importer : on extrait la fonction `texte_source_intervalle` par lecture du code).
+    """
+    chemin = os.path.join(RACINE_DEPOT, "app", "vues", "prediction_en_direct.py")
+    with open(chemin, "r", encoding="utf-8") as fichier:
+        code = fichier.read()
+    source_fonction = ""
+    for noeud in ast.parse(code).body:
+        if isinstance(noeud, ast.FunctionDef) and noeud.name == "texte_source_intervalle":
+            source_fonction = ast.get_source_segment(code, noeud)
+    assert source_fonction != ""
+    espace = {"commun": types.SimpleNamespace(fr=lambda valeur, decimales: f"{valeur:.{decimales}f}")}
+    exec(source_fonction, espace)
+    texte = espace["texte_source_intervalle"]
+    assert "non calibrée" in texte(None, "lstm", "dispersion")
+    assert texte(None, "xgboost_phase3", "calibre") == ""  # un arbre sans fichier : rien a dire, le message d'absence est ailleurs
+
+
+def test_enveloppe_des_5_lstm_contient_la_moyenne():
+    """Avec les vrais reseaux : l'intervalle du LSTM (5 reseaux) est l'enveloppe des 5 reseaux et contient leur moyenne."""
+    inference = inf.charger_modeles("FD001", modeles=["lstm"], entrainer_si_absent=False, sauvegarder=False)
+    if "lstm" not in inference["modeles"]:
+        pytest.skip(f"poids du LSTM absents de models/04h/ (lancer {COMMANDE_PREPARATION})")
+    donnees = inf.mesures_moteur_test("FD001", 1)
+    resultat = inf.predire_au_cycle(inference, donnees["mesures"], 30, ["lstm"])
+    un_intervalle = resultat["intervalles"]["lstm"]
+    assert un_intervalle["nature"] == "dispersion"
+    assert un_intervalle["bas"] <= resultat["predictions"]["lstm"] <= un_intervalle["haut"]
+    assert un_intervalle["bas"] < un_intervalle["haut"]  # 5 graines differentes ne donnent jamais exactement la meme valeur
+
+
+# ---------------------------------------------------------------------------------------------------
+# Page "Tester un moteur"
+# ---------------------------------------------------------------------------------------------------
+
+def test_la_page_affiche_l_intervalle_et_sa_couverture():
+    """Apres 5 vols recus, les cartes affichent "entre X et Y" et la ligne de source avec la couverture mesuree sur le test."""
+    application = ouvrir_application()  # saute le test si les modeles manquent
+    application.selectbox(key="live_sous_jeu").select("FD001").run()
+    application.selectbox(key="live_numero").select(1).run()
+    application.session_state["live_cycle"] = 5
+    application.run()
+    assert len(application.exception) == 0
+    textes = []
+    for legende in application.caption:
+        textes.append(legende.value)
+    entre = False
+    calibre = False
+    dispersion = False
+    for texte in textes:
+        if " cycles, entre " in texte:
+            entre = True
+        if "calibré en validation" in texte and "couverture mesurée sur le test" in texte:
+            calibre = True
+        if "dispersion des 5 réseaux, non calibrée" in texte and "couverture mesurée" in texte:
+            dispersion = True
+    assert entre, textes
+    assert calibre, textes  # XGBoost est coche par defaut
+    assert dispersion, textes  # le LSTM (5 reseaux) aussi

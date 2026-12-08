@@ -1,0 +1,93 @@
+{
+  "sous_jeu": "FD004",
+  "niveau_vise": 0.9,
+  "methode": "arbres : quantile a 90 % de l'erreur absolue hors pli (validation croisee par moteur), par tranche de RUL predite ; LSTM : enveloppe (min, max) des reseaux de l'ensemble",
+  "bornes_tranches": [
+    30.0,
+    60.0,
+    100.0
+  ],
+  "nb_plis": 5,
+  "graine_plis": 42,
+  "date": "2026-12-08",
+  "commit": "2f6b5ddf03c4e95437c400d7ed412b8009a141b9",
+  "modifications_non_commitees": true,
+  "versions": {
+    "python": "3.13.9",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0"
+  },
+  "nb_moteurs_test_rul_au_dessus_plafond": 67,
+  "modeles": {
+    "random_forest": {
+      "demi_largeurs": [
+        9.82482206048622,
+        17.43497445778923,
+        29.53667163200042,
+        16.00659964366926
+      ],
+      "nb_residus": [
+        7041,
+        7118,
+        10240,
+        36850
+      ],
+      "couverture_validation": 0.9000146941174549,
+      "couverture_test": 0.6653225806451613,
+      "largeur_moyenne_test": 35.97732041835698,
+      "nb_moteurs_test": 248
+    },
+    "xgboost_phase3": {
+      "demi_largeurs": [
+        10.318992614746094,
+        16.42416000366211,
+        27.9892578125,
+        15.188880920410156
+      ],
+      "nb_residus": [
+        7188,
+        7206,
+        9899,
+        36956
+      ],
+      "couverture_validation": 0.9000473477117994,
+      "couverture_test": 0.6774193548387096,
+      "largeur_moyenne_test": 33.848660624796345,
+      "nb_moteurs_test": 248
+    },
+    "lightgbm": {
+      "demi_largeurs": [
+        10.706569393413723,
+        16.698812505596315,
+        28.28893539433912,
+        15.537191341831985
+      ],
+      "nb_residus": [
+        7247,
+        6974,
+        10039,
+        36989
+      ],
+      "couverture_validation": 0.9000473477117994,
+      "couverture_test": 0.6693548387096774,
+      "largeur_moyenne_test": 34.30049241787019,
+      "nb_moteurs_test": 248
+    }
+  },
+  "lstm": {
+    "nature": "dispersion des reseaux de l'ensemble, non calibree",
+    "graines": [
+      42,
+      43,
+      44,
+      45,
+      46
+    ],
+    "couverture_test": 0.45161290322580644,
+    "largeur_moyenne_test": 14.105464343071706,
+    "nb_moteurs_test": 248
+  }
+}

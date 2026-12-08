@@ -18,6 +18,11 @@ Etapes (une sous-commande chacune), depuis la racine du depot :
 Chaque sous-jeu a ses propres etudes Optuna (04h_lstm pour FD001, 04h_fd002_lstm pour FD002, ...) et ses
 propres fichiers de resultats ; `--sous-jeu` vaut FD001 par defaut.
 
+Separation train / test (exigence EX-10) : toutes les etapes de CHOIX (optuna, confirmer, ablation, ensemble)
+utilisent `opt.preparer_tableaux_train`, qui ne lit que train_FD00X.txt. Seule l'etape "final" appelle
+`opt.preparer_tableaux`, qui y ajoute le test pour mesurer. Exemple : `opt.preparer_tableaux_train(20)` n'a pas de
+cle "y_test_vraie" ; `opt.preparer_tableaux(20)` l'a.
+
 Calcul : CPU, 1 coeur par apprentissage, plusieurs apprentissages en parallele (un processus chacun).
 Optuna : plusieurs processus "travailleurs" partagent la meme etude (base SQLite) ; chaque essai fait sa
 validation croisee pli par pli et peut etre abandonne (elague) apres un pli s'il est nettement moins bon
@@ -234,7 +239,7 @@ def lancer_cv_paralleles(configs, graines_plis, nb_processus, sous_jeu, graine=o
                      f"{resultat['duree_s']:.0f} s")
 
     # assemblage : predictions hors-pli de chaque (configuration, decoupage)
-    y = opt.preparer_tableaux(20, sous_jeu=sous_jeu)["y"]
+    y = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)["y"]
     assembles = {}
     for resultat in resultats_taches:
         cle = (resultat["nom"], resultat["graine_plis"])
@@ -265,7 +270,7 @@ def comparer_sur_decoupages(oof_candidat, oof_reference, graines_plis, sous_jeu)
     dict
         Les chiffres de la comparaison et "retenu" (bool).
     """
-    tableaux = opt.preparer_tableaux(20, sous_jeu=sous_jeu)
+    tableaux = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)
     y = tableaux["y"]
     groupes = tableaux["groups"]
     gains = []
@@ -324,7 +329,7 @@ def resume_cv(assembles, nom, graines_plis, sous_jeu):
     dict
         graine_plis -> {"rmse_cv_moyen", "rmse_par_pli", "meilleures_epoques", "metriques_oof"}.
     """
-    y = opt.preparer_tableaux(20, sous_jeu=sous_jeu)["y"]
+    y = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)["y"]
     resume = {}
     for graine_plis in graines_plis:
         element = assembles[(nom, graine_plis)]
@@ -546,7 +551,7 @@ def etape_confirmer(arguments):
 
 def sauver_oof(assembles, nom_fichier, sous_jeu):
     """Ecrit les predictions hors-pli de chaque (configuration, decoupage) dans un CSV compresse."""
-    tableaux = opt.preparer_tableaux(20, sous_jeu=sous_jeu)
+    tableaux = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)
     tableau = pd.DataFrame({"unit_number": tableaux["groups"], "RUL_cappee": tableaux["y"]})
     for cle in assembles:
         tableau[f"oof_{cle[0]}_{cle[1]}"] = assembles[cle]["oof"]
@@ -637,7 +642,7 @@ def etape_ensemble(arguments):
     sous_jeu = arguments.sous_jeu
     configs, graines = membres_ensemble(sous_jeu)
     assembles = lancer_cv_paralleles(configs, GRAINES_PLIS_NEUFS, arguments.processus, sous_jeu, graine=graines)
-    y = opt.preparer_tableaux(20, sous_jeu=sous_jeu)["y"]
+    y = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)["y"]
 
     membres_lstm = []  # les 5 graines du LSTM seulement
     for nom in configs:
@@ -688,7 +693,6 @@ def etape_final(arguments):
     """
     sous_jeu = arguments.sous_jeu
     resultats = {}
-    y_test = opt.preparer_tableaux(20, sous_jeu=sous_jeu)["y_test_vraie"]
     predictions_membres = {}
     taches = []
     for reseau in ["lstm", "cnn1d"]:
@@ -713,6 +717,7 @@ def etape_final(arguments):
             predictions_membres[f"{tache['reseau']}_g{tache['graine']}"] = futur.result()
             afficher(f"final {sous_jeu} {tache['reseau']} graine {tache['graine']} : termine")
 
+    y_test = opt.preparer_tableaux(20, sous_jeu=sous_jeu)["y_test_vraie"]  # le test n'est lu qu'ici, apres le choix des epoques et l'entrainement
     for nom in sorted(predictions_membres):
         resultats[nom] = opt.evaluer_sur_test_dernier_cycle(predictions_membres[nom], y_test)
     membres_lstm = []  # les 5 graines du LSTM seulement

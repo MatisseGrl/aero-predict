@@ -53,11 +53,11 @@ The trained tree models (`models/*.joblib`) and the prediction files (`sorties/`
 ```bash
 python scripts/preparer_demo.py                                        # trees, networks, artefacts: about 22 min
 LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py           # cross-validation of the trees: about 8 min
-LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements   # train error, fresh splits: more than 20 min
+LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements   # train error, fresh splits: about 29 min
 streamlit run app/tableau_de_bord.py
 ```
 
-Durations measured on 2026-12-08 on an Apple M5 Pro, from a copy of the committed state without any artefact. On Windows, set the variable with `set LOKY_MAX_CPU_COUNT=4` before the command.
+Durations measured on 2026-12-08 on an Apple M5 Pro, from a copy of the committed state without any artefact (about one hour in total; the full test suite then passed with no skipped test). On Windows, set the variable with `set LOKY_MAX_CPU_COUNT=4` before the command.
 
 ## Tests
 

@@ -26,6 +26,10 @@ Interface publique (utilisee par l'application et par le notebook 05) :
 - `predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None)` : la RUL predite par chaque modele au
   cycle t, et le temps de calcul en millisecondes ; avec `moteur`, un evenement "prediction" par modele est ecrit
   dans le journal (src/journal.py ; `charger_modeles` y ecrit aussi un evenement "chargement_modeles") ;
+  Le resultat porte aussi "intervalles" : pour chaque modele qui en a un, l'intervalle autour de sa prediction
+  (arbres : demi-largeurs calibrees en validation croisee, lues dans docs/resultats/intervalles/ par
+  `lire_calibration_intervalles` ; LSTM a 5 reseaux : enveloppe des 5 reseaux ; voir src/intervalle.py). Sans
+  fichier de calibration, pas d'intervalle pour les arbres et un message clair ("message_intervalle"), jamais d'erreur ;
 - `predire_trajectoire(inference, mesures)` : `predire_au_cycle` repete a chaque cycle (une troncature par cycle) ;
 - `verite_moteur(mesures, rul_finale)` : la RUL vraie a chaque cycle (connue apres coup seulement) ;
 - `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules ;
@@ -44,6 +48,7 @@ l'inference en direct. L'application fixe en plus OMP_NUM_THREADS=1 au demarrage
 
 import datetime
 import importlib.util
+import json
 import os
 import pickle
 import platform
@@ -63,6 +68,7 @@ import xgboost
 # meme processus peut planter (constate le 2026-11-04, voir src/deep_learning.py).
 from src.config_modele import RACINE_DEPOT, construire_fabrique_depuis_config, convertir_en_types_python, decrire_config
 from src.contrat_predictions import MODELES_CONNUS, SOUS_JEUX, calculer_rul_vraie, lire_predictions
+from src import intervalle as calcul_intervalle
 from src import journal
 from src.features import ajouter_ecart_etat_initial, construire_liste_features
 from src.preprocessing import COLUMNS
@@ -210,6 +216,12 @@ LIBELLES_CAPTEURS = {
     "sensor_12": "rapport débit de carburant / pression",
     "sensor_15": "taux de dilution du moteur",
 }
+
+# Intervalle autour de la RUL predite (src/intervalle.py, scripts/calibrer_intervalles.py) : les demi-largeurs des
+# modeles a arbres sont LUES dans ces fichiers versionnes (ce sont les donnees brutes de la mesure), jamais recalculees ici
+DOSSIER_INTERVALLES = os.path.join(RACINE_DEPOT, "docs", "resultats", "intervalles")
+# modeles a arbres qui ont un intervalle calibre (pas la reference naive : une moyenne constante n'a rien a calibrer)
+MODELES_INTERVALLE_ARBRES = ["random_forest", "xgboost_phase3", "lightgbm"]
 
 # cache du module "script des arbres" (charge une seule fois)
 _MODULE_SCRIPT_ARBRES = None
@@ -1566,7 +1578,97 @@ def verifier_mesures(mesures):
         raise ValueError("Les cycles doivent être 1, 2, 3, ... dans l'ordre.")
 
 
-def predire_un_modele(entree, preparees):
+def chemin_calibration_intervalles(sous_jeu, dossier=None):
+    """
+    Chemin du fichier versionne des demi-largeurs d'intervalle d'un sous-jeu (ecrit par scripts/calibrer_intervalles.py).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des fichiers (None : DOSSIER_INTERVALLES).
+
+    Returns
+    -------
+    str
+        Le chemin de docs/resultats/intervalles/intervalles_<SOUS_JEU>.json.
+    """
+    if dossier is None:
+        dossier = DOSSIER_INTERVALLES
+    return os.path.join(dossier, f"intervalles_{sous_jeu}.json")
+
+
+def lire_calibration_intervalles(sous_jeu, dossier=None):
+    """
+    Lit le fichier des demi-largeurs d'intervalle d'un sous-jeu. Ne leve jamais d'erreur : sans fichier, pas d'intervalle.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des fichiers (None : DOSSIER_INTERVALLES).
+
+    Returns
+    -------
+    (dict ou None, str)
+        Le contenu du fichier (cles "bornes_tranches", "niveau_vise", "modeles", "lstm"...) et "" ; ou None et un
+        message qui dit pourquoi il n'y a pas d'intervalle et quelle commande lancer.
+    """
+    chemin = chemin_calibration_intervalles(sous_jeu, dossier)
+    commande = "python scripts/calibrer_intervalles.py"
+    if not os.path.exists(chemin):
+        return None, f"Pas d'intervalle : {chemin_lisible(chemin)} est absent (lancer {commande})."
+    try:
+        with open(chemin, "r", encoding="utf-8") as fichier:
+            calibration = json.load(fichier)
+        # contenu minimal attendu : les bornes des tranches et un dictionnaire de modeles
+        if not isinstance(calibration["bornes_tranches"], list) or not isinstance(calibration["modeles"], dict):
+            raise ValueError("bornes_tranches ou modeles mal formes")
+        # chaque modele doit avoir une demi-largeur par tranche (nombre de bornes + 1)
+        nb_tranches = len(calibration["bornes_tranches"]) + 1
+        for modele in calibration["modeles"]:
+            demi_largeurs = calibration["modeles"][modele]["demi_largeurs"]
+            if not isinstance(demi_largeurs, list) or len(demi_largeurs) != nb_tranches:
+                raise ValueError(f"demi_largeurs de {modele} : {nb_tranches} valeurs attendues")
+    except (OSError, ValueError, KeyError, TypeError) as erreur:  # JSON invalide, cle absente, fichier illisible
+        return None, f"Pas d'intervalle : {chemin_lisible(chemin)} est illisible ({erreur}) ; relancer {commande}."
+    return calibration, ""
+
+
+def intervalle_modele(calibration, modele, prediction, membres):
+    """
+    Intervalle d'un modele au cycle t : enveloppe des reseaux d'un ensemble, ou demi-largeur calibree d'un modele a arbres.
+
+    Parameters
+    ----------
+    calibration : dict ou None
+        Le contenu de `lire_calibration_intervalles` (None : pas de fichier, donc pas d'intervalle pour les arbres).
+    modele : str
+        La cle du modele.
+    prediction : float
+        La RUL predite par le modele au cycle t.
+    membres : list ou None
+        Les predictions de chaque reseau d'un ensemble (None ou une seule valeur : pas d'ensemble).
+
+    Returns
+    -------
+    dict ou None
+        "bas", "haut" (cycles) et "nature" ("dispersion" : enveloppe non calibree des reseaux ; "calibre" :
+        quantile des erreurs de validation croisee) ; None si ce modele n'a pas d'intervalle.
+    """
+    if membres is not None and len(membres) > 1:
+        bas, haut = calcul_intervalle.enveloppe(membres)
+        return {"bas": bas, "haut": haut, "nature": "dispersion"}
+    if calibration is None or modele not in MODELES_INTERVALLE_ARBRES or modele not in calibration["modeles"]:
+        return None
+    demi_largeurs = calibration["modeles"][modele]["demi_largeurs"]
+    bas, haut = calcul_intervalle.intervalle_arbres(prediction, demi_largeurs, tuple(calibration["bornes_tranches"]))
+    return {"bas": bas, "haut": haut, "nature": "calibre"}
+
+
+def predire_un_modele(entree, preparees, membres=None):
     """
     RUL predite par UN modele au DERNIER cycle des mesures preparees (>= 0, en cycles).
 
@@ -1576,6 +1678,9 @@ def predire_un_modele(entree, preparees):
         La description du modele (`charger_modeles`, cle "modeles").
     preparees : pandas.DataFrame
         Les mesures 1..t preparees par `appliquer_preparation` (dernier cycle = t).
+    membres : list ou None, optionnel
+        Pour un ensemble de reseaux : liste VIDE a remplir avec la prediction de chaque reseau (dans l'ordre des
+        graines), pour l'enveloppe de l'intervalle. None (defaut) : rien n'est garde ; la valeur renvoyee ne change pas.
 
     Returns
     -------
@@ -1602,7 +1707,10 @@ def predire_un_modele(entree, preparees):
     reseaux = entree.get("objets", [entree["objet"]])
     somme = 0.0
     for reseau in reseaux:  # ensemble : moyenne simple des predictions des reseaux (poids egaux)
-        somme = somme + float(predire(reseau, lot)[0])  # src/deep_learning.py : x 125 puis clip a 0
+        valeur = float(predire(reseau, lot)[0])  # src/deep_learning.py : x 125 puis clip a 0
+        if membres is not None:
+            membres.append(valeur)  # prediction individuelle gardee pour l'enveloppe de l'intervalle
+        somme = somme + valeur
     return somme / len(reseaux)
 
 
@@ -1633,7 +1741,10 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None):
     Returns
     -------
     dict
-        "cycle" (int), "nb_cycles_recus" (int, = t), "predictions" (dict cle -> RUL predite), "temps_ms"
+        "cycle" (int), "nb_cycles_recus" (int, = t), "predictions" (dict cle -> RUL predite), "intervalles"
+        (dict cle -> {"bas", "haut", "nature"} : pour les arbres, l'intervalle calibre lu dans
+        docs/resultats/intervalles/ ; pour un ensemble de reseaux, l'enveloppe de ses reseaux ; les autres modeles
+        n'y figurent pas), "message_intervalle" ("" ou pourquoi les arbres n'ont pas d'intervalle), "temps_ms"
         (dict cle -> millisecondes du modele seul), "temps_preparation_ms" (preparation commune),
         "temps_total_ms" (preparation + tous les modeles).
 
@@ -1666,23 +1777,47 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None):
     # 3. une prediction par modele, chronometree
     predictions = {}
     temps = {}
+    tous_les_membres = {}  # pour un ensemble de reseaux : la prediction de chaque reseau (enveloppe de l'intervalle)
     for modele in modeles:
         entree = inference["modeles"][modele]  # un modele a arbres porte ses colonnes ("feature_cols")
         debut = time.perf_counter()
-        predictions[modele] = predire_un_modele(entree, preparees)
+        if entree.get("famille") == "sequentiel" and len(entree.get("objets", [])) > 1:
+            membres = []  # rempli par predire_un_modele : les 5 predictions que le code calcule deja avant la moyenne
+            predictions[modele] = predire_un_modele(entree, preparees, membres)
+            tous_les_membres[modele] = membres
+        else:
+            predictions[modele] = predire_un_modele(entree, preparees)
         # derniere barriere : jamais de RUL non finie ou negative affichee comme une RUL valide
         if not np.isfinite(predictions[modele]) or predictions[modele] < 0:
             raise ErreurFichierMesures(f"Prédiction inexploitable de {nom_modele(modele)} au cycle {cycle} "
                                        f"({predictions[modele]}) : les mesures sortent du domaine d'apprentissage.")
         temps[modele] = 1000.0 * (time.perf_counter() - debut)
 
+    # temps total fige ici : il ne compte pas la lecture du fichier d'intervalles de l'etape 4
+    temps_total = float(1000.0 * (time.perf_counter() - debut_total))
+
+    # 4. intervalle de chaque modele qui en a un (hors chronometrage : les temps affiches restent ceux des modeles)
+    calibration = None
+    message_intervalle = ""
+    for modele in modeles:
+        if modele in MODELES_INTERVALLE_ARBRES and calibration is None and message_intervalle == "":
+            calibration, message_intervalle = lire_calibration_intervalles(inference.get("sous_jeu", ""))  # objet sans sous-jeu : pas de fichier, pas d'erreur
+    intervalles = {}
+    for modele in modeles:
+        membres = tous_les_membres.get(modele)
+        un_intervalle = intervalle_modele(calibration, modele, predictions[modele], membres)
+        if un_intervalle is not None:
+            intervalles[modele] = un_intervalle
+
     resultat = {}
     resultat["cycle"] = cycle
     resultat["nb_cycles_recus"] = int(len(recues))
     resultat["predictions"] = predictions
+    resultat["intervalles"] = intervalles  # modele -> {"bas", "haut", "nature"} ; absent si le modele n'a pas d'intervalle
+    resultat["message_intervalle"] = message_intervalle  # "" ou la raison de l'absence d'intervalle des arbres
     resultat["temps_ms"] = temps
     resultat["temps_preparation_ms"] = float(temps_preparation)
-    resultat["temps_total_ms"] = float(1000.0 * (time.perf_counter() - debut_total))  # mesure AVANT le journal
+    resultat["temps_total_ms"] = temps_total  # mesure AVANT l'intervalle et le journal
 
     # trace : un evenement par modele predit (apres le chronometrage, le journal n'alourdit pas les temps affiches)
     if moteur is not None:

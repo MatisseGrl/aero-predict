@@ -92,7 +92,7 @@ from src.evaluation import (  # noqa: E402
     nb_surestimes,
     score_nasa,
 )
-from src.sous_jeux import SOUS_JEUX, preparer_sous_jeu  # noqa: E402
+from src.sous_jeux import SOUS_JEUX, ajouter_test_au_contexte, preparer_sous_jeu_train  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------
 # Constantes
@@ -118,7 +118,7 @@ CONFIGS_FINALES = {
 }
 MODELES_ABLATION = ["xgboost_phase3"]  # --ablations : le modele de la regle de decision (notebook 01b, section D)
 
-# les deux jeux de features compares : cle -> valeur de l'option `ecart_initial` de preparer_sous_jeu
+# les deux jeux de features compares : cle -> valeur de l'option `ecart_initial` de preparer_sous_jeu_train
 JEU_BASE = "base"                   # features de la Phase 3 (None : option desactivee)
 JEU_CANDIDAT = "ecart_initial_20"   # jeu du notebook 04e : ecart a la moyenne des 20 premiers cycles
 JEUX_FEATURES = {
@@ -465,7 +465,7 @@ def valider_un_jeu(contexte, config, plis):
     Parameters
     ----------
     contexte : dict
-        Le contexte renvoye par `preparer_sous_jeu` (X, y, groups).
+        Le contexte renvoye par `preparer_sous_jeu_train` ou `ajouter_test_au_contexte` (X, y, groups).
     config : dict
         La configuration du modele (voir `configuration_modele`).
     plis : list de (numpy.ndarray, numpy.ndarray)
@@ -582,7 +582,7 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
     Parameters
     ----------
     contexte : dict
-        Le contexte renvoye par `preparer_sous_jeu` pour ce jeu de features.
+        Le contexte de `preparer_sous_jeu_train` (avec le test ajoute si on evalue) pour ce jeu de features.
     cle_modele : str
         Une cle de MODELES_ARBRES (cle du contrat de predictions).
     jeu : str
@@ -761,7 +761,7 @@ def ligne_de_resultats(contexte, cle_modele, jeu, retenu, resultats_cv, metrique
     Parameters
     ----------
     contexte : dict
-        Le contexte de `preparer_sous_jeu` pour ce jeu de features.
+        Le contexte de `preparer_sous_jeu_train` plus `ajouter_test_au_contexte` pour ce jeu de features.
     cle_modele : str
         Une cle de MODELES_ARBRES.
     jeu : str
@@ -840,6 +840,88 @@ def ligne_de_resultats(contexte, cle_modele, jeu, retenu, resultats_cv, metrique
 # Boucle principale
 # ---------------------------------------------------------------------------------------------------
 
+def choisir_jeux_features(sous_jeu, choix_fd001):
+    """
+    Choisit le jeu de features de chaque modele sur un sous-jeu, avec le TRAIN SEUL (exigence EX-10).
+
+    Etapes : preparation des deux jeux de features (`preparer_sous_jeu_train`, qui ne lit pas le test),
+    plis de validation croisee communs, validation croisee de chaque modele sur chaque jeu, puis regle de
+    decision (CV uniquement). Sur FD001 la regle decide et remplit `choix_fd001` ; ailleurs le choix de
+    FD001 est applique tel quel. Exemple : `choisir_jeux_features("FD002", choix)` ne charge ni
+    test_FD002.txt ni RUL_FD002.txt ; le test est ajoute ensuite par `ajouter_test_au_contexte`.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu traite (ex. "FD001").
+    choix_fd001 : dict
+        modele -> jeu retenu sur FD001 ; complete sur place quand `sous_jeu` est le sous-jeu de choix.
+
+    Returns
+    -------
+    tuple (dict, dict, list, dict)
+        - contextes : jeu de features -> contexte du train (sans test) ;
+        - durees_preparation : jeu de features -> secondes de preparation ;
+        - plis : les plis de validation croisee communs ;
+        - choix : modele -> dict avec "resultats_cv", "par_moteur", "durees_cv" (un element par jeu),
+          "comparaison" (sortie de la regle) et "origine" (texte).
+    """
+    # 1. preparation des deux jeux de features (train seul)
+    contextes = {}
+    durees_preparation = {}
+    for jeu in JEUX_FEATURES:
+        debut = time.perf_counter()
+        contextes[jeu] = preparer_sous_jeu_train(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
+                                                 ecart_initial=JEUX_FEATURES[jeu])
+        durees_preparation[jeu] = time.perf_counter() - debut
+        contexte = contextes[jeu]
+        print(f"Preparation {jeu:17s} : {contexte['X'].shape[0]} lignes train, {contexte['X'].shape[1]} features, "
+              f"{contexte['groups'].nunique()} moteurs train, "
+              f"normalisation {contexte['normalisation']}, {contexte['nb_regimes']} regime(s) "
+              f"({durees_preparation[jeu]:.1f} s)")
+
+    # garde-fou : memes lignes, memes moteurs, meme cible pour les deux jeux (donc memes plis)
+    base = contextes[JEU_BASE]
+    for jeu in JEUX_FEATURES:
+        assert np.array_equal(contextes[jeu]["groups"].to_numpy(), base["groups"].to_numpy()), "moteurs differents"
+        assert np.array_equal(contextes[jeu]["y"].to_numpy(), base["y"].to_numpy()), "cibles differentes"
+
+    # les MEMES plis pour tous les modeles et les deux jeux de ce sous-jeu (calcules une seule fois)
+    plis = calculer_plis(base["X"], base["y"], base["groups"], n_splits=N_PLIS, random_state=GRAINE_PLIS)
+
+    choix = {}
+    for cle_modele in MODELES_ARBRES:  # un modele a la fois
+        config = configuration_modele(cle_modele)
+        print(f"\n--- {sous_jeu} / {cle_modele} : {decrire_config(config)} ---")
+
+        # 2. validation croisee des deux jeux, sur les memes plis
+        resultats_cv = {}
+        par_moteur = {}
+        durees_cv = {}
+        for jeu in JEUX_FEATURES:
+            resultats_cv[jeu], par_moteur[jeu], durees_cv[jeu] = valider_un_jeu(contextes[jeu], config, plis)
+            print(f"  CV {jeu:17s} : RMSE {resultats_cv[jeu]['rmse_moyen']:.3f} +- "
+                  f"{resultats_cv[jeu]['rmse_ecart_type']:.3f}, NASA {resultats_cv[jeu]['nasa_moyen']:.1f}, "
+                  f"surestimes OOF > 20 : {resultats_cv[jeu]['surestimes_oof']} ({durees_cv[jeu]:.1f} s)")
+
+        # 3. regle de decision (CV uniquement) ; sur FD001 elle decide, ailleurs elle est seulement rapportee
+        comparaison = appliquer_regle_de_decision(resultats_cv[JEU_BASE], resultats_cv[JEU_CANDIDAT],
+                                                  par_moteur[JEU_BASE], par_moteur[JEU_CANDIDAT])
+        if sous_jeu == SOUS_JEU_DE_CHOIX:
+            choix_fd001[cle_modele] = comparaison["jeu_selon_regle"]
+            origine = f"regle appliquee sur {SOUS_JEU_DE_CHOIX}"
+        else:
+            origine = f"choix de {SOUS_JEU_DE_CHOIX} applique tel quel (la regle locale est seulement rapportee)"
+        jeu_retenu = choix_fd001[cle_modele]
+        print(f"  Regle : baisse RMSE CV {comparaison['baisse_rmse_cv']:.3f} (a : {comparaison['condition_a_baisse_rmse']}), "
+              f"Wilcoxon p = {comparaison['p_wilcoxon_bilaterale']:.3g} (b : {comparaison['condition_b_wilcoxon']}) "
+              f"-> selon la regle : {comparaison['jeu_selon_regle']} ; retenu : {jeu_retenu} ({origine})")
+
+        choix[cle_modele] = {"resultats_cv": resultats_cv, "par_moteur": par_moteur, "durees_cv": durees_cv,
+                             "comparaison": comparaison, "origine": origine}
+    return contextes, durees_preparation, plis, choix
+
+
 def generer_predictions(sous_jeux):
     """
     Compare les deux jeux de features, applique la regle sur FD001 et genere les predictions des versions retenues.
@@ -876,55 +958,21 @@ def generer_predictions(sous_jeux):
     for sous_jeu in sous_jeux_ordonnes:  # un sous-jeu a la fois
         print(f"\n===================== {sous_jeu} =====================")
 
-        # 1. preparation des deux jeux de features
-        contextes = {}
-        durees_preparation = {}
-        for jeu in JEUX_FEATURES:
-            debut = time.perf_counter()
-            contextes[jeu] = preparer_sous_jeu(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
-                                               ecart_initial=JEUX_FEATURES[jeu])
-            durees_preparation[jeu] = time.perf_counter() - debut
-            contexte = contextes[jeu]
-            print(f"Preparation {jeu:17s} : {contexte['X'].shape[0]} lignes train, {contexte['X'].shape[1]} features, "
-                  f"{contexte['groups'].nunique()} moteurs train, {len(contexte['moteurs_test'])} moteurs test, "
-                  f"normalisation {contexte['normalisation']}, {contexte['nb_regimes']} regime(s) "
-                  f"({durees_preparation[jeu]:.1f} s)")
+        # 1 a 3. CHOIX du jeu de features (train seul : le test n'est pas charge, exigence EX-10)
+        contextes, durees_preparation, plis, choix_du_sous_jeu = choisir_jeux_features(sous_jeu, choix_fd001)
 
-        # garde-fou : memes lignes, memes moteurs, meme cible pour les deux jeux (donc memes plis)
-        base = contextes[JEU_BASE]
+        # le test n'est charge qu'ici, une fois les choix faits : il ne sert plus qu'a mesurer
         for jeu in JEUX_FEATURES:
-            assert np.array_equal(contextes[jeu]["groups"].to_numpy(), base["groups"].to_numpy()), "moteurs differents"
-            assert np.array_equal(contextes[jeu]["y"].to_numpy(), base["y"].to_numpy()), "cibles differentes"
-
-        # les MEMES plis pour tous les modeles et les deux jeux de ce sous-jeu (calcules une seule fois)
-        plis = calculer_plis(base["X"], base["y"], base["groups"], n_splits=N_PLIS, random_state=GRAINE_PLIS)
+            contextes[jeu] = ajouter_test_au_contexte(contextes[jeu])
 
         for cle_modele in MODELES_ARBRES:  # un modele a la fois
             config = configuration_modele(cle_modele)
-            print(f"\n--- {sous_jeu} / {cle_modele} : {decrire_config(config)} ---")
-
-            # 2. validation croisee des deux jeux, sur les memes plis
-            resultats_cv = {}
-            par_moteur = {}
-            durees_cv = {}
-            for jeu in JEUX_FEATURES:
-                resultats_cv[jeu], par_moteur[jeu], durees_cv[jeu] = valider_un_jeu(contextes[jeu], config, plis)
-                print(f"  CV {jeu:17s} : RMSE {resultats_cv[jeu]['rmse_moyen']:.3f} +- "
-                      f"{resultats_cv[jeu]['rmse_ecart_type']:.3f}, NASA {resultats_cv[jeu]['nasa_moyen']:.1f}, "
-                      f"surestimes OOF > 20 : {resultats_cv[jeu]['surestimes_oof']} ({durees_cv[jeu]:.1f} s)")
-
-            # 3. regle de decision (CV uniquement) ; sur FD001 elle decide, ailleurs elle est seulement rapportee
-            comparaison = appliquer_regle_de_decision(resultats_cv[JEU_BASE], resultats_cv[JEU_CANDIDAT],
-                                                      par_moteur[JEU_BASE], par_moteur[JEU_CANDIDAT])
-            if sous_jeu == SOUS_JEU_DE_CHOIX:
-                choix_fd001[cle_modele] = comparaison["jeu_selon_regle"]
-                origine = f"regle appliquee sur {SOUS_JEU_DE_CHOIX}"
-            else:
-                origine = f"choix de {SOUS_JEU_DE_CHOIX} applique tel quel (la regle locale est seulement rapportee)"
+            resultats_cv = choix_du_sous_jeu[cle_modele]["resultats_cv"]
+            par_moteur = choix_du_sous_jeu[cle_modele]["par_moteur"]
+            durees_cv = choix_du_sous_jeu[cle_modele]["durees_cv"]
+            comparaison = choix_du_sous_jeu[cle_modele]["comparaison"]
             jeu_retenu = choix_fd001[cle_modele]
-            print(f"  Regle : baisse RMSE CV {comparaison['baisse_rmse_cv']:.3f} (a : {comparaison['condition_a_baisse_rmse']}), "
-                  f"Wilcoxon p = {comparaison['p_wilcoxon_bilaterale']:.3g} (b : {comparaison['condition_b_wilcoxon']}) "
-                  f"-> selon la regle : {comparaison['jeu_selon_regle']} ; retenu : {jeu_retenu} ({origine})")
+            origine = choix_du_sous_jeu[cle_modele]["origine"]
 
             ligne_choix = {}
             ligne_choix["sous_jeu"] = sous_jeu
@@ -1055,8 +1103,9 @@ def lancer_ablations():
         for nom_variante in VARIANTES_ABLATION:
             normalisation, regime_en_feature = VARIANTES_ABLATION[nom_variante]
             debut = time.perf_counter()
-            contexte = preparer_sous_jeu(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
-                                         normalisation=normalisation, regime_en_feature=regime_en_feature)
+            # train seul : le choix de la preparation ne charge pas le test (exigence EX-10)
+            contexte = preparer_sous_jeu_train(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
+                                               normalisation=normalisation, regime_en_feature=regime_en_feature)
             duree_preparation = time.perf_counter() - debut
 
             if plis is None:

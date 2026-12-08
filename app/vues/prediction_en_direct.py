@@ -11,6 +11,11 @@ multiplie par 1000 puis efface les mesures des vols > t et refait predire chaque
 (`src.inference.preuve_anti_triche`, la fonction du test automatique `test_cycles_futurs_sans_effet`) ; graphique
 du capteur saccage, tableau des predictions (identiques) et une phrase de conclusion.
 
+Chaque carte de modele affiche aussi la prediction avec son intervalle ("113,7 cycles, entre 98 et 129") et d'ou il
+vient, avec la couverture MESUREE sur le test (docs/resultats/intervalles/ ; src/intervalle.py) : un intervalle
+calibre en validation croisee pour les arbres, la simple dispersion des 5 reseaux (non calibree) pour le LSTM. Une
+bande translucide trace l'intervalle du premier modele coche qui en a un.
+
 La lecture automatique est un "fragment" Streamlit (`st.fragment(run_every=...)`), relance a intervalle regulier
 sans relancer toute la page (meme mecanique que l'ancienne page de rejeu).
 """
@@ -51,6 +56,7 @@ CLE_JETON = "live_jeton"  # compteur : un nouveau numero a chaque nouveau moteur
 CLE_GRAINE = "live_graine_tirage"  # graine du tirage, seulement si un test la fixe (sinon tirage libre)
 CLE_NUMERO = "live_numero"  # liste deroulante du numero de moteur
 CLE_ERREUR_IMPORT = "live_erreur_import"  # message d'erreur du dernier import
+CLE_INTERVALLES = "live_intervalles"  # dict modele -> liste des intervalles ({"bas", "haut", "nature"} ou None) aux cycles 1..t
 CLE_PREUVE = "live_preuve"  # derniere preuve anti-triche calculee : {"identite": ..., "preuve": ...}, ou absent
 
 
@@ -67,6 +73,7 @@ def remettre_a_zero():
     None
     """
     st.session_state[CLE_PREDICTIONS] = {}
+    st.session_state[CLE_INTERVALLES] = {}
     st.session_state[CLE_TEMPS] = None
     st.session_state[CLE_CYCLE] = 0
     st.session_state[CLE_LECTURE] = False
@@ -273,6 +280,7 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
     """
     debut = time.perf_counter()
     predictions = st.session_state[CLE_PREDICTIONS]
+    intervalles = st.session_state.setdefault(CLE_INTERVALLES, {})  # meme longueur que les predictions, modele par modele
     moteur = st.session_state[CLE_MOTEUR]
     nom_journal = moteur["moteur"]  # nom du moteur dans le journal (src/journal.py)
     if moteur["origine"] == "import":
@@ -280,6 +288,8 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
     for modele in modeles:
         if modele not in predictions:
             predictions[modele] = []
+        if modele not in intervalles:
+            intervalles[modele] = []
     for cycle in range(1, cycle_cible + 1):
         manquants = []
         for modele in modeles:
@@ -298,6 +308,7 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
             st.rerun(scope="app")
         for modele in manquants:
             predictions[modele].append(resultat["predictions"][modele])
+            intervalles[modele].append(resultat["intervalles"].get(modele))  # None : ce modele n'a pas d'intervalle
             # alerte (journal + boite GMAO) : une seule fois par (moteur, cycle, modele), au calcul, pas a l'affichage ;
             # seuil = celui du curseur a cet instant ; vraie RUL = meme formule que verite_moteur (None si inconnue)
             rul_vraie = None
@@ -337,7 +348,39 @@ def nom_du_moteur(moteur, revele):
     return f"Moteur test n° {moteur['moteur']}", f"choisi dans {source}"
 
 
-def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps):
+def texte_source_intervalle(calibration, modele, nature):
+    """
+    La ligne qui dit d'ou vient l'intervalle d'un modele et sa couverture MESUREE sur le test (publiee telle quelle).
+
+    Parameters
+    ----------
+    calibration : dict ou None
+        Le contenu de `src.inference.lire_calibration_intervalles` du sous-jeu.
+    modele : str
+        La cle du modele.
+    nature : str
+        "calibre" (arbres) ou "dispersion" (enveloppe des reseaux de l'ensemble).
+
+    Returns
+    -------
+    str
+        Par exemple "intervalle à 90 % calibré en validation ; couverture mesurée sur le test : 87 %".
+    """
+    if nature == "dispersion":
+        # l'enveloppe se calcule sans fichier : l'ecran dit toujours qu'elle n'est pas calibree
+        if calibration is None or "lstm" not in calibration:
+            return "dispersion des 5 réseaux, non calibrée"
+        couverture = calibration["lstm"]["couverture_test"]
+        return f"dispersion des 5 réseaux, non calibrée ; couverture mesurée : {commun.fr(100 * couverture, 0)} %"
+    if calibration is None:
+        return ""
+    niveau = calibration["niveau_vise"]
+    couverture = calibration["modeles"][modele]["couverture_test"]
+    return (f"intervalle à {commun.fr(100 * niveau, 0)} % calibré en validation ; "
+            f"couverture mesurée sur le test : {commun.fr(100 * couverture, 0)} %")
+
+
+def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps, intervalle=None, calibration=None):
     """
     Carte compacte d'un modele : RUL predite au cycle courant, temps de calcul, alerte (et statut si revele).
 
@@ -355,6 +398,10 @@ def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps):
         Le seuil d'alerte.
     temps : dict ou None
         Le resultat de `predire_au_cycle` du dernier pas (temps en ms).
+    intervalle : dict ou None, optionnel
+        L'intervalle de ce modele au cycle t ("bas", "haut", "nature"), ou None (pas d'intervalle pour ce modele).
+    calibration : dict ou None, optionnel
+        La calibration du sous-jeu (pour la couverture mesuree, `texte_source_intervalle`).
 
     Returns
     -------
@@ -373,6 +420,10 @@ def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps):
             rul_vraie = float(verite["rul_vraie"].iloc[cycle - 1])
             delta = f"{commun.fr_signe(rul_predite - rul_vraie)} vs vraie"
         st.metric("RUL prédite (cycles)", commun.fr(rul_predite), delta=delta, delta_color="inverse")
+        if intervalle is not None:
+            st.caption(f"{commun.fr(rul_predite)} cycles, entre {commun.fr(intervalle['bas'], 0)} et "
+                       f"{commun.fr(intervalle['haut'], 0)}")
+            st.caption(texte_source_intervalle(calibration, modele, intervalle["nature"]))
         if verite is not None:
             alerte, statut = classer_alerte(rul_predite, rul_vraie, seuil_alerte)  # regle de src/alertes.py
             commun.badge_statut(statut)
@@ -794,26 +845,47 @@ def zone_lecture():
         )
 
     # cartes : cycle recu puis une carte par modele
+    calibration, _ = inf.lire_calibration_intervalles(sous_jeu)  # couvertures mesurees (None : fichier absent)
     colonnes = st.columns(len(modeles_choisis) + 1)
     with colonnes[0]:
         st.metric("Cycle reçu", f"{cycle} / {nb_cycles}", border=True)
     predictions_affichees = {}
+    bande = None  # intervalle du premier modele coche qui en a un : (cle du modele, bornes basses, bornes hautes)
     for position in range(len(modeles_choisis)):
         modele = modeles_choisis[position]
         valeurs = st.session_state[CLE_PREDICTIONS].get(modele, [])
         predictions_affichees[modele] = valeurs[:cycle]
+        intervalles_modele = st.session_state.get(CLE_INTERVALLES, {}).get(modele, [])
+        intervalle_cycle = None  # l'intervalle au cycle t, seulement s'il est deja calcule
+        if cycle >= 1 and len(intervalles_modele) >= cycle:
+            intervalle_cycle = intervalles_modele[cycle - 1]
+        if bande is None and intervalle_cycle is not None:
+            bornes_basses = []
+            bornes_hautes = []
+            for intervalle_passe in intervalles_modele[:cycle]:
+                bornes_basses.append(intervalle_passe["bas"])
+                bornes_hautes.append(intervalle_passe["haut"])
+            bande = (modele, bornes_basses, bornes_hautes)
         with colonnes[position + 1]:
-            afficher_carte(modele, valeurs, cycle, verite, seuil_alerte, st.session_state.get(CLE_TEMPS))
+            afficher_carte(modele, valeurs, cycle, verite, seuil_alerte, st.session_state.get(CLE_TEMPS),
+                           intervalle_cycle, calibration)
+    dernier_pas = st.session_state.get(CLE_TEMPS)
+    if dernier_pas is not None and dernier_pas.get("message_intervalle", "") != "":
+        st.caption(dernier_pas["message_intervalle"])  # fichier d'intervalles absent : dit clairement, jamais cache
 
     # courbe : axe vertical fixe sans indice sur la verite tant qu'elle est cachee
     rul_max = max(float(PLAFOND_RUL), float(seuil_alerte))
     for modele in predictions_affichees:
         for valeur in predictions_affichees[modele]:
             rul_max = max(rul_max, float(valeur))
+    if bande is not None:
+        for valeur in bande[2]:
+            rul_max = max(rul_max, float(valeur))  # la bande haute peut depasser le plafond de 125
     if verite is not None and len(verite) > 0:
         rul_max = max(rul_max, float(verite["rul_vraie"].max()))
     titre = f"{nom_court} — RUL prédite en direct, cycle {cycle} sur {nb_cycles}"
-    figure = figures.figure_prediction_en_direct(predictions_affichees, seuil_alerte, titre, nb_cycles, rul_max, verite)
+    figure = figures.figure_prediction_en_direct(predictions_affichees, seuil_alerte, titre, nb_cycles, rul_max, verite,
+                                                 bande)
     st.plotly_chart(figure, key="live_graphique", config=figures.CONFIG_PLOTLY)
     if cycle == 0:
         st.caption("Appuyer sur Lecture : les cycles arrivent un par un et chaque modèle prédit à chaque cycle.")
