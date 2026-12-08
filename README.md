@@ -10,13 +10,14 @@ The data are simulated, not measured on real engines: every result below is vali
 
 ## What the software does
 
-A Streamlit dashboard (`app/tableau_de_bord.py`) with three pages:
+A Streamlit dashboard (`app/tableau_de_bord.py`) with four pages:
 
 | Page | What it shows |
 |---|---|
-| Tester un moteur | Replays a test engine flight by flight and predicts its RUL at each cycle with up to 7 models, using only the cycles already received. Alert when the predicted RUL falls below a threshold. Import of a measurement file, refused with an explicit message when a value is missing, non-finite or outside the training range. « Preuve en direct »: sabotaging the future flights does not change the prediction. « Journal en direct »: the events written while the demo runs. |
+| Tester un moteur | Replays a test engine flight by flight and predicts its RUL at each cycle with up to 7 models, using only the cycles already received. Each prediction comes with an interval and the coverage of that interval measured on the test set. Alert when the predicted RUL falls below a threshold. Import of a measurement file, refused with an explicit message when a value is missing, non-finite or outside the training range. « Preuve en direct »: sabotaging the future flights does not change the prediction. « Journal en direct »: the events written while the demo runs. |
 | Comparer les modèles | Test and cross-validation metrics of the models on the four sub-datasets FD001 to FD004. |
 | Explorer les signaux | Raw and prepared signal of any sensor of any training engine, and its capped RUL. Works on a fresh clone (reads `data/` only). |
+| Expliquer une prédiction | Which sensors weigh most in the tree models, and the decomposition of one prediction: base value plus the contribution of each sensor equals the model output. |
 
 ## Results on the official test sets
 
@@ -37,6 +38,11 @@ What these numbers do not say:
 
 Sources: `docs/resultats/04h/*_test.json` (versioned) and `sorties/predictions/` (regenerated, see below).
 
+Other measurements, with their raw data in `docs/resultats/`:
+- **Latency** of one prediction (preparation + model), 240 calls per model: worst 95th percentile 27.7 ms (CNN 1D, FD003), for an objective of 200 ms set on 2026-11-04. One machine, no concurrent users: [`docs/resultats/mesures/`](docs/resultats/mesures/README.md).
+- **Interval around the RUL**: for the tree models, calibrated at 90 % on cross-validation errors; measured coverage on the test sets 67 % to 84 %. For the LSTM ensemble, the spread of its 5 networks, not calibrated; measured coverage 19 % to 48 %. The interval understates the real uncertainty and is displayed with its measured coverage: [`docs/resultats/intervalles/`](docs/resultats/intervalles/README.md).
+- **Sensor influence** (XGBoost, mean absolute contribution on the test engines): `sensor_11` ranks first on the four sub-datasets; the cycle number ranks second to fourth, so the model also uses the age of the engine.
+
 ## Quick start
 
 Python 3.13. Commands from the repository root.
@@ -55,6 +61,7 @@ python scripts/preparer_demo.py                                        # trees, 
 LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py           # cross-validation of the trees: about 8 min
 LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements   # train error, fresh splits: about 29 min
 streamlit run app/tableau_de_bord.py
+python scripts/rejouer_pour_le_jury.py                                 # replays the FD001 test figures and a latency measure: under 10 s
 ```
 
 Durations measured on 2026-12-08 on an Apple M5 Pro, from a copy of the committed state without any artefact (about one hour in total; the full test suite then passed with no skipped test). On Windows, set the variable with `set LOKY_MAX_CPU_COUNT=4` before the command.
@@ -65,17 +72,19 @@ Durations measured on 2026-12-08 on an Apple M5 Pro, from a copy of the committe
 python -m pytest
 ```
 
-- After the three preparation commands above: 209 passed, 1 expected failure (`xfail`: the test that documents requirement EX-10, not satisfied yet).
-- On a fresh clone, before them: 155 passed, 54 skipped, 1 expected failure, in about 20 s. Skipped tests name the command to run; they never fail for a missing file.
+- After the three preparation commands above: 248 passed, none skipped (about 3 min).
+- On a fresh clone, before them: 181 passed, 67 skipped, in about 20 s. Skipped tests name the command to run; they never fail for a missing file.
 - `python scripts/generer_matrice_conformite.py` reruns the suite and rebuilds the compliance matrix.
 
 ## Scope: what is delivered and what is not
 
 Every service promised at the first defence (54 services) and every requirement of the prototyping report (EX-01 to EX-24) is listed in [`docs/exigences/exigences.csv`](docs/exigences/exigences.csv), with its acceptance criterion and its proof. The generated matrix, [`docs/recette/matrice_conformite.md`](docs/recette/matrice_conformite.md), gives the status of each line, the tested commit and the compliance rate.
 
-Not delivered at this date, by decision ([ADR-0010](docs/decisions/0010-perimetre-de-la-livraison-finale.md), proposed):
-- sensor influence (SHAP) and the interval around the predicted RUL: planned before the final defence;
-- authentication and roles, API, database, Docker Compose, MLflow, Transformer: not built (the platform is a bonus of the specification).
+At commit `121f712`: 51 requirements satisfied, 19 partially, 8 not satisfied, 2 not tested, out of 80.
+
+Not delivered, by decision ([ADR-0010](docs/decisions/0010-perimetre-de-la-livraison-finale.md), proposed): authentication and roles, API, database, Docker Compose, MLflow, Transformer (the platform is a bonus of the specification).
+
+Delivered with a declared limit: the interval (coverage below its target), sensor influence (tree models only, computed natively by XGBoost and LightGBM, without the `shap` package), and the rule « the test set never serves to choose » (structural in the code since 2026-12-08; two remaining gaps are written in the matrix).
 
 ## Project status
 
@@ -86,7 +95,7 @@ Not delivered at this date, by decision ([ADR-0010](docs/decisions/0010-perimetr
 | 2 | Target engineering (piecewise RUL) | Done: [docs/02_target_engineering.md](docs/02_target_engineering.md) |
 | 3 | Modeling (classical ML + deep learning) | Done: [docs/03_modelisation.md](docs/03_modelisation.md) |
 | 4 | Evaluation (metrics, baselines, Optuna, ablation, significance tests) | Done (validated by Matisse, 2026-11-07): [notebooks/02_choix_du_modele.ipynb](notebooks/02_choix_du_modele.ipynb), [docs/protocole_evaluation.md](docs/protocole_evaluation.md) |
-| 5 | Explainability + dashboard | Dashboard done; explainability and RUL interval not done |
+| 5 | Explainability + dashboard | Dashboard, sensor influence (tree models) and RUL interval delivered on 2026-12-08, with the limits above; not yet validated by the team |
 | 6 | MLOps platform (bonus) | Not built |
 
 The dated log of every change, with its reasons and its open points, is [`docs/STATUS.md`](docs/STATUS.md).
@@ -96,7 +105,7 @@ The dated log of every change, with its reasons and its open points, is [`docs/S
 ```
 app/          Streamlit dashboard (three pages in app/vues/)
 src/          reusable code: preparation, features, models, inference, alerts, evaluation, journal
-scripts/      command-line recipes: build the demo artefacts, validate the trees, build the compliance matrix
+scripts/      command-line recipes: build the demo artefacts, validate the trees, calibrate the intervals, measure performance, replay for the jury, build the compliance matrix
 tests/        unit, integration and application tests
 notebooks/    data, model choice, results per sub-dataset, project evolution
 docs/         specification, per-phase documentation, decisions (ADR), requirements, compliance matrix

@@ -6,11 +6,26 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Phase actuelle
 
-**Phases 1 à 4 terminées** (Phase 4 validée par Matisse le 2026-11-07, voir l'entrée « Phase 4 marquée terminée »). Le tableau de bord Streamlit (`app/`) existe depuis le 2026-11-05. L'explicabilité (SHAP, Phase 5) et la plateforme (API, base de données, Docker : Phase 6, bonus) ne sont pas réalisées.
+**Phases 1 à 4 terminées** (Phase 4 validée par Matisse le 2026-11-07, voir l'entrée « Phase 4 marquée terminée »). Le tableau de bord Streamlit (`app/`) existe depuis le 2026-11-05. L'influence des capteurs et l'intervalle autour de la RUL (Phase 5) sont livrés depuis le 2026-12-08, avec des limites écrites, et pas encore validés par l'équipe. La plateforme (API, base de données, Docker : Phase 6, bonus) n'est pas réalisée.
 
 **En cours : préparation de la soutenance finale du 2026-12-17** (démonstration, qualification, transmission), sur la branche `claude/aero-predict-review-docs-8e04a7`, non fusionnée à ce jour.
 
 ## Dernière modification
+
+- **Qui** : Benjamin (avec Claude Code)
+- **Date** : 2026-12-08
+- **Quoi** : préparation de la soutenance finale, troisième lot (commits `6410380` à `121f712`, puis matrice et documentation).
+  - EX-10 : la préparation existe en version « entraînement seul » (`preparer_sous_jeu_train`, `preparer_tableaux_train`, `choisir_jeux_features`) ; le test n'est ajouté qu'ensuite (`ajouter_test_au_contexte`). Aucune des 9 racines de sélection n'atteint plus un lecteur du test : l'échec attendu du test d'analyse du code est retiré. Empreinte de 40 objets préparés identique avant et après sur les 4 sous-jeux ; seuls les centres K-Means de FD002 et FD004 varient de 1e-14 d'un lancement à l'autre, comme avant le changement. Statut dans la matrice : « partiellement satisfaite », pour deux écarts écrits : les valeurs autorisées de k (`VALEURS_ECART_INITIAL_PAR_SOUS_JEU`) ont été fixées d'après la longueur du plus court moteur de test ; les notebooks chargent le test hors du champ de l'analyse.
+  - Intervalle autour de la RUL (IH-06, CO-28) : `src/intervalle.py`, `scripts/calibrer_intervalles.py` (220 s), données dans [`docs/resultats/intervalles/`](resultats/intervalles/README.md). Arbres : demi-largeur = quantile à 90 % de l'erreur absolue en validation croisée, par tranche de RUL prédite. Ensemble LSTM : enveloppe des 5 réseaux, non calibrée. Couverture mesurée sur le test, visée 90 % : XGBoost 81 % / 72 % / 84 % / 68 % de FD001 à FD004 ; enveloppe LSTM 48 % / 38 % / 19 % / 45 %. L'intervalle et sa couverture mesurée s'affichent sur chaque carte de la page « Tester un moteur ».
+  - Influence des capteurs (IH-08, CO-25, CO-26) : `src/explicabilite.py`, contributions calculées nativement par XGBoost et LightGBM, sans le paquet `shap` ; page « Expliquer une prédiction ». Base + somme des contributions = prédiction, écart maximal mesuré 1,15e-4 cycle sur 288 décompositions. `sensor_11` est le premier capteur sur les 4 sous-jeux ; le numéro de cycle est 2e à 4e.
+  - Mesures : `scripts/mesurer_performances.py` (67 s) écrit dans [`docs/resultats/mesures/`](resultats/mesures/README.md) les agrégats, les données brutes par appel et les conditions. Objectif de référence : 200 ms au 95e centile, posé le 2026-11-04. Mesuré le 2026-12-08 sur le commit `7d2ad8b`, dépôt propre, 240 appels par modèle : pire 95e centile 27,7 ms (CNN 1D, FD003) ; premier chargement des modèles 0,84 à 1,49 s ; mémoire 1,07 à 1,92 Go. `scripts/rejouer_pour_le_jury.py` refait en moins de 10 s les chiffres de test de FD001 (ensemble LSTM 11,16 / 227,2, identique ; XGBoost 12,78 / 232,5, dans la tolérance de l'ADR-0009) et une mesure de latence.
+  - Recette complète rejouée sur une copie de l'état `c77bf83` sans aucun artefact : `preparer_demo.py` 21 min 39 s, `valider_arbres_finaux.py` 8 min 13 s, option `--complements` 28 min 56 s, puis 174 tests réussis, aucun sauté.
+  - Tests : 248 réussis, aucun sauté (176 s) avec les modèles ; 181 réussis et 67 sautés sur une copie sans modèles. Matrice de conformité au commit `121f712` : 51 satisfaites, 19 partiellement satisfaites, 8 non satisfaites, 2 non testées ; 64 % en strict sur le périmètre initial, 68 % hors bonus.
+  - Application vérifiée dans un navigateur : quatre pages, intervalle et couverture affichés, décomposition d'une prédiction qui retombe sur la sortie du modèle.
+- **Pourquoi** : ADR-0010 (services maintenus) et audit du 2026-12-08 (EX-10 non satisfaite, aucune mesure de latence archivée).
+- **Impact** : la couverture des intervalles est sous la valeur visée et publiée telle quelle ; la méthode n'a pas été retouchée après la mesure. L'influence des capteurs n'explique que les modèles à arbres, pas l'ensemble LSTM retenu. Les mesures de latence viennent d'une seule machine, chargée par des processus système pendant la mesure (charge moyenne 34 sur 15 cœurs), sans utilisateurs simultanés. La boucle complète de `scripts/generer_predictions_arbres.py` n'a pas été rejouée après la séparation entraînement / test (seule la partie de sélection l'a été). `docs/05_explicabilite_dashboard.md` n'est pas rédigé : la Phase 5 n'est pas validée par l'équipe. Les ADR-0009 et 0010 restent « Proposée ». Aucune relecture par un membre de l'équipe.
+
+### 2026-12-08 — Finale, lot 2 : exigences tracées, journal, page Explorer
 
 - **Qui** : Benjamin (avec Claude Code)
 - **Date** : 2026-12-08
