@@ -30,12 +30,12 @@ commun.restaurer_choix("comparaison_sous_jeu", sous_jeux)
 sous_jeu = st.selectbox("Sous-jeu", sous_jeux, key="comparaison_sous_jeu", format_func=dd.description_sous_jeu)
 commun.memoriser_choix("comparaison_sous_jeu")
 
-# un fichier de predictions invalide ne doit pas afficher une exception brute : on dit lequel relancer
+# un fichier de predictions invalide ne doit pas afficher une exception brute : on nomme le fichier, la cause et la commande
 try:
     tableau = commun.comparaison(sous_jeu)
-except (ValueError, OSError, EOFError) as erreur:  # OSError : fichier absent ou .csv.gz corrompu
-    st.error(f"Fichiers de prédictions de {sous_jeu} illisibles (`sorties/predictions/{sous_jeu}__<modèle>.csv.gz` "
-             f"ou `.json`) : {erreur} Les régénérer avec : `{commun.COMMANDE_PREPARATION}`", icon=":material/error:")
+except (ValueError, OSError, EOFError) as erreur:  # OSError : fichier absent ; ValueError : fichier corrompu ou hors contrat
+    st.error(f"Fichier de prédictions illisible. Fichier et cause : `{erreur}`. "
+             f"Régénérer les fichiers avec : `{commun.COMMANDE_PREPARATION}`", icon=":material/error:")
     st.stop()
 seuils = dd.seuils_metriques()
 

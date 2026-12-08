@@ -34,6 +34,7 @@ import datetime
 import json
 import math
 import os
+import zlib
 
 import numpy as np
 import pandas as pd
@@ -614,12 +615,17 @@ def lire_metadonnees(sous_jeu, modele, dossier=None):
     FileNotFoundError
         Si le fichier n'existe pas.
     ValueError
-        Si le contenu ne respecte pas le contrat.
+        Si le contenu est illisible ou ne respecte pas le contrat ; le message commence par le chemin du fichier.
     """
     chemin_json = chemin_metadonnees(sous_jeu, modele, dossier)
-    with open(chemin_json, "r", encoding="utf-8") as fichier:
-        meta = json.load(fichier)
-    valider_metadonnees(meta)
+    try:
+        with open(chemin_json, "r", encoding="utf-8") as fichier:
+            meta = json.load(fichier)
+        valider_metadonnees(meta)
+    except FileNotFoundError:
+        raise  # le message d'origine nomme deja le fichier absent
+    except ValueError as erreur:  # JSON mal forme, texte illisible ou contrat non respecte
+        raise ValueError(f"{chemin_json} : {erreur}") from erreur  # meme type, mais le fichier fautif est nomme
     return meta
 
 
@@ -647,11 +653,17 @@ def lire_predictions(sous_jeu, modele, dossier=None):
     FileNotFoundError
         Si l'un des deux fichiers n'existe pas.
     ValueError
-        Si le contenu ne respecte pas le contrat.
+        Si un fichier est illisible (gzip corrompu ou tronque, JSON mal forme) ou ne respecte pas le contrat ;
+        le message commence par le chemin du fichier fautif.
     """
     chemin_csv = chemin_predictions(sous_jeu, modele, dossier)
-    df = pd.read_csv(chemin_csv, compression="gzip")
-    valider_predictions(df)
+    try:
+        df = pd.read_csv(chemin_csv, compression="gzip")
+        valider_predictions(df)
+    except FileNotFoundError:
+        raise  # le message d'origine nomme deja le fichier absent
+    except (OSError, EOFError, zlib.error, ValueError) as erreur:  # gzip corrompu ou tronque, CSV illisible, contrat
+        raise ValueError(f"{chemin_csv} : {erreur}") from erreur  # un seul type d'erreur, avec le fichier fautif
 
     # types entiers pour les identifiants (le CSV peut les relire en reels selon les valeurs)
     for colonne in ["unit_number", "time_cycles", "regime"]:

@@ -2,7 +2,7 @@
 Figures Plotly de l'application de demo (aucune dependance a Streamlit : testables seules).
 
 Regles de lisibilite, pensees pour un videoprojecteur et un jury :
-- une couleur FIXE par modele, la meme sur les deux pages (COULEURS_MODELES) ;
+- une couleur FIXE par modele, la meme sur toutes les pages (COULEURS_MODELES) ;
 - le ROUGE est reserve au danger : zone d'alerte, seuil, alertes ;
 - chaque figure a un titre explicite, des axes avec unites et une legende ;
 - les nombres des info-bulles sont ecrits a la francaise (virgule decimale, espace des milliers).
@@ -506,4 +506,50 @@ def figure_lstm_graines(tableau, titres):
     fig.update_layout(margin={"l": 40, "r": 20, "t": 50, "b": 40})
     fig.update_xaxes(showticklabels=True, tickfont={"size": TAILLE_POLICE - 5}, tickangle=-35)
     fig.update_yaxes(rangemode="tozero")
+    return fig
+
+
+# ---------------------------------------------------------------------------------------------------
+# Page "Explorer les signaux"
+# ---------------------------------------------------------------------------------------------------
+
+def figure_signal(cycles, valeurs, nom, couleur, titre, titre_y, plafond=None):
+    """
+    Une courbe au fil des cycles (signal brut d'un capteur, signal prepare ou RUL plafonnee d'un moteur).
+
+    Parameters
+    ----------
+    cycles : array-like
+        Les numeros de cycle (axe horizontal).
+    valeurs : array-like
+        La valeur a chaque cycle (meme longueur que cycles).
+    nom : str
+        Le nom de la courbe (info-bulle et legende).
+    couleur : str
+        La couleur de la courbe (hexadecimal).
+    titre : str
+        Le titre de la figure.
+    titre_y : str
+        Le titre de l'axe vertical (avec l'unite).
+    plafond : float ou None, optionnel
+        Si donne, trace une ligne horizontale en tirets gris a cette valeur (le plafond de la RUL).
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        La figure.
+    """
+    # une seule courbe : le signal du moteur au fil des cycles
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=cycles, y=valeurs, mode="lines", name=nom, line={"color": couleur, "width": 2.5}))
+    # trait horizontal du plafond de la RUL, si demande
+    if plafond is not None:
+        fig.add_hline(
+            y=plafond, line_dash="dash", line_color=COULEUR_VERITE_PLAFONNEE, line_width=1.5,
+            annotation_text=f"plafond : {plafond:g} cycles", annotation_position="top right",
+            annotation_font={"color": COULEUR_VERITE_PLAFONNEE, "size": TAILLE_POLICE - 2},
+        )
+    # style commun a toutes les figures de l'application, sans legende (une seule courbe)
+    appliquer_style(fig, titre, "Cycle", titre_y, hauteur=340)
+    fig.update_layout(showlegend=False)
     return fig

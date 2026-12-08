@@ -23,6 +23,7 @@ import streamlit as st
 from app import commun, figures
 from src import donnees_demo as dd
 from src import inference as inf
+from src import journal
 from src.contrat_predictions import PLAFOND_RUL, SOUS_JEUX
 from src.alertes import SEUIL_ALERTE_DEFAUT, classer_alerte
 
@@ -159,6 +160,7 @@ def importer_fichier(sous_jeu):
         mesures = inf.lire_fichier_mesures(fichier.getvalue(), sous_jeu)  # plage du sous-jeu choisi
     except inf.ErreurFichierMesures as erreur:
         st.session_state[CLE_ERREUR_IMPORT] = str(erreur)
+        journal.enregistrer("entree_refusee", {"message": str(erreur)})  # trace de l'entree refusee
         return
     moteur = {}
     moteur["sous_jeu"] = sous_jeu
@@ -208,6 +210,42 @@ def basculer_verite():
 # Calcul et affichage
 # ---------------------------------------------------------------------------------------------------
 
+def afficher_journal():
+    """
+    Encadre repliable "Journal en direct" : les derniers evenements (le plus recent en haut) et le chemin du fichier.
+
+    Returns
+    -------
+    None
+    """
+    evenements = journal.lire_derniers(15)
+    lignes = []
+    for position in range(len(evenements) - 1, -1, -1):  # du plus recent au plus ancien
+        evenement = evenements[position]
+        type_evenement = evenement["type"]
+        ligne = {"Heure": evenement["horodatage"][11:19], "Type": type_evenement, "Modèle": "", "Cycle": "",
+                 "Valeur": "", "Durée (ms)": ""}
+        if type_evenement in ("prediction", "alerte"):
+            ligne["Modèle"] = dd.nom_modele(evenement["modele"])
+            ligne["Cycle"] = str(evenement["cycle"])
+            ligne["Valeur"] = commun.fr(evenement["rul_predite"])
+        if type_evenement == "prediction":
+            ligne["Durée (ms)"] = commun.fr(evenement["temps_modele_ms"])
+        if type_evenement == "chargement_modeles":
+            ligne["Valeur"] = f"{len(evenement['modeles_charges'])} modèles ({evenement['sous_jeu']})"
+            ligne["Durée (ms)"] = commun.fr(evenement["duree_ms"], 0)
+        if type_evenement == "entree_refusee":
+            ligne["Valeur"] = evenement["message"]
+        lignes.append(ligne)
+    with st.expander("Journal en direct", expanded=False, icon=":material/receipt_long:"):
+        if len(lignes) == 0:
+            st.caption("Aucun événement pour l'instant.")
+        else:
+            st.dataframe(pd.DataFrame(lignes), hide_index=True, width="stretch")
+        st.caption(f"Fichier : `{journal.chemin_evenements()}` ; alertes envoyées à la GMAO simulée : "
+                   f"`{journal.chemin_boite_gmao()}`.")
+
+
 def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
     """
     Calcule EN DIRECT les predictions manquantes de chaque modele, cycle par cycle, jusqu'a cycle_cible.
@@ -235,6 +273,10 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
     """
     debut = time.perf_counter()
     predictions = st.session_state[CLE_PREDICTIONS]
+    moteur = st.session_state[CLE_MOTEUR]
+    nom_journal = moteur["moteur"]  # nom du moteur dans le journal (src/journal.py)
+    if moteur["origine"] == "import":
+        nom_journal = "fichier importé"
     for modele in modeles:
         if modele not in predictions:
             predictions[modele] = []
@@ -246,15 +288,23 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
         if len(manquants) == 0:
             continue
         try:
-            resultat = inf.predire_au_cycle(inference, mesures, cycle, manquants)
+            resultat = inf.predire_au_cycle(inference, mesures, cycle, manquants, moteur=nom_journal)
         except inf.ErreurFichierMesures as erreur:
             # prediction non finie ou negative : on l'affiche comme une erreur, jamais comme une RUL, et on oublie le moteur
             st.session_state[CLE_ERREUR_IMPORT] = str(erreur)
+            journal.enregistrer("entree_refusee", {"message": str(erreur)})  # trace de l'entree refusee
             st.session_state[CLE_LECTURE] = False
             st.session_state.pop(CLE_MOTEUR, None)
             st.rerun(scope="app")
         for modele in manquants:
             predictions[modele].append(resultat["predictions"][modele])
+            # alerte (journal + boite GMAO) : une seule fois par (moteur, cycle, modele), au calcul, pas a l'affichage ;
+            # seuil = celui du curseur a cet instant ; vraie RUL = meme formule que verite_moteur (None si inconnue)
+            rul_vraie = None
+            if moteur["rul_finale"] is not None:
+                rul_vraie = float(moteur["rul_finale"]) + moteur["nb_cycles"] - cycle
+            journal.enregistrer_alerte(inference["sous_jeu"], nom_journal, cycle, modele,
+                                       resultat["predictions"][modele], rul_vraie, st.session_state["seuil_alerte"])
         st.session_state[CLE_TEMPS] = resultat  # temps du dernier pas calcule
         if budget_s is not None and cycle < cycle_cible and time.perf_counter() - debut > budget_s:
             return cycle  # budget depasse : la suite sera calculee a l'image suivante
@@ -767,6 +817,8 @@ def zone_lecture():
     st.plotly_chart(figure, key="live_graphique", config=figures.CONFIG_PLOTLY)
     if cycle == 0:
         st.caption("Appuyer sur Lecture : les cycles arrivent un par un et chaque modèle prédit à chaque cycle.")
+
+    afficher_journal()  # encadre repliable, dessine avant le calcul des cycles suivants (comme cartes et courbe)
 
     # lecture : calcul des cycles suivants APRES l'affichage (voir la docstring), affiches a l'image suivante
     if st.session_state.get(CLE_LECTURE, False):

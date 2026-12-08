@@ -23,8 +23,9 @@ Interface publique (utilisee par l'application et par le notebook 05) :
 - `lire_fichier_mesures(contenu, sous_jeu=None)` : lit et valide un fichier de mesures importe (format C-MAPSS
   brut ou CSV) ; avec `sous_jeu`, refuse toute mesure hors de la plage du train elargie de
   MARGE_PLAGE_ENTRAINEMENT ;
-- `predire_au_cycle(inference, mesures, cycle)` : la RUL predite par chaque modele au cycle t, et le temps
-  de calcul en millisecondes ;
+- `predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None)` : la RUL predite par chaque modele au
+  cycle t, et le temps de calcul en millisecondes ; avec `moteur`, un evenement "prediction" par modele est ecrit
+  dans le journal (src/journal.py ; `charger_modeles` y ecrit aussi un evenement "chargement_modeles") ;
 - `predire_trajectoire(inference, mesures)` : `predire_au_cycle` repete a chaque cycle (une troncature par cycle) ;
 - `verite_moteur(mesures, rul_finale)` : la RUL vraie a chaque cycle (connue apres coup seulement) ;
 - `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules ;
@@ -62,6 +63,7 @@ import xgboost
 # meme processus peut planter (constate le 2026-11-04, voir src/deep_learning.py).
 from src.config_modele import RACINE_DEPOT, construire_fabrique_depuis_config, convertir_en_types_python, decrire_config
 from src.contrat_predictions import MODELES_CONNUS, SOUS_JEUX, calculer_rul_vraie, lire_predictions
+from src import journal
 from src.features import ajouter_ecart_etat_initial, construire_liste_features
 from src.preprocessing import COLUMNS
 from src.sous_jeux import appliquer_preparation, charger_rul_sous_jeu, charger_sous_jeu, preparer_sous_jeu
@@ -1159,6 +1161,13 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     inference["indisponibles"] = indisponibles
     inference["messages"] = messages
     inference["duree_chargement_s"] = float(time.perf_counter() - debut)
+    # trace du chargement (src/journal.py) : quels modeles sont prets, lesquels manquent et pourquoi
+    journal.enregistrer("chargement_modeles", {
+        "sous_jeu": sous_jeu,
+        "modeles_charges": list(disponibles.keys()),
+        "modeles_indisponibles": indisponibles,
+        "duree_ms": round(1000.0 * inference["duree_chargement_s"], 1),
+    })
     return inference
 
 
@@ -1597,7 +1606,7 @@ def predire_un_modele(entree, preparees):
     return somme / len(reseaux)
 
 
-def predire_au_cycle(inference, mesures, cycle, modeles=None):
+def predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None):
     """
     RUL predite par chaque modele au cycle t, a partir des SEULES mesures brutes des cycles 1..t.
 
@@ -1616,6 +1625,10 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
         Le cycle t ("present").
     modeles : list de str ou None, optionnel
         Les modeles a faire predire (None : tous les modeles disponibles).
+    moteur : str ou int ou None, optionnel
+        Le nom du moteur dans le journal (src/journal.py). None (defaut) : rien n'est journalise ; la page
+        "Tester un moteur" le donne, une fois par (moteur, cycle, modele) calcule. Les autres appelants (preuve
+        anti-triche, evaluation, tests) ne le donnent pas : ils ne remplissent pas le journal.
 
     Returns
     -------
@@ -1669,7 +1682,20 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
     resultat["predictions"] = predictions
     resultat["temps_ms"] = temps
     resultat["temps_preparation_ms"] = float(temps_preparation)
-    resultat["temps_total_ms"] = float(1000.0 * (time.perf_counter() - debut_total))
+    resultat["temps_total_ms"] = float(1000.0 * (time.perf_counter() - debut_total))  # mesure AVANT le journal
+
+    # trace : un evenement par modele predit (apres le chronometrage, le journal n'alourdit pas les temps affiches)
+    if moteur is not None:
+        for modele in modeles:
+            journal.enregistrer("prediction", {
+                "sous_jeu": inference["sous_jeu"],
+                "moteur": moteur,
+                "cycle": cycle,
+                "modele": modele,
+                "rul_predite": round(float(predictions[modele]), 2),
+                "temps_modele_ms": round(float(temps[modele]), 2),
+                "temps_preparation_ms": round(float(temps_preparation), 2),
+            })
     return resultat
 
 

@@ -9,6 +9,7 @@ dossier de predictions n'est jamais ouvert (aucun fichier n'est ecrit ni lu).
 Lancement, depuis la racine du depot : python -m pytest -q -p no:cacheprovider tests/test_contrat_predictions.py
 """
 
+import json
 import math
 import os
 import sys
@@ -27,6 +28,8 @@ from src.contrat_predictions import (  # noqa: E402
     METRIQUES_TEST_OBLIGATOIRES,
     calculer_rul_vraie,
     extraire_dernier_cycle,
+    lire_metadonnees,
+    lire_predictions,
     metriques_dernier_cycle,
     valider_metadonnees,
     valider_predictions,
@@ -269,6 +272,94 @@ def test_verifier_coherence_detecte_une_metrique_incoherente():
     tableau = verifier_coherence(df, {"metriques_test": metriques})
     incoherentes = tableau[~tableau["coherent"]]["metrique"].tolist()
     assert incoherentes == ["rmse"]
+
+
+# ---------------------------------------------------------------------------------------------------
+# Lecture des fichiers : l'erreur nomme le fichier fautif
+# ---------------------------------------------------------------------------------------------------
+
+def ecrire_fichiers_valides(dossier):
+    """Ecrit dans dossier les deux fichiers valides de ("FD001", "xgboost_phase3") et renvoie les deux chemins."""
+    chemin_csv = os.path.join(str(dossier), "FD001__xgboost_phase3.csv.gz")
+    chemin_json = os.path.join(str(dossier), "FD001__xgboost_phase3.json")
+    fabriquer_predictions().to_csv(chemin_csv, index=False, compression="gzip")
+    recalculees = metriques_dernier_cycle(fabriquer_predictions())
+    metriques = {}
+    for cle in METRIQUES_TEST_OBLIGATOIRES:
+        metriques[cle] = recalculees[cle]
+    with open(chemin_json, "w", encoding="utf-8") as fichier:
+        json.dump(fabriquer_metadonnees(metriques), fichier)
+    return chemin_csv, chemin_json
+
+
+def test_lire_predictions_valides_relit_les_deux_fichiers(tmp_path):
+    """Garde-fou : des fichiers valides se relisent sans erreur (les tests d'erreur ci-dessous sont donc significatifs)."""
+    ecrire_fichiers_valides(tmp_path)
+    df, meta = lire_predictions("FD001", "xgboost_phase3", str(tmp_path))
+    assert len(df) == 5
+    assert meta["nom_affiche"] == "XGBoost"
+
+
+def test_lire_predictions_colonne_manquante_nomme_le_fichier(tmp_path):
+    """Un CSV sans rul_predite leve une ValueError dont le message contient le chemin du CSV ET le nom de la colonne."""
+    chemin_csv, _ = ecrire_fichiers_valides(tmp_path)
+    fabriquer_predictions().drop(columns=["rul_predite"]).to_csv(chemin_csv, index=False, compression="gzip")
+    with pytest.raises(ValueError) as erreur:
+        lire_predictions("FD001", "xgboost_phase3", str(tmp_path))
+    assert chemin_csv in str(erreur.value)
+    assert "rul_predite" in str(erreur.value)
+
+
+def test_lire_predictions_gzip_corrompu_nomme_le_fichier(tmp_path):
+    """Un fichier qui n'est pas du gzip leve une ValueError lisible qui contient le chemin du fichier."""
+    chemin_csv, _ = ecrire_fichiers_valides(tmp_path)
+    with open(chemin_csv, "wb") as fichier:
+        fichier.write(b"ceci n'est pas un fichier gzip")
+    with pytest.raises(ValueError) as erreur:
+        lire_predictions("FD001", "xgboost_phase3", str(tmp_path))
+    assert chemin_csv in str(erreur.value)
+
+
+def test_lire_predictions_gzip_tronque_nomme_le_fichier(tmp_path):
+    """Un .csv.gz coupe en plein milieu leve une ValueError qui contient le chemin du fichier."""
+    chemin_csv, _ = ecrire_fichiers_valides(tmp_path)
+    with open(chemin_csv, "rb") as fichier:
+        contenu = fichier.read()
+    with open(chemin_csv, "wb") as fichier:
+        fichier.write(contenu[:len(contenu) // 2])  # la moitie du fichier seulement
+    with pytest.raises(ValueError) as erreur:
+        lire_predictions("FD001", "xgboost_phase3", str(tmp_path))
+    assert chemin_csv in str(erreur.value)
+
+
+def test_lire_predictions_fichier_absent_reste_file_not_found(tmp_path):
+    """Un fichier absent leve toujours FileNotFoundError (le type d'erreur n'a pas change)."""
+    with pytest.raises(FileNotFoundError):
+        lire_predictions("FD001", "xgboost_phase3", str(tmp_path))
+
+
+def test_lire_metadonnees_json_mal_forme_nomme_le_fichier(tmp_path):
+    """Un JSON de metadonnees tronque leve une ValueError qui contient le chemin du JSON."""
+    _, chemin_json = ecrire_fichiers_valides(tmp_path)
+    with open(chemin_json, "w", encoding="utf-8") as fichier:
+        fichier.write('{"sous_jeu": "FD001", ')
+    with pytest.raises(ValueError) as erreur:
+        lire_metadonnees("FD001", "xgboost_phase3", str(tmp_path))
+    assert chemin_json in str(erreur.value)
+
+
+def test_lire_metadonnees_cle_manquante_nomme_le_fichier(tmp_path):
+    """Des metadonnees sans la cle 'date' levent une ValueError qui contient le chemin du JSON et le nom de la cle."""
+    _, chemin_json = ecrire_fichiers_valides(tmp_path)
+    with open(chemin_json, "r", encoding="utf-8") as fichier:
+        meta = json.load(fichier)
+    del meta["date"]
+    with open(chemin_json, "w", encoding="utf-8") as fichier:
+        json.dump(meta, fichier)
+    with pytest.raises(ValueError) as erreur:
+        lire_metadonnees("FD001", "xgboost_phase3", str(tmp_path))
+    assert chemin_json in str(erreur.value)
+    assert "date" in str(erreur.value)
 
 
 if __name__ == "__main__":
