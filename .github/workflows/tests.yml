@@ -1,6 +1,7 @@
 # Intégration continue : rejoue sur une machine neuve (Linux, fournie par GitHub) ce qu'un nouveau venu ferait
-# après un clone : installer les versions figées, lancer les tests, puis régénérer les arbres de FD001.
-# Aucun modèle ni fichier de sorties n'est versionné : les tests qui en dépendent se sautent, ils n'échouent pas.
+# après un clone : installer les versions figées, lancer les tests, régénérer les arbres de FD001, puis rejouer le
+# modèle retenu (ensemble de 5 LSTM, poids versionnés dans models/04h/).
+# Aucun modèle à arbres ni fichier de sorties n'est versionné : les tests qui en dépendent se sautent, ils n'échouent pas.
 name: tests
 
 on:
@@ -26,9 +27,14 @@ jobs:
       - name: Lancer les tests
         run: python -m pytest -q
 
-  # 2. Le rejeu des modèles à arbres de FD001 sur une autre machine que celle de référence :
-  #    le script s'arrête en erreur si XGBoost sort de la tolérance fixée par l'ADR-0009
-  rejeu-arbres-fd001:
+  # 2. Le rejeu sur une autre machine que celles de l'équipe (Linux x86_64) :
+  #    - les arbres de FD001 : le script s'arrête en erreur sur une RÉGRESSION. XGBoost est contrôlé contre la référence de sa
+  #      plateforme (Linux/x86_64 : 12,44 / 210,15, ADR-0011 « Proposée ») ; Random Forest et LightGBM à l'identique ;
+  #    - le LSTM (ensemble de 5 réseaux) sur le test de FD001, comparé à 11,16 / 227,2 : le code de sortie du script est 1 en cas d'écart.
+  #      Seul le LSTM est rejoué : les modèles à arbres ne sont pas versionnés (scripts/preparer_demo.py les fabrique), et la
+  #      latence n'est pas mesurée (sa référence est celle du Mac de démonstration).
+  #    Les chiffres sont dans le journal, et le dossier sorties/predictions/ est conservé en artefact du run.
+  rejeu-fd001:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,3 +49,12 @@ jobs:
           pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
       - name: Régénérer les prédictions des arbres de FD001
         run: python scripts/generer_predictions_arbres.py --sous-jeux FD001
+      - name: Rejouer le LSTM de FD001 (poids versionnés) et comparer à 11,16 / 227,2
+        run: python scripts/rejouer_pour_le_jury.py --modeles lstm --sans-latence
+      - name: Conserver les prédictions de cette plateforme
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: predictions-fd001-linux-x86_64
+          path: sorties/predictions/
+          if-no-files-found: warn

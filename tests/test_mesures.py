@@ -8,8 +8,9 @@ Lancement, depuis la racine du depot : python -m pytest -p no:cacheprovider -q t
     la mediane ni le p95 ;
 (c) `test_archive_json_coherente_avec_le_brut` : chaque mediane et chaque p95 du JSON archive se recalcule a partir du
     fichier brut (une ligne par appel), et le verdict face a l'objectif en decoule ;
-(d) `test_verdicts_sur_un_modele_factice` : le rejeu renvoie « identique au rapport », « dans la tolerance » ou
-    « ECART » selon l'ecart a la valeur publiee, sur des predictions fabriquees ;
+(d) `test_verdicts_sur_un_modele_factice` : le rejeu renvoie « identique au rapport », « identique a la reference de cette
+    plateforme », « plateforme non referencee » ou « ECART » selon l'ecart a la valeur publiee ou a la reference de la
+    plateforme, sur des predictions fabriquees ;
 (e) `test_planification_des_appels` et `test_rejeu_reel_xgboost_fd001` : le plan de mesure est sans hasard et le vrai
     modele repond avec ses temps ; ce dernier lit models/ et se saute quand les fichiers manquent.
 
@@ -157,37 +158,57 @@ def test_latence_archivee_tient_l_objectif():
 
 
 def test_verdicts_sur_un_modele_factice():
-    """Le rejeu dit « identique », « dans la tolerance » ou « ECART » selon l'ecart a la valeur publiee (predictions fabriquees)."""
+    """Le rejeu dit « identique », « identique a la reference de cette plateforme », « non referencee » ou « ECART » (predictions fabriquees)."""
     y_vrai = [10.0, 20.0, 30.0, 40.0]
     y_predit = [12.0, 17.0, 33.0, 38.0]  # un modele factice : erreurs +2, -3, +3, -2
 
     # 1. valeurs publiees = valeurs recalculees, arrondies comme dans le rapport : identique
-    reference = rj.comparer_au_publie(y_vrai, y_predit, {"rmse": 0.0, "score_nasa": 0.0, "tolerance_rmse": 0.0, "tolerance_nasa": 0.0})
-    publie = {"rmse": round(reference["rmse"], 2), "score_nasa": round(reference["score_nasa"], 1), "tolerance_rmse": 0.10, "tolerance_nasa": 12.0}
+    reference = rj.comparer_au_publie(y_vrai, y_predit, {"rmse": 0.0, "score_nasa": 0.0})
+    publie = {"rmse": round(reference["rmse"], 2), "score_nasa": round(reference["score_nasa"], 1)}
     assert rj.comparer_au_publie(y_vrai, y_predit, publie)["verdict"] == rj.VERDICT_IDENTIQUE
     # le RMSE de ce cas se calcule a la main : racine((4 + 9 + 9 + 4) / 4) = racine(6,5)
     assert reference["rmse"] == pytest.approx(6.5 ** 0.5)
 
-    # 2. publie un peu different (ecart de 0,05 en RMSE, 5 en score NASA) mais dans la tolerance de l'ADR-0009
-    proche = {"rmse": publie["rmse"] + 0.05, "score_nasa": publie["score_nasa"] + 5.0, "tolerance_rmse": 0.10, "tolerance_nasa": 12.0}
-    assert rj.comparer_au_publie(y_vrai, y_predit, proche)["verdict"] == rj.VERDICT_TOLERANCE
+    # 2. publie un peu different (0,05 de RMSE) : sans reference de plateforme, le plus petit ecart est un ECART (cas du LSTM)
+    proche = {"rmse": publie["rmse"] + 0.05, "score_nasa": publie["score_nasa"]}
+    assert rj.comparer_au_publie(y_vrai, y_predit, proche)["verdict"] == rj.VERDICT_ECART
 
-    # 3. publie tres different (1 de RMSE) : hors tolerance
-    loin = {"rmse": publie["rmse"] + 1.0, "score_nasa": publie["score_nasa"], "tolerance_rmse": 0.10, "tolerance_nasa": 12.0}
-    assert rj.comparer_au_publie(y_vrai, y_predit, loin)["verdict"] == rj.VERDICT_ECART
+    # 3. modele a references par plateforme (cas de XGBoost) : la reference d'origine (publie) n'est plus le critere
+    plateforme = ("Darwin", "arm64")
+    par_plateforme = {plateforme: {"rmse": reference["rmse"] + 0.001, "score_nasa": reference["score_nasa"] - 0.05}}
+    xgboost = {"rmse": publie["rmse"] + 0.30, "score_nasa": publie["score_nasa"] + 20.0, "par_plateforme": par_plateforme}
+    #    a) plateforme referencee, chiffres a l'arrondi pres de sa reference : identique a la reference de cette plateforme
+    assert rj.comparer_au_publie(y_vrai, y_predit, xgboost, plateforme)["verdict"] == rj.VERDICT_PLATEFORME
+    #    b) plateforme referencee, RMSE hors de l'arrondi (0,05 > 0,005) : ECART, donc regression
+    loin = {"rmse": par_plateforme[plateforme]["rmse"] - 0.05, "score_nasa": par_plateforme[plateforme]["score_nasa"]}
+    regression = {"rmse": publie["rmse"], "score_nasa": publie["score_nasa"], "par_plateforme": {plateforme: loin}}
+    assert rj.comparer_au_publie(y_vrai, y_predit, regression, plateforme)["verdict"] == rj.VERDICT_ECART
+    #    c) plateforme non referencee : ni verdict d'ecart, ni erreur
+    inconnue = rj.comparer_au_publie(y_vrai, y_predit, xgboost, ("Windows", "AMD64"))
+    assert inconnue["verdict"] == rj.VERDICT_NON_REFERENCEE
+    assert "reference_plateforme" not in inconnue
 
-    # 4. sans tolerance (cas du LSTM), le plus petit ecart est deja un ECART
-    sans_tolerance = {"rmse": publie["rmse"] + 0.05, "score_nasa": publie["score_nasa"], "tolerance_rmse": 0.0, "tolerance_nasa": 0.0}
-    assert rj.comparer_au_publie(y_vrai, y_predit, sans_tolerance)["verdict"] == rj.VERDICT_ECART
 
-
-def test_tolerance_importee_de_l_adr_0009():
-    """Le rejeu utilise la tolerance de l'ADR-0009 (0,10 et 12,0) importee, pas recopiee, et les chiffres publies de FD001."""
+def test_references_du_rejeu_importees_du_script_de_generation():
+    """Le rejeu utilise les references par plateforme du script de generation (importees, pas recopiees) et les chiffres publies de FD001."""
     import generer_predictions_arbres as gpa
-    assert rj.PUBLIE["FD001"]["xgboost_phase3"]["tolerance_rmse"] is gpa.TOLERANCE_RMSE_XGBOOST_FINAL
-    assert rj.PUBLIE["FD001"]["xgboost_phase3"]["tolerance_nasa"] is gpa.TOLERANCE_NASA_XGBOOST_FINAL
+    assert rj.PUBLIE["FD001"]["xgboost_phase3"]["par_plateforme"] is gpa.REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME
     assert (rj.PUBLIE["FD001"]["lstm"]["rmse"], rj.PUBLIE["FD001"]["lstm"]["score_nasa"]) == (11.16, 227.2)
+    assert "par_plateforme" not in rj.PUBLIE["FD001"]["lstm"]  # le LSTM reste controle a l'identique, sur toute plateforme
+    # reference d'origine de XGBoost (machine de Matisse), rappelee dans l'affichage
     assert (rj.PUBLIE["FD001"]["xgboost_phase3"]["rmse"], rj.PUBLIE["FD001"]["xgboost_phase3"]["score_nasa"]) == (12.73, 223.5)
+
+
+def test_rejeu_reel_xgboost_sur_la_plateforme_courante():
+    """Rejeu reel de XGBoost FD001 : « identique a la reference » sur une plateforme referencee ; sans erreur sinon (lit models/ ; saute sans fichier)."""
+    inference = inf.charger_modeles("FD001", modeles=["xgboost_phase3"], entrainer_si_absent=False, sauvegarder=False)
+    if "xgboost_phase3" not in inference["modeles"]:
+        pytest.skip(f"modele xgboost_phase3 de FD001 absent de models/ ; le fabriquer avec : {COMMANDE_PREPARATION}")
+    moteurs, vraies, predites = rj.predire_derniers_cycles(inference, "FD001", ["xgboost_phase3"])
+    comparaison = rj.comparer_au_publie(vraies, predites["xgboost_phase3"], rj.PUBLIE["FD001"]["xgboost_phase3"])
+    if comparaison["verdict"] == rj.VERDICT_NON_REFERENCEE:
+        pytest.skip(f"plateforme {comparaison['plateforme']} sans reference XGBoost (scripts/generer_predictions_arbres.py ; ADR-0011)")
+    assert comparaison["verdict"] == rj.VERDICT_PLATEFORME, comparaison
 
 
 def test_planification_des_appels():
