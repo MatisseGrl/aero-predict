@@ -37,7 +37,7 @@ MODELES_PAR_DEFAUT = ["xgboost_phase3", "lstm", "cnn1d"]
 
 # rythme de la lecture : une image toutes les 0,5 s, au plus 6 nouveaux cycles calcules par image (12 cycles par seconde)
 INTERVALLE_LECTURE_S = 0.5
-CYCLES_PAR_IMAGE = 6
+CYCLES_PAR_IMAGE = commun.CYCLES_PAR_IMAGE  # defini dans app/commun.py (pas_de_lecture, testee sans navigateur)
 # budget de calcul par image : on s'arrete des qu'il est depasse (au moins 1 cycle par image), pour laisser le
 # temps de dessiner cartes et courbe avant l'image suivante. Sans lui, sur une machine lente (ou avec beaucoup
 # de modeles), 6 cycles prennent plus de 0,5 s : Streamlit relance l'image avant la fin et la courbe,
@@ -101,12 +101,29 @@ def installer_moteur(moteur, origine, nom_fichier=""):
         installe[cle] = moteur[cle]
     installe["origine"] = origine
     installe["nom_fichier"] = nom_fichier
+    # avertissements du fichier importe (colonnes constantes tres eloignees) : vides pour un moteur tire ou choisi
+    installe["avertissements"] = list(moteur.get("avertissements", []))
     installe["nb_cycles"] = int(len(moteur["mesures"]))
     st.session_state[CLE_JETON] = st.session_state.get(CLE_JETON, 0) + 1
     installe["jeton"] = st.session_state[CLE_JETON]
     st.session_state[CLE_MOTEUR] = installe
     st.session_state[CLE_REVELE] = False
+    if origine != "import":
+        # un moteur installe par tirage ou par numero : l'erreur rouge d'un import refuse ne le concerne plus
+        st.session_state[CLE_ERREUR_IMPORT] = ""
+        st.session_state["live_rul_import"] = None  # quitter l'import efface aussi la RUL tapee en attente
     remettre_a_zero()
+
+
+def effacer_erreur_import():
+    """
+    Oublie le message d'erreur du dernier import (changement de sous-jeu : il parlait d'un autre sous-jeu).
+
+    Returns
+    -------
+    None
+    """
+    st.session_state[CLE_ERREUR_IMPORT] = ""
 
 
 def tirer_au_hasard(sous_jeu):
@@ -169,7 +186,10 @@ def importer_fichier(sous_jeu):
         st.session_state[CLE_ERREUR_IMPORT] = str(erreur)
         journal.enregistrer("entree_refusee", {"message": str(erreur)})  # trace de l'entree refusee
         return
+    # les attrs pandas ne survivent pas a toutes les copies : lire la liste tout de suite
+    avertissements = list(mesures.attrs.get("avertissements", []))
     moteur = {}
+    moteur["avertissements"] = avertissements
     moteur["sous_jeu"] = sous_jeu
     moteur["moteur"] = int(mesures["unit_number"].iloc[0])
     moteur["mesures"] = mesures
@@ -177,6 +197,7 @@ def importer_fichier(sous_jeu):
     moteur["rul_finale"] = None
     if rul is not None:
         moteur["rul_finale"] = float(rul)
+    st.session_state["live_rul_import"] = None  # la valeur tapee ne vaut que pour CE fichier : le suivant repart sans RUL
     installer_moteur(moteur, "import", nom_fichier=fichier.name)
     st.session_state[CLE_NUMERO] = None
 
@@ -194,12 +215,11 @@ def basculer_lecture(nb_cycles):
     -------
     None
     """
-    if st.session_state.get(CLE_LECTURE, False):
-        st.session_state[CLE_LECTURE] = False
-        return
-    if st.session_state.get(CLE_CYCLE, 0) >= nb_cycles:
+    lecture, repartir = commun.etat_apres_bouton_lecture(st.session_state.get(CLE_LECTURE, False),
+                                                         st.session_state.get(CLE_CYCLE, 0), nb_cycles)
+    if repartir:
         remettre_a_zero()
-    st.session_state[CLE_LECTURE] = True
+    st.session_state[CLE_LECTURE] = lecture
 
 
 def basculer_verite():
@@ -219,7 +239,7 @@ def basculer_verite():
 
 def afficher_journal():
     """
-    Encadre repliable "Journal en direct" : les derniers evenements (le plus recent en haut) et le chemin du fichier.
+    Encadre "Journal en direct" (ouvert par defaut : les echanges entre composants se voient sans fouiller) : les derniers evenements (le plus recent en haut) et le chemin du fichier.
 
     Returns
     -------
@@ -244,7 +264,7 @@ def afficher_journal():
         if type_evenement == "entree_refusee":
             ligne["Valeur"] = evenement["message"]
         lignes.append(ligne)
-    with st.expander("Journal en direct", expanded=False, icon=":material/receipt_long:"):
+    with st.expander("Journal en direct", expanded=True, icon=":material/receipt_long:"):
         if len(lignes) == 0:
             st.caption("Aucun événement pour l'instant.")
         else:
@@ -689,6 +709,58 @@ def afficher_preuves(inference, sous_jeu):
         )
 
 
+def elements_statut(sous_jeu, moteur):
+    """
+    Les elements de la page avec leur statut reel et leur source (affiches par `commun.ligne_statut`).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu choisi.
+    moteur : dict ou None
+        Le moteur installe (None : aucun) ; un fichier importe change la source du flux et de la vraie RUL.
+
+    Returns
+    -------
+    list de tuple
+        Des tuples (noms, statut, source), voir `commun.texte_statut`.
+    """
+    importe = moteur is not None and moteur["origine"] == "import"
+    reentraines = commun.messages_reentrainement(sous_jeu)
+    flux = ("flux de vols", commun.STATUT_SIMULE, f"rejeu cycle par cycle de `data/test_{sous_jeu}.txt`")
+    verite = ("vraie RUL", commun.STATUT_PREENREGISTRE, f"`data/RUL_{sous_jeu}.txt`")
+    donnees = ("données moteur", commun.STATUT_TIERS, "NASA C-MAPSS")
+    if importe:
+        flux = ("flux de vols", commun.STATUT_SIMULE, "rejeu cycle par cycle du fichier importé")
+        donnees = ("données moteur", commun.STATUT_TIERS, f"fichier importé `{moteur['nom_fichier']}`")
+        if moteur["rul_finale"] is None:
+            verite = None  # rien n'a ete saisi : il n'y a rien a reveler, donc rien a annoncer
+        else:
+            verite = ("vraie RUL", commun.STATUT_TIERS, "saisie à l'import par la personne qui importe")
+    elements = []
+    elements.append(("prédictions, bornes de l'intervalle, alerte, journal", commun.STATUT_REEL,
+                     "calculés en direct à chaque cycle"))
+    if len(reentraines) > 0:  # un modele montre n'est plus celui qui a ete evalue : le dire
+        elements.append(("modèles à arbres réentraînés ici", commun.STATUT_REEL,
+                         f"entraînés à l'ouverture sur `data/train_{sous_jeu}.txt`, pas ceux qui ont été évalués"))
+        elements.append(("réseaux", commun.STATUT_PREENREGISTRE,
+                         f"entraînés sur `data/train_{sous_jeu}.txt`, relus dans `models/04h/`, jamais réentraînés ici"))
+    else:
+        elements.append(("modèles", commun.STATUT_PREENREGISTRE,
+                         f"entraînés sur `data/train_{sous_jeu}.txt`, relus dans `models/` "
+                         "(arbres réentraînés ici s'ils manquent : avertissement ; réseaux jamais)"))
+    elements.append(("demi-largeur et couverture de l'intervalle (arbres)", commun.STATUT_PREENREGISTRE,
+                     "mesurées sur le test, `docs/resultats/intervalles/`"))
+    elements.append(flux)
+    if verite is not None:
+        elements.append(verite)
+    elements.append(("GMAO", commun.STATUT_SIMULE, "boîte de réception `alertes_gmao.jsonl`, aucune vraie GMAO"))
+    elements.append(("preuve anti-triche", commun.STATUT_REEL,
+                     "recalculée au clic ; colonne « Calculée à l'avance » : `sorties/predictions/`, préenregistrée"))
+    elements.append(donnees)
+    return elements
+
+
 # ---------------------------------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------------------------------
@@ -696,14 +768,19 @@ def afficher_preuves(inference, sous_jeu):
 st.title("Tester un moteur")
 st.caption("Les modèles ne voient que les vols reçus jusqu'ici ; la vraie RUL reste cachée jusqu'à ce que vous la révéliez.")
 
+emplacement_statut = st.container()  # la ligne de statut se remplit une fois le sous-jeu choisi (ordre d'affichage conserve)
+
 # --- selecteurs : sous-jeu, modeles, seuil ---
 colonne_sous_jeu, colonne_modeles, colonne_seuil = st.columns([1.7, 2, 1.2])
 with colonne_sous_jeu:
     commun.restaurer_choix("live_sous_jeu", list(SOUS_JEUX))
-    sous_jeu = st.selectbox("Sous-jeu", list(SOUS_JEUX), key="live_sous_jeu", format_func=dd.description_sous_jeu)
+    sous_jeu = st.selectbox("Sous-jeu", list(SOUS_JEUX), key="live_sous_jeu", format_func=dd.description_sous_jeu,
+                            on_change=effacer_erreur_import)
     commun.memoriser_choix("live_sous_jeu")
 
 inference = commun.modeles_inference(sous_jeu)  # en cache : preparation apprise sur le train + modeles
+with emplacement_statut:  # apres l'inference : la ligne dit si un modele a arbres vient d'etre reentraine
+    commun.ligne_statut(elements_statut(sous_jeu, st.session_state.get(CLE_MOTEUR)))
 modeles_possibles = []
 for modele in inf.MODELES_DEMO:  # ordre d'affichage : arbres, LSTM (5 reseaux), LSTM (1 reseau), CNN 1D
     if modele in inference["modeles"]:
@@ -729,8 +806,9 @@ with colonne_seuil:
 
 for modele in inference["indisponibles"]:  # modele absent : dit clairement, jamais cache
     st.warning(f"{dd.nom_modele(modele)} indisponible : {inference['indisponibles'][modele]}", icon=":material/warning:")
-for message in inference["messages"]:  # ex. modele a arbres entraine au premier chargement
-    st.caption(message)
+for message in commun.messages_reentrainement(sous_jeu):  # arbres reentraines ici (memorises : ils survivent aux relances)
+    st.warning(f"{message} — modèle réentraîné ici : vérifier avec {commun.COMMANDE_REJEU_JURY}",
+               icon=":material/warning:")
 
 # --- source du moteur : tirage, numero, ou fichier importe ---
 colonne_tirage, colonne_numero, colonne_vide = st.columns([1.6, 1.2, 2.1], vertical_alignment="bottom")
@@ -764,6 +842,9 @@ if moteur is None:
     st.info("Tirer un moteur au hasard ou choisir un numéro.", icon=":material/flight:")
     afficher_preuves(inference, sous_jeu)
     st.stop()
+# avertissements du fichier importe (rien n'est refuse) : un st.warning chacun, a chaque affichage
+for avertissement in moteur["avertissements"]:
+    st.warning(avertissement, icon=":material/warning:")
 if len(modeles_choisis) == 0:
     st.info("Choisir au moins un modèle.")
     st.stop()
@@ -839,9 +920,12 @@ def zone_lecture():
         rul_vraie = "—"
         if cycle > 0:
             rul_vraie = commun.fr(verite["rul_vraie"].iloc[-1], 0)
+        source_rul = f"`RUL_{sous_jeu}.txt`"
+        if moteur["origine"] == "import":
+            source_rul = "saisie à l'import"  # tapee a la main : ne vient d'aucun fichier RUL_FD00X.txt
         st.markdown(
             f"**RUL vraie au cycle {cycle} : {rul_vraie} cycles** — au dernier cycle ({nb_cycles}) : "
-            f"{commun.fr(moteur['rul_finale'], 0)} (`RUL_{sous_jeu}.txt`)."
+            f"{commun.fr(moteur['rul_finale'], 0)} ({source_rul})."
         )
 
     # cartes : cycle recu puis une carte par modele
@@ -894,10 +978,10 @@ def zone_lecture():
 
     # lecture : calcul des cycles suivants APRES l'affichage (voir la docstring), affiches a l'image suivante
     if st.session_state.get(CLE_LECTURE, False):
-        if cycle >= nb_cycles:  # dernier cycle affiche : fin du moteur
+        cible, fin = commun.pas_de_lecture(cycle, nb_cycles, CYCLES_PAR_IMAGE)
+        if fin:  # dernier cycle affiche : fin du moteur
             st.session_state[CLE_LECTURE] = False
             st.rerun()
-        cible = min(cycle + CYCLES_PAR_IMAGE, nb_cycles)
         atteint = calculer_jusqu_a(inference, mesures, cible, modeles_choisis, budget_s=BUDGET_CALCUL_S)
         st.session_state[CLE_CYCLE] = atteint  # peut etre avant la cible si le budget est depasse
 

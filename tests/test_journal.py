@@ -10,6 +10,7 @@ commande a lancer (comme tests/test_application.py).
 """
 
 import datetime
+import hashlib
 import os
 import sys
 import warnings
@@ -73,6 +74,101 @@ def test_chaque_type_d_evenement_porte_ses_champs(dossier_journal, inference_fac
     assert "modele_bidon" in evenements[0]["modeles_indisponibles"]  # la raison est journalisee avec le modele
     assert evenements[1]["rul_predite"] == 42.0
     assert evenements[1]["moteur"] == 7
+
+
+def empreinte_attendue(chemin):
+    """Les 8 premiers caracteres du SHA-256 d'un fichier, calcules ici d'un seul bloc (independamment du code teste)."""
+    with open(chemin, "rb") as fichier:
+        octets = fichier.read()
+    return hashlib.sha256(octets).hexdigest()[:8]
+
+
+def test_empreinte_courte_d_un_fichier(tmp_path):
+    """L'empreinte est les 8 premiers caracteres du SHA-256 ; un fichier absent donne "illisible" sans exception."""
+    chemin = tmp_path / "poids.pt"
+    chemin.write_bytes(b"abc")
+    assert inf.empreinte_fichier(str(chemin)) == "ba7816bf"  # SHA-256 de "abc" : ba7816bf8f01cfea...
+    assert inf.empreinte_fichier(str(tmp_path / "absent.pt")) == "illisible"
+
+
+def test_lister_artefacts_un_fichier_par_graine(tmp_path):
+    """Un modele a arbres donne 1 fichier, un ensemble de reseaux en donne un par graine, chacun avec son empreinte."""
+    arbres = tmp_path / "FD001__xgboost_phase3.joblib"
+    arbres.write_bytes(b"arbres")
+    poids = []
+    for graine in [42, 43]:
+        chemin = tmp_path / f"FD001__lstm_g{graine}.pt"
+        chemin.write_bytes(b"poids " + str(graine).encode())
+        poids.append(str(chemin))
+    disponibles = {
+        "xgboost_phase3": {"chemin": str(arbres)},
+        "lstm": {"chemin": poids[0], "chemins": poids},
+    }
+    artefacts = inf.lister_artefacts_lus(disponibles)
+    assert len(artefacts) == 3
+    assert artefacts[0]["modele"] == "xgboost_phase3"
+    assert artefacts[0]["sha256_8"] == empreinte_attendue(str(arbres))
+    assert artefacts[1]["fichier"].endswith("FD001__lstm_g42.pt")
+    assert artefacts[2]["fichier"].endswith("FD001__lstm_g43.pt")
+    assert artefacts[1]["sha256_8"] != artefacts[2]["sha256_8"]  # deux fichiers differents, deux empreintes
+
+
+def test_chargement_journalise_les_fichiers_lus_et_leurs_empreintes(dossier_journal):
+    """
+    Un vrai chargement de FD001 (XGBoost + LSTM) ecrit la liste des fichiers lus avec leur empreinte, recalculee ici.
+
+    Surcout mesure aussi : le calcul des empreintes (quelques centiemes de seconde) reste tres inferieur au
+    chargement lui-meme (preparation du contexte, K-Means, lecture des modeles).
+    """
+    chemin_arbres = inf.chemin_artefact_arbres("FD001", "xgboost_phase3")
+    if not os.path.exists(chemin_arbres) or not os.path.exists(inf.chemin_poids_reseau("FD001", "lstm")):
+        pytest.skip("modeles de FD001 absents (lancer python scripts/preparer_demo.py)")
+    inference = inf.charger_modeles("FD001", modeles=["xgboost_phase3", "lstm"], entrainer_si_absent=False, sauvegarder=False)
+    assert list(inference["modeles"]) == ["xgboost_phase3", "lstm"]
+
+    evenement = journal.lire_derniers(1)[0]
+    verifier_champs(evenement, "chargement_modeles")
+    fichiers = evenement["fichiers_artefacts"]
+    assert len(fichiers) == 1 + len(inf.graines_reseau("FD001", "lstm"))  # 1 modele a arbres + 1 fichier par graine
+    chemins_attendus = [chemin_arbres] + inf.chemins_poids_reseau("FD001", "lstm")
+    for position in range(len(fichiers)):
+        assert fichiers[position]["fichier"] == inf.chemin_lisible(chemins_attendus[position])
+        assert len(fichiers[position]["sha256_8"]) == 8
+        assert fichiers[position]["sha256_8"] == empreinte_attendue(chemins_attendus[position])
+    assert inference["duree_empreintes_s"] < inference["duree_chargement_s"]
+
+
+def test_modele_entraine_en_memoire_n_a_pas_d_empreinte_de_fichier(tmp_path):
+    """Un modele marque "en_memoire" (entraine ici, fichier absent ou perime) n'affiche pas l'empreinte d'un fichier non lu."""
+    fichier_perime = tmp_path / "FD001__reference_naive.joblib"
+    fichier_perime.write_bytes(b"ancien artefact")
+    disponibles = {"reference_naive": {"chemin": str(fichier_perime), "en_memoire": True}}
+    artefacts = inf.lister_artefacts_lus(disponibles)
+    assert len(artefacts) == 1
+    assert artefacts[0]["sha256_8"] == "entraîné en mémoire"
+    assert artefacts[0]["sha256_8"] != empreinte_attendue(str(fichier_perime))
+
+
+def test_chargement_reel_en_memoire_est_journalise_comme_tel(dossier_journal, tmp_path, monkeypatch):
+    """Dossier de modeles vide, entrainement autorise sans sauvegarde : le journal ne pretend pas qu'un fichier a ete lu."""
+    monkeypatch.setenv(inf.VARIABLE_ENV_DOSSIER_MODELES, str(tmp_path))
+    inference = inf.charger_modeles("FD001", modeles=["reference_naive"], entrainer_si_absent=True, sauvegarder=False)
+    # clone neuf : l'entrainement a besoin du choix des variables (sorties/resultats/, non versionne) : test saute, avec la raison
+    if "reference_naive" not in inference["modeles"]:
+        pytest.skip(f"FD001/reference_naive : {inference['indisponibles'].get('reference_naive')}")
+    assert inference["modeles"]["reference_naive"]["en_memoire"] is True
+    evenement = journal.lire_derniers(1)[0]
+    assert evenement["fichiers_artefacts"][0]["sha256_8"] == "entraîné en mémoire"
+    assert not os.path.exists(inf.chemin_artefact_arbres("FD001", "reference_naive"))  # rien n'a ete ecrit
+
+
+def test_chargement_sans_modele_a_une_liste_de_fichiers_vide(dossier_journal, monkeypatch):
+    """Aucun modele disponible : "fichiers_artefacts" est present et vide (le champ est obligatoire)."""
+    monkeypatch.setattr(inf, "preparer_contexte", lambda sous_jeu: {})
+    monkeypatch.setattr(inf, "contexte_leger", lambda contexte: {})
+    inf.charger_modeles("FD001", modeles=["modele_bidon"])
+    evenement = journal.lire_derniers(1)[0]
+    assert evenement["fichiers_artefacts"] == []
 
 
 def test_prediction_sans_moteur_n_ecrit_rien(dossier_journal, inference_factice):

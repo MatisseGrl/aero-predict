@@ -178,41 +178,41 @@ ATTENDU_FD001 = {
 # mesures du meme code, memes reglages (04f), memes 31 variables, sur 1 coeur :
 #   machine de Matisse (plateforme non relevee)   : RMSE test 12,73 / score NASA 223,5 / 2 surestimes (reference d'origine)
 #   Mac Apple M5 Pro (Darwin arm64, xgboost 3.4.1) : 12,7798 / 232,524 / 2   (sorties/predictions/FD001__xgboost_phase3.json)
-#   runner GitHub (Linux x86_64, Python 3.13)      : 12,4432 / 210,15 / 2    (commit 537a519, run 48139892410)
+#   runner GitHub (Linux x86_64, Python 3.13)      : 12,4432 / 210,149 / 2   (runs 48139892410 et 48150383247)
 # L'hypothese de l'ADR-0009 (« l'ecart entre machines tient dans 0,10 ») est donc infirmee. La CAUSE n'est pas etablie.
 # HYPOTHESE, non verifiee : le tirage du sous-echantillonnage (subsample) depend de la plateforme. Le fait qui la
 # soutient : XGBoost SANS ces reglages (reglages de base, sans subsample) redonne exactement 19,70 / 852,9 / 9 et
-# 13,10 / 237,0 / 2 sur les trois machines.
+# 13,10 / 237,0 / 2 sur les trois machines ; Random Forest et LightGBM finaux aussi. Cycle par cycle (13 096 predictions
+# de test de FD001), Linux et Mac donnent les memes predictions pour LightGBM et la reference naive, a 4e-14 pres pour
+# Random Forest, et des predictions differentes pour XGBoost final sur toutes les lignes (jusqu'a 10,6 cycles d'ecart).
 # Sur une plateforme REFERENCEE (table ci-dessous), le controle est serre : un ecart d'arrondi seulement. Sur une plateforme
 # NON REFERENCEE, aucun controle de regression n'est possible : le script affiche les chiffres et continue.
 TOLERANCE_ARRONDI_RMSE = 0.005
 TOLERANCE_ARRONDI_NASA = 0.1
 # Justification : les valeurs de Darwin/arm64 sont relevees en pleine precision (l'ecart attendu d'un rejeu est de l'ordre
-# de 1e-12) ; celles de Linux/x86_64 ont ete lues dans un journal a 4 decimales (RMSE) et 2 decimales (score NASA), soit une
-# erreur de lecture de 0,00005 et 0,005. Les tolerances valent 100 fois et 20 fois cette erreur de lecture, et restent bien
+# de 1e-12), comme celles de Linux/x86_64 (fichier de metadonnees de l'artefact predictions-fd001-linux-x86_64 du run
+# 48150383247). Les tolerances couvrent un arrondi d'affichage (RMSE a 2 decimales, score NASA a 1), et restent bien
 # en dessous du plus petit ecart d'une vraie regression observee (XGBoost a reglages de base : 13,10 contre 12,78 en RMSE,
 # 237,0 contre 232,5 en score NASA, soit 0,32 et 4,5 d'ecart avec la reference de plateforme la plus proche).
 # Le nombre de surestimes est controle par egalite stricte.
-# Exception : "rmse_plafonnee" de Linux/x86_64 (11,04) n'est lue qu'a 2 decimales (erreur de lecture 0,005, soit exactement
-# TOLERANCE_ARRONDI_RMSE : a la limite) et "rmse_cv" (9,157) qu'a 3. Ces deux valeurs ne servent qu'a
-# tests/test_evaluation_sous_jeu.py sur une machine Linux qui aurait les artefacts, ce qui n'arrive pas en CI ; elles seront
-# remplacees par les valeurs completes de l'artefact predictions-fd001-linux-x86_64 du prochain run.
 
 # chiffres de test FD001 : XGBoost final, par plateforme (platform.system(), platform.machine()).
 # "rmse_plafonnee" (RMSE contre la RUL plafonnee a 125) et "rmse_cv" (validation croisee) servent aux tests de
 # tests/test_evaluation_sous_jeu.py ; le script controle "rmse", "score_nasa" et "nb_surestimes".
 REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME = {
-    # Mac Apple M5 Pro : sorties/predictions/FD001__xgboost_phase3.json (date 2026-11-07), valeurs non arrondies
+    # Mac Apple M5 Pro : sorties/predictions/FD001__xgboost_phase3.json (date 2026-11-07), valeurs non arrondies, retrouvees
+    # a l'identique par un rejeu complet sur ce Mac le 2026-12-08 (copie propre du commit a3bb43b, 1 coeur)
     ("Darwin", "arm64"): {
         "rmse": 12.779848667747835, "score_nasa": 232.52407398543252, "nb_surestimes": 2,
         "rmse_plafonnee": 11.457150645860958, "rmse_cv": 9.124066506365905,
-        "origine": "Mac Apple M5 Pro (Darwin arm64), xgboost 3.4.1, 1 coeur, releve du 2026-11-07",
+        "origine": "Mac Apple M5 Pro (Darwin arm64), xgboost 3.4.1, 1 coeur, rejeu du 2026-12-08 (commit a3bb43b)",
     },
-    # runner GitHub : journal du run 48139892410 (2026-12-08, commit 537a519), lu a 4 et 2 decimales (voir ci-dessus)
+    # runner GitHub : FD001__xgboost_phase3.json de l'artefact du run 48150383247 (2026-12-08, commit eeb8a77), non arrondi ;
+    # memes valeurs que le run 48139892410 (commit 537a519), dont le journal les donnait a 4 et 2 decimales
     ("Linux", "x86_64"): {
-        "rmse": 12.4432, "score_nasa": 210.15, "nb_surestimes": 2,
-        "rmse_plafonnee": 11.04, "rmse_cv": 9.157,
-        "origine": "runner GitHub Linux x86_64, Python 3.13, requirements-lock.txt, run 48139892410, releve du 2026-12-08",
+        "rmse": 12.44319707031401, "score_nasa": 210.1494187887552, "nb_surestimes": 2,
+        "rmse_plafonnee": 11.041521474983718, "rmse_cv": 9.1573023936857,
+        "origine": "runner GitHub Linux x86_64, Python 3.13, requirements-lock.txt, runs 48139892410 et 48150383247, 2026-12-08",
     },
 }
 

@@ -23,3 +23,8 @@ ipython==9.17.1
 # noyau lance par nbconvert (scripts/generer_notebooks_resultats.py) : jamais importe, mais necessaire a l'execution
 ipykernel==7.3.0
 pytest==9.2.0
+# --- outils de developpement (README : "pre-commit install") : versions installees dans le .venv de la machine de reference ---
+pre-commit==4.7.0
+# Le hook lui-meme (.pre-commit-config.yaml) tourne dans un environnement isole de pre-commit, a la revision 0.8.1 de nbstripout :
+# la version ci-dessous est celle du paquet installe dans le .venv, pas celle du hook.
+nbstripout==0.9.1

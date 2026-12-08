@@ -7,16 +7,20 @@ brutes. Ce script produit trois fichiers dans docs/resultats/mesures/ :
 
 - performances_<date>_<HHMM>.json : les valeurs agregees (mediane, 95e centile, maximum...) et les conditions de mesure
                                  (machine, versions, commit, nombre d'appels) ;
-- performances_<date>_<HHMM>_brut.csv.gz : UNE LIGNE PAR APPEL (sous-jeu, modele, moteur, cycle, temps de preparation,
-                                 temps du modele) : on peut recalculer a la main chaque chiffre du JSON ;
+- performances_<date>_<HHMM>_brut.csv.gz : UNE LIGNE PAR APPEL (sous-jeu, modele, serie, moteur, cycle, temps de
+                                 preparation, temps du modele) : on peut recalculer a la main chaque chiffre du JSON ;
 - README.md                    : le tableau lisible, la comparaison a l'objectif de latence et les limites.
 
 Ce que l'on mesure, pour chaque sous-jeu (FD001 a FD004) et chaque modele de la demonstration :
 (a) le temps de chargement des modeles du sous-jeu (src.inference.charger_modeles) : le PREMIER chargement du
     processus (celui du demarrage de l'application) est donne a part, puis 2 rechargements (cache disque chaud) ;
 (b) la latence d'UNE prediction au cycle t = temps de preparation des mesures 1..t + temps du modele
-    (src.inference.predire_au_cycle, code non modifie), sur 12 moteurs de test x 20 cycles = 240 appels ;
-    la TOUTE PREMIERE prediction (« a froid », avant que les caches ne soient chauds) est mesuree a part ;
+    (src.inference.predire_au_cycle, code non modifie), sur 12 moteurs de test x 20 cycles = 240 appels PAR SERIE ;
+    cette mesure est REPETEE en series successives (option --repetitions, 3 par defaut), les unes apres les autres
+    dans le meme processus : le JSON donne le p95 de chaque serie, puis le minimum, le maximum et l'etendue (maximum -
+    minimum) entre series, par modele et sous-jeu. Une serie unique ne dit pas si le chiffre est stable ; l'etendue
+    entre series le dit (sur une machine chargee, elle peut etre grande : c'est une information, pas un defaut).
+    La TOUTE PREMIERE prediction (« a froid », avant que les caches ne soient chauds) est mesuree a part, une fois ;
 (c) la memoire maximale du processus (module resource, « resident set size » maximal).
 
 Exemple chiffre de l'agregation. Cinq latences en ms : 1, 2, 3, 4, 5.
@@ -41,6 +45,8 @@ Utilisation, depuis la racine du depot (duree : quelques minutes) :
 
     python scripts/mesurer_performances.py
     python scripts/mesurer_performances.py --sous-jeux FD001      # un seul sous-jeu (essai rapide)
+    python scripts/mesurer_performances.py --repetitions 5        # 5 series de latence au lieu de 3
+    python scripts/mesurer_performances.py --dossier-sortie /tmp/essai   # ecrit ailleurs que dans docs/ (verification)
 """
 
 import argparse
@@ -91,9 +97,10 @@ OBJECTIF["trace_main_phrase"] = "préparation + prédiction d'un moteur en 35,6 
 NB_MOTEURS_DEFAUT = 12  # moteurs de test, repartis regulierement sur la liste des moteurs du sous-jeu
 NB_CYCLES_DEFAUT = 20  # cycles par moteur, repartis regulierement du cycle 1 au dernier cycle observe
 NB_CHARGEMENTS_DEFAUT = 3  # chargements successifs des modeles (dispersion du temps de chargement)
+NB_REPETITIONS_DEFAUT = 3  # series successives de la mesure de latence (dispersion entre series)
 
 # colonnes du fichier brut : une ligne par (appel, modele)
-COLONNES_BRUT = ["sous_jeu", "modele", "moteur", "cycle", "appel", "a_froid", "temps_preparation_ms", "temps_modele_ms"]
+COLONNES_BRUT = ["sous_jeu", "modele", "serie", "moteur", "cycle", "appel", "a_froid", "temps_preparation_ms", "temps_modele_ms"]
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -141,7 +148,10 @@ def agreger_lignes(lignes, objectif_ms=None):
     -------
     dict
         sous_jeu -> modele -> {"nb", "mediane_ms", "p95_ms", "max_ms", "a_froid_ms", "ecart_p95_objectif_ms",
-        "objectif_tenu"}.
+        "objectif_tenu", "series"}. La mediane, le p95 et le maximum portent sur TOUS les appels a chaud de toutes
+        les series reunis ; "series" donne la dispersion : "nb_series", "p95_par_serie_ms" (dans l'ordre des series),
+        "p95_min_ms", "p95_max_ms" et "p95_etendue_ms" (max - min). Une ligne sans colonne "serie" (archive
+        anterieure a l'option --repetitions) compte comme la serie 1.
     """
     if objectif_ms is None:
         objectif_ms = OBJECTIF["valeur_ms"]
@@ -151,12 +161,17 @@ def agreger_lignes(lignes, objectif_ms=None):
     for ligne in lignes:
         cle = (ligne["sous_jeu"], ligne["modele"])
         if cle not in groupes:
-            groupes[cle] = {"chaud": [], "froid": []}
+            groupes[cle] = {"chaud": [], "froid": [], "series": {}}
         latence = float(ligne["temps_preparation_ms"]) + float(ligne["temps_modele_ms"])
         if int(ligne["a_froid"]) == 1:
             groupes[cle]["froid"].append(latence)
         else:
             groupes[cle]["chaud"].append(latence)
+            # la meme latence est rangee aussi dans sa serie (pour le p95 de chaque serie)
+            numero_serie = int(ligne.get("serie", 1))
+            if numero_serie not in groupes[cle]["series"]:
+                groupes[cle]["series"][numero_serie] = []
+            groupes[cle]["series"][numero_serie].append(latence)
 
     # 2. resume de chaque groupe, compare a l'objectif
     agreges = {}
@@ -176,6 +191,17 @@ def agreger_lignes(lignes, objectif_ms=None):
             entree["a_froid_ms"] = round(groupes[cle]["froid"][0], 4)
         entree["ecart_p95_objectif_ms"] = round(resume["p95"] - objectif_ms, 4)
         entree["objectif_tenu"] = bool(resume["p95"] <= objectif_ms)
+        # dispersion entre series : le p95 de chaque serie (dans l'ordre des numeros de serie), puis min, max, etendue
+        p95_par_serie = []
+        for numero_serie in sorted(groupes[cle]["series"].keys()):
+            p95_par_serie.append(round(resumer_valeurs(groupes[cle]["series"][numero_serie])["p95"], 4))
+        series = {}
+        series["nb_series"] = len(p95_par_serie)
+        series["p95_par_serie_ms"] = p95_par_serie
+        series["p95_min_ms"] = round(min(p95_par_serie), 4)
+        series["p95_max_ms"] = round(max(p95_par_serie), 4)
+        series["p95_etendue_ms"] = round(max(p95_par_serie) - min(p95_par_serie), 4)
+        entree["series"] = series
         agreges[sous_jeu][modele] = entree
     return agreges
 
@@ -322,7 +348,7 @@ def memoire_max_mo():
 # Mesure d'UN sous-jeu (executee dans un sous-processus)
 # ---------------------------------------------------------------------------------------------------
 
-def mesurer_un_sous_jeu(sous_jeu, nb_moteurs, nb_cycles, nb_chargements):
+def mesurer_un_sous_jeu(sous_jeu, nb_moteurs, nb_cycles, nb_chargements, nb_repetitions=NB_REPETITIONS_DEFAUT):
     """
     Mesure le chargement, la latence de chaque modele et la memoire pour un sous-jeu, dans CE processus.
 
@@ -337,6 +363,9 @@ def mesurer_un_sous_jeu(sous_jeu, nb_moteurs, nb_cycles, nb_chargements):
     nb_chargements : int
         Nombre de chargements des modeles : le premier sert aux predictions et a la memoire, les suivants sont des
         rechargements (temps seulement, faits apres le releve de memoire).
+    nb_repetitions : int, optionnel
+        Nombre de series successives de la mesure de latence (chacune rejoue les memes nb_moteurs x nb_cycles
+        appels, a la suite de la precedente, dans ce processus). L'appel a froid n'est fait qu'une fois, avant la serie 1.
 
     Returns
     -------
@@ -366,20 +395,25 @@ def mesurer_un_sous_jeu(sous_jeu, nb_moteurs, nb_cycles, nb_chargements):
     # (b) latence : la prediction de tous les modeles disponibles au cycle t, avec les temps de preparation et de modele
     appels, mesures_par_moteur = planifier_appels(sous_jeu, nb_moteurs, nb_cycles)
     lignes = []
-    # appel 0 = LE PREMIER appel apres le chargement (a froid) ; il refait le premier appel prevu au plan
-    sequence = [(0, 1, appels[0])]
-    for numero in range(len(appels)):
-        sequence.append((numero + 1, 0, appels[numero]))
+    # une SEQUENCE = (serie, numero d'appel, a_froid, (moteur, cycle)). L'appel 0 de la serie 1 est LE PREMIER appel apres le
+    # chargement (a froid) : il refait le premier appel prevu au plan, et n'est fait qu'une fois (les series suivantes
+    # partent de caches deja chauds). Chaque serie rejoue ensuite tout le plan, a la suite de la precedente.
+    sequence = [(1, 0, 1, appels[0])]
+    for serie in range(1, nb_repetitions + 1):
+        for numero in range(len(appels)):
+            sequence.append((serie, numero + 1, 0, appels[numero]))
     for rang in sequence:
-        numero_appel = rang[0]
-        a_froid = rang[1]
-        moteur = rang[2][0]
-        cycle = rang[2][1]
+        numero_serie = rang[0]
+        numero_appel = rang[1]
+        a_froid = rang[2]
+        moteur = rang[3][0]
+        cycle = rang[3][1]
         prediction = inf.predire_au_cycle(inference, mesures_par_moteur[moteur], cycle)
         for modele in modeles_mesures:
             ligne = {}
             ligne["sous_jeu"] = sous_jeu
             ligne["modele"] = modele
+            ligne["serie"] = int(numero_serie)
             ligne["moteur"] = int(moteur)
             ligne["cycle"] = int(cycle)
             ligne["appel"] = int(numero_appel)
@@ -504,7 +538,12 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
     lignes.append("")
     lignes.append("Latence d'une prédiction au cycle t = temps de préparation des mesures 1..t + temps du modèle, en ms. "
                   + str(protocole["nb_moteurs"]) + " moteurs de test × " + str(protocole["nb_cycles"]) + " cycles = "
-                  + str(protocole["nb_appels_chauds"]) + " appels par sous-jeu et par modèle (à chaud), plus 1 appel à froid.")
+                  + str(protocole["nb_appels_chauds"]) + " appels par série, " + str(protocole["nb_repetitions"])
+                  + " séries successives l'une après l'autre dans le même processus, soit "
+                  + str(protocole["nb_appels_chauds"] * protocole["nb_repetitions"])
+                  + " appels à chaud par sous-jeu et par modèle, plus 1 appel à froid (une seule fois, avant la série 1). "
+                  "La médiane, le p95 et le max portent sur toutes les séries réunies ; le tableau « Dispersion entre séries » "
+                  "donne le p95 de chaque série, puis le minimum, le maximum et l'étendue (max − min) entre séries.")
     lignes.append("")
     nb_tenus = 0
     nb_total = 0
@@ -544,6 +583,19 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
             lignes.append("| " + modele + " | " + str(mesure["a_froid_ms"]) + " | " + str(mesure["mediane_ms"]) + " | " + str(mesure["p95_ms"])
                           + " | " + str(mesure["max_ms"]) + " | " + format(mesure["ecart_p95_objectif_ms"], "+.4f") + " | " + verdict + " |")
         lignes.append("")
+        # dispersion entre series (absente d'une archive anterieure a l'option --repetitions)
+        lignes.append("Dispersion entre séries (p95 de chaque série, en ms) :")
+        lignes.append("")
+        lignes.append("| Modèle | p95 de chaque série | Minimum | Maximum | Étendue (max − min) |")
+        lignes.append("|---|---|---|---|---|")
+        for modele in bloc["modeles"]:
+            series = bloc["modeles"][modele].get("series")
+            if series is None:
+                lignes.append("| " + modele + " | non mesurée | | | |")
+                continue
+            lignes.append("| " + modele + " | " + str(series["p95_par_serie_ms"]) + " | " + str(series["p95_min_ms"]) + " | "
+                          + str(series["p95_max_ms"]) + " | " + str(series["p95_etendue_ms"]) + " |")
+        lignes.append("")
 
     lignes.append("## Comparaison à l'objectif")
     lignes.append("")
@@ -565,7 +617,8 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
     if not conditions["arbre_de_travail_propre"]:
         lignes.append("  - ATTENTION : l'arbre de travail contenait des modifications non commitées, le commit ci-dessus n'est donc pas exactement le code mesuré : mesure NON définitive, à régénérer après le commit.")
     lignes.append("- Protocole : " + str(protocole["nb_moteurs"]) + " moteurs de test répartis régulièrement, " + str(protocole["nb_cycles"])
-                  + " cycles par moteur répartis du cycle 1 au dernier cycle observe ; 1 appel à froid (le premier après le chargement) "
+                  + " cycles par moteur répartis du cycle 1 au dernier cycle observe ; " + str(protocole["nb_repetitions"])
+                  + " séries de latence ; 1 appel à froid (le premier après le chargement) "
                   + "à part ; " + str(protocole["nb_chargements"]) + " chargements par sous-jeu ; un sous-processus par sous-jeu, "
                   + "sous-jeux mesurés à la suite.")
     lignes.append("- Charge de la machine (`os.getloadavg`, moyennes sur 1, 5 et 15 minutes), au début puis à la fin de chaque sous-jeu :")
@@ -582,6 +635,9 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
     lignes.append("## Ce que cette mesure ne dit pas")
     lignes.append("")
     lignes.append("- Une seule machine, un seul système : un autre ordinateur donnera d'autres temps. Aucune mesure sur le matériel de la démonstration devant le jury, sauf si le jury lance `scripts/rejouer_pour_le_jury.py` sur cette machine.")
+    lignes.append("- Les séries sont rejouées à la suite dans le même processus : elles mesurent la stabilité du chiffre d'un passage à l'autre, pas son indépendance d'une autre machine ni d'un autre moment de la journée. Avec "
+                  + str(protocole["nb_repetitions"])
+                  + " séries, l'étendue est une indication, pas un intervalle de confiance. Une étendue grande face à la médiane signale une machine chargée ou instable.")
     lignes.append("- Aucune charge concurrente contrôlée : la charge machine relevée ci-dessus montre ce qui tournait en parallèle ; si elle est élevée, les temps sont pessimistes. Aucun test de plusieurs utilisateurs à la fois.")
     lignes.append("- Aucun réseau ni interface : le temps mesuré est celui du calcul (`predire_au_cycle`), sans Streamlit, sans lecture de fichier importé ni écriture du journal.")
     lignes.append("- Les temps de préparation et de modèle viennent des chronomètres de `predire_au_cycle` (`time.perf_counter`) ; la latence d'un modèle compte la préparation commune, comptée une fois par appel.")
@@ -592,7 +648,7 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
     lignes.append("## Rejouer")
     lignes.append("")
     lignes.append("```")
-    lignes.append("python scripts/mesurer_performances.py        # régénère ces trois fichiers (quelques minutes)")
+    lignes.append("python scripts/mesurer_performances.py        # régénère ces trois fichiers (quelques minutes ; --repetitions N : N séries)")
     lignes.append("python scripts/rejouer_pour_le_jury.py        # mesure en direct, moins de 2 minutes, compare à ce fichier")
     lignes.append("```")
     lignes.append("")
@@ -625,7 +681,7 @@ def lancer_sous_jeu_en_sous_processus(sous_jeu, arguments, dossier_temporaire):
     fichier_sortie = os.path.join(dossier_temporaire, sous_jeu + ".json")
     commande = [sys.executable, os.path.abspath(__file__), "--worker", sous_jeu, "--sortie", fichier_sortie,
                 "--nb-moteurs", str(arguments.nb_moteurs), "--nb-cycles", str(arguments.nb_cycles),
-                "--nb-chargements", str(arguments.nb_chargements)]
+                "--nb-chargements", str(arguments.nb_chargements), "--repetitions", str(arguments.repetitions)]
     execution = subprocess.run(commande, cwd=RACINE_DEPOT)
     if execution.returncode != 0:
         print(f"  ECHEC du sous-processus {sous_jeu} (code {execution.returncode})")
@@ -653,9 +709,15 @@ def main(argv=None):
     analyseur.add_argument("--nb-moteurs", type=int, default=NB_MOTEURS_DEFAUT)
     analyseur.add_argument("--nb-cycles", type=int, default=NB_CYCLES_DEFAUT)
     analyseur.add_argument("--nb-chargements", type=int, default=NB_CHARGEMENTS_DEFAUT)
+    analyseur.add_argument("--repetitions", type=int, default=NB_REPETITIONS_DEFAUT,
+                           help="series successives de la mesure de latence (defaut : 3) ; le CSV brut porte une colonne serie")
+    analyseur.add_argument("--dossier-sortie", default=DOSSIER_MESURES,
+                           help="dossier des trois fichiers ecrits (defaut : docs/resultats/mesures/) ; pour verifier sans toucher a docs/")
     analyseur.add_argument("--worker", choices=SOUS_JEUX, help="usage interne : mesure UN sous-jeu dans ce processus")
     analyseur.add_argument("--sortie", help="usage interne : fichier JSON du sous-processus")
     arguments = analyseur.parse_args(argv)
+    if arguments.repetitions < 1:
+        analyseur.error("--repetitions doit etre au moins 1")
 
     # comme l'application (app/tableau_de_bord.py) : un seul fil de calcul OpenMP ; le journal va dans un dossier
     # temporaire pour ne pas ajouter d'evenements de mesure au journal de la demonstration
@@ -664,7 +726,8 @@ def main(argv=None):
 
     # mode sous-processus : mesure d'un seul sous-jeu, resultat ecrit dans un fichier
     if arguments.worker:
-        resultat = mesurer_un_sous_jeu(arguments.worker, arguments.nb_moteurs, arguments.nb_cycles, arguments.nb_chargements)
+        resultat = mesurer_un_sous_jeu(arguments.worker, arguments.nb_moteurs, arguments.nb_cycles, arguments.nb_chargements,
+                                    arguments.repetitions)
         with open(arguments.sortie, "w", encoding="utf-8") as fichier:
             json.dump(resultat, fichier)
         return 0
@@ -699,6 +762,7 @@ def main(argv=None):
     protocole["nb_cycles"] = arguments.nb_cycles
     protocole["nb_appels_chauds"] = arguments.nb_moteurs * arguments.nb_cycles
     protocole["nb_chargements"] = arguments.nb_chargements
+    protocole["nb_repetitions"] = arguments.repetitions
     archive["protocole"] = protocole
     archive["sous_jeux"] = {}
     for sous_jeu in resultats:
@@ -714,18 +778,19 @@ def main(argv=None):
         archive["sous_jeux"][sous_jeu] = bloc
 
     # ecriture des trois fichiers
-    os.makedirs(DOSSIER_MESURES, exist_ok=True)
+    dossier_sortie = os.path.abspath(arguments.dossier_sortie)
+    os.makedirs(dossier_sortie, exist_ok=True)
     nom_json = "performances_" + horodatage + ".json"
     nom_brut = "performances_" + horodatage + "_brut.csv.gz"
     # on n'ecrase jamais une archive existante : ses donnees brutes doivent rester disponibles
-    if os.path.exists(os.path.join(DOSSIER_MESURES, nom_json)):
+    if os.path.exists(os.path.join(dossier_sortie, nom_json)):
         print(f"REFUS : {nom_json} existe deja (relancer dans une minute)")
         return 1
-    with open(os.path.join(DOSSIER_MESURES, nom_json), "w", encoding="utf-8") as fichier:
+    with open(os.path.join(dossier_sortie, nom_json), "w", encoding="utf-8") as fichier:
         json.dump(archive, fichier, indent=2, ensure_ascii=False)
         fichier.write("\n")
-    ecrire_brut(toutes_les_lignes, os.path.join(DOSSIER_MESURES, nom_brut))
-    ecrire_readme(archive, os.path.join(DOSSIER_MESURES, "README.md"), nom_json, nom_brut)
+    ecrire_brut(toutes_les_lignes, os.path.join(dossier_sortie, nom_brut))
+    ecrire_readme(archive, os.path.join(dossier_sortie, "README.md"), nom_json, nom_brut)
 
     # resume a l'ecran
     print("")
@@ -734,8 +799,9 @@ def main(argv=None):
               f"memoire max {archive['sous_jeux'][sous_jeu]['memoire_mo']['fin_mo']} Mo")
         for modele in archive["sous_jeux"][sous_jeu]["modeles"]:
             mesure = archive["sous_jeux"][sous_jeu]["modeles"][modele]
-            print(f"   {modele:<16} mediane {mesure['mediane_ms']:8.2f} ms   p95 {mesure['p95_ms']:8.2f} ms   max {mesure['max_ms']:8.2f} ms")
-    print(f"\nFichiers ecrits dans {DOSSIER_MESURES}")
+            print(f"   {modele:<16} mediane {mesure['mediane_ms']:8.2f} ms   p95 {mesure['p95_ms']:8.2f} ms   max {mesure['max_ms']:8.2f} ms"
+                  f"   p95 par serie {mesure['series']['p95_par_serie_ms']} (etendue {mesure['series']['p95_etendue_ms']:.2f} ms)")
+    print(f"\nFichiers ecrits dans {dossier_sortie}")
     print(f"Duree totale : {time.perf_counter() - debut:.1f} s")
     return 0
 

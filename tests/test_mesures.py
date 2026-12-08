@@ -14,6 +14,12 @@ Lancement, depuis la racine du depot : python -m pytest -p no:cacheprovider -q t
 (e) `test_planification_des_appels` et `test_rejeu_reel_xgboost_fd001` : le plan de mesure est sans hasard et le vrai
     modele repond avec ses temps ; ce dernier lit models/ et se saute quand les fichiers manquent.
 
+(f) `test_series_de_latence_p95_par_serie`, `test_brut_porte_la_colonne_serie`, `test_texte_rapport_archive` : la mesure repetee
+    (colonne « serie » du brut, p95 de chaque serie, minimum, maximum, etendue) et le rapport direct / archive du rejeu ;
+(g) `test_comparaison_au_fichier_de_predictions`, `test_moteur_inexistant_refuse_avant_le_rejeu` : la comparaison de FD002 a
+    FD004 aux metriques_test du fichier de predictions (regle de plateforme de XGBoost comprise) et le refus immediat d'un
+    numero de moteur inconnu.
+
 Les tests (c) et (e) se sautent proprement, avec la commande a lancer, quand l'archive ou les modeles manquent.
 """
 
@@ -103,6 +109,7 @@ def test_archive_json_coherente_avec_le_brut():
 
     # recalcul independant de `agreger_lignes` : statistics.median et un 95e centile calcule a la main
     latences = {}
+    valeurs_par_serie = {}
     for ligne in lignes:
         if int(ligne["a_froid"]) == 1:
             continue
@@ -110,6 +117,13 @@ def test_archive_json_coherente_avec_le_brut():
         if cle not in latences:
             latences[cle] = []
         latences[cle].append(float(ligne["temps_preparation_ms"]) + float(ligne["temps_modele_ms"]))
+        # meme regroupement par serie (une ancienne ligne sans colonne serie compte pour la serie 1)
+        numero = ligne.get("serie") or "1"
+        if cle not in valeurs_par_serie:
+            valeurs_par_serie[cle] = {}
+        if numero not in valeurs_par_serie[cle]:
+            valeurs_par_serie[cle][numero] = []
+        valeurs_par_serie[cle][numero].append(float(ligne["temps_preparation_ms"]) + float(ligne["temps_modele_ms"]))
 
     nb_verifies = 0
     for sous_jeu in archive["sous_jeux"]:
@@ -127,6 +141,20 @@ def test_archive_json_coherente_avec_le_brut():
             assert publie["max_ms"] == pytest.approx(valeurs[-1], abs=1e-3), f"{sous_jeu}/{modele}"
             # le verdict decoule de l'objectif ecrit dans le JSON (200 ms au p95, commit 0bf69cd)
             assert publie["objectif_tenu"] == (publie["p95_ms"] <= archive["objectif"]["valeur_ms"])
+            # bloc "series" (archives recentes) : p95 de chaque serie recalcule a la main depuis le brut, meme interpolation
+            if "series" in publie:
+                p95_recalcules = []
+                for numero_serie in sorted(valeurs_par_serie[(sous_jeu, modele)].keys()):
+                    valeurs_serie = sorted(valeurs_par_serie[(sous_jeu, modele)][numero_serie])
+                    position_s = 0.95 * (len(valeurs_serie) - 1)
+                    bas_s = int(position_s)
+                    part_s = position_s - bas_s
+                    p95_recalcules.append(valeurs_serie[bas_s] + part_s * (valeurs_serie[min(bas_s + 1, len(valeurs_serie) - 1)] - valeurs_serie[bas_s]))
+                assert publie["series"]["nb_series"] == len(p95_recalcules), f"{sous_jeu}/{modele}"
+                assert publie["series"]["p95_par_serie_ms"] == pytest.approx(p95_recalcules, abs=1e-3), f"{sous_jeu}/{modele}"
+                assert publie["series"]["p95_min_ms"] == pytest.approx(min(p95_recalcules), abs=1e-3)
+                assert publie["series"]["p95_max_ms"] == pytest.approx(max(p95_recalcules), abs=1e-3)
+                assert publie["series"]["p95_etendue_ms"] == pytest.approx(max(p95_recalcules) - min(p95_recalcules), abs=1e-3)
             nb_verifies = nb_verifies + 1
     assert nb_verifies > 0
     assert archive["objectif"]["commit"].startswith("0bf69cd")  # l'objectif vient de l'historique, pas de cette mesure
@@ -243,3 +271,103 @@ def test_rejeu_reel_xgboost_fd001():
     resume = rj.mesurer_latence(inference, "FD001", ["xgboost_phase3"])["xgboost_phase3"]
     assert resume["nb"] == 100  # 10 moteurs x 10 cycles
     assert 0.0 < resume["mediane"] <= resume["p95"] <= resume["max"]
+
+
+def lignes_factices_en_series():
+    """Deux series d'un modele : latences (chaud) 1, 2, 3, 4, 5 ms puis 11, 12, 13, 14, 15 ms ; un appel a froid de 99 ms."""
+    lignes = []
+    lignes.append({"sous_jeu": "FD001", "modele": "m", "serie": 1, "moteur": 1, "cycle": 1, "appel": 0, "a_froid": 1,
+                   "temps_preparation_ms": 90.0, "temps_modele_ms": 9.0})
+    for serie in [1, 2]:
+        for numero in range(1, 6):
+            latence = numero + 10 * (serie - 1)
+            lignes.append({"sous_jeu": "FD001", "modele": "m", "serie": serie, "moteur": 1, "cycle": numero, "appel": numero,
+                           "a_froid": 0, "temps_preparation_ms": 0.5, "temps_modele_ms": latence - 0.5})
+    return lignes
+
+
+def test_series_de_latence_p95_par_serie():
+    """Le p95 de chaque serie, leur minimum, leur maximum et leur etendue se calculent a la main ; les statistiques globales reunissent les series."""
+    mesure = mp.agreger_lignes(lignes_factices_en_series(), objectif_ms=100.0)["FD001"]["m"]
+    # serie 1 : latences 1..5, p95 = 4,8 (voir test_mediane_p95_max_calcules_a_la_main) ; serie 2 : 11..15, p95 = 14,8
+    assert mesure["series"]["nb_series"] == 2
+    assert mesure["series"]["p95_par_serie_ms"] == pytest.approx([4.8, 14.8])
+    assert mesure["series"]["p95_min_ms"] == pytest.approx(4.8)
+    assert mesure["series"]["p95_max_ms"] == pytest.approx(14.8)
+    assert mesure["series"]["p95_etendue_ms"] == pytest.approx(10.0)
+    # toutes series reunies : 1..5 et 11..15, dix valeurs ; le froid (99 ms) est mis de cote
+    assert mesure["nb"] == 10
+    assert mesure["max_ms"] == pytest.approx(15.0)
+    assert mesure["a_froid_ms"] == pytest.approx(99.0)
+    # une ligne sans colonne « serie » (archive anterieure) compte comme la serie 1 : etendue nulle
+    anciennes = []
+    for ligne in lignes_factices_en_series():
+        if ligne["serie"] == 1:
+            ancienne = dict(ligne)
+            del ancienne["serie"]
+            anciennes.append(ancienne)
+    ancienne_mesure = mp.agreger_lignes(anciennes, objectif_ms=100.0)["FD001"]["m"]
+    assert ancienne_mesure["series"]["nb_series"] == 1
+    assert ancienne_mesure["series"]["p95_etendue_ms"] == pytest.approx(0.0)
+
+
+def test_brut_porte_la_colonne_serie(tmp_path):
+    """Le CSV brut ecrit puis relu garde la colonne « serie » et se reagrege a l'identique."""
+    assert "serie" in mp.COLONNES_BRUT
+    chemin = str(tmp_path / "brut.csv.gz")
+    lignes = lignes_factices_en_series()
+    mp.ecrire_brut(lignes, chemin)
+    relues = mp.lire_brut(chemin)
+    assert len(relues) == len(lignes)
+    series_relues = set()
+    for ligne in relues:
+        series_relues.add(ligne["serie"])
+    assert series_relues == {"1", "2"}
+    avant = mp.agreger_lignes(lignes, objectif_ms=100.0)
+    apres = mp.agreger_lignes(relues, objectif_ms=100.0)
+    assert avant["FD001"]["m"]["series"] == apres["FD001"]["m"]["series"]
+
+
+def test_texte_rapport_archive():
+    """Le rapport direct / archive donne les rapports mediane et p95 et, si l'archive en a, la plage entre series ; sinon il le dit."""
+    direct = {"mediane": 30.0, "p95": 60.0}
+    sans_serie = rj.texte_rapport_archive(direct, {"mediane_ms": 10.0, "p95_ms": 20.0})
+    assert "médiane x3.0" in sans_serie and "p95 x3.0" in sans_serie
+    assert "sans plage entre séries" in sans_serie
+    avec_series = {"mediane_ms": 10.0, "p95_ms": 20.0,
+                   "series": {"nb_series": 3, "p95_min_ms": 18.0, "p95_max_ms": 22.0, "p95_etendue_ms": 4.0}}
+    texte = rj.texte_rapport_archive(direct, avec_series)
+    assert "3 séries" in texte and "18.0 à 22.0 ms" in texte and "étendue 4.0 ms" in texte
+    assert "sans objet" in rj.texte_rapport_archive(direct, None)
+
+
+def test_comparaison_au_fichier_de_predictions():
+    """FD002 a FD004 : verdict identique / ECART face aux metriques_test du fichier ; XGBoost sur plateforme inconnue : pas de verdict."""
+    y_vrai = [10.0, 20.0, 30.0, 40.0]
+    y_predit = [12.0, 17.0, 33.0, 38.0]
+    ref = rj.comparer_au_publie(y_vrai, y_predit, {"rmse": 0.0, "score_nasa": 0.0})
+    fichier = {"rmse": ref["rmse"] + 0.001, "score_nasa": ref["score_nasa"] - 0.05}  # dans l'arrondi (0,005 et 0,1)
+    assert rj.comparer_au_fichier(y_vrai, y_predit, fichier, "lstm")["verdict"] == rj.VERDICT_FICHIER
+    loin = {"rmse": ref["rmse"] + 0.05, "score_nasa": ref["score_nasa"]}  # 0,05 > 0,005
+    assert rj.comparer_au_fichier(y_vrai, y_predit, loin, "lstm")["verdict"] == rj.VERDICT_ECART
+    # XGBoost : plateforme referencee -> verdict ; plateforme absente -> aucun verdict (ni erreur), meme avec un grand ecart
+    referencee = ("Darwin", "arm64")
+    assert referencee in rj.REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME
+    assert rj.comparer_au_fichier(y_vrai, y_predit, fichier, "xgboost_phase3", referencee)["verdict"] == rj.VERDICT_FICHIER
+    assert rj.comparer_au_fichier(y_vrai, y_predit, loin, "xgboost_phase3", referencee)["verdict"] == rj.VERDICT_ECART
+    inconnue = rj.comparer_au_fichier(y_vrai, y_predit, loin, "xgboost_phase3", ("Windows", "AMD64"))
+    assert inconnue["verdict"] == rj.VERDICT_NON_REFERENCEE
+    assert rj.comparer_au_fichier(y_vrai, y_predit, loin, "lstm", ("Windows", "AMD64"))["verdict"] == rj.VERDICT_ECART  # la regle ne vise que XGBoost
+
+
+@pytest.mark.parametrize("moteur", ["0", "101", "-3"])
+def test_moteur_inexistant_refuse_avant_le_rejeu(moteur, capsys, monkeypatch):
+    """Un numero de moteur hors de la liste est refuse tout de suite : aucun modele n'est charge, aucun moteur n'est rejoue."""
+    def interdit(*arguments, **options):
+        """Remplace charger_modeles : echoue si le rejeu charge les modeles avant d'avoir valide le numero de moteur."""
+        raise AssertionError("charger_modeles ne doit pas etre appele avant la validation du moteur")
+    monkeypatch.setattr(rj.inf, "charger_modeles", interdit)
+    code = rj.main(["--moteur", moteur])
+    sortie = capsys.readouterr().out
+    assert code == 1
+    assert "REFUS" in sortie and "Rien n'a été rejoué" in sortie

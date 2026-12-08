@@ -19,6 +19,7 @@ RACINE_DEPOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if RACINE_DEPOT not in sys.path:
     sys.path.insert(0, RACINE_DEPOT)
 
+from src.alertes import SEUIL_ALERTE_DEFAUT  # noqa: E402  (seuil par defaut, defini une seule fois)
 from src.evaluation import (  # noqa: E402
     alertes_manquees,
     fausses_alertes,
@@ -120,14 +121,17 @@ def test_nb_surestimes_seuil_personnalise():
 
 def test_alertes_manquees_et_fausses_alertes_cas_limites_au_seuil():
     """
-    Prouve les cas limites du seuil de 30 cycles sur 4 moteurs (vrai, predit) = (30, 30), (30, 31), (31, 30), (10, 31) :
-    - (30, 30) : alerte declenchee a raison -> ni manquee ni fausse ;
-    - (30, 31) : il fallait alerter (30 <= 30) et le modele ne l'a pas fait (31 > 30) -> MANQUEE ;
-    - (31, 30) : le moteur avait de la marge (31 > 30) mais le modele alerte (30 <= 30) -> FAUSSE ;
-    - (10, 31) : vrai proche de la panne, predit au-dessus -> MANQUEE.
+    Prouve les cas limites du seuil par defaut S (SEUIL_ALERTE_DEFAUT, 30 cycles aujourd'hui) sur 4 moteurs (vrai, predit) =
+    (S, S), (S, S + 1), (S + 1, S), (S - 20, S + 1) :
+    - (S, S) : alerte declenchee a raison -> ni manquee ni fausse ;
+    - (S, S + 1) : il fallait alerter (S <= S) et le modele ne l'a pas fait (S + 1 > S) -> MANQUEE ;
+    - (S + 1, S) : le moteur avait de la marge (S + 1 > S) mais le modele alerte (S <= S) -> FAUSSE ;
+    - (S - 20, S + 1) : vrai proche de la panne, predit au-dessus -> MANQUEE.
+    Le seuil est lu dans src/alertes.py : changer la constante ne casse pas ce test.
     """
-    vrais = [30, 30, 31, 10]
-    predits = [30, 31, 30, 31]
+    seuil = SEUIL_ALERTE_DEFAUT
+    vrais = [seuil, seuil, seuil + 1, seuil - 20]
+    predits = [seuil, seuil + 1, seuil, seuil + 1]
     assert alertes_manquees(vrais, predits) == 2
     assert fausses_alertes(vrais, predits) == 1
 
@@ -138,9 +142,11 @@ def test_alertes_manquees_seuil_personnalise():
 
 
 def test_aucune_alerte_manquee_ni_fausse_si_tout_est_au_dessus_du_seuil():
-    """Prouve que des moteurs sains correctement predits (vrai et predit > 30) ne produisent aucune alerte, ni manquee ni fausse."""
-    assert alertes_manquees([100, 90], [95, 85]) == 0
-    assert fausses_alertes([100, 90], [95, 85]) == 0
+    """Prouve que des moteurs sains correctement predits (vrai et predit au-dessus du seuil par defaut) ne produisent aucune alerte."""
+    vrais = [SEUIL_ALERTE_DEFAUT + 70, SEUIL_ALERTE_DEFAUT + 60]
+    predits = [SEUIL_ALERTE_DEFAUT + 65, SEUIL_ALERTE_DEFAUT + 55]
+    assert alertes_manquees(vrais, predits) == 0
+    assert fausses_alertes(vrais, predits) == 0
 
 
 if __name__ == "__main__":

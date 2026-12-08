@@ -39,6 +39,7 @@ import zlib
 import numpy as np
 import pandas as pd
 
+from src.alertes import SEUIL_ALERTE_DEFAUT  # seuil d'alerte par defaut, defini une seule fois (src/alertes.py)
 from src.config_modele import RACINE_DEPOT, convertir_en_types_python
 from src.evaluation import alertes_manquees, fausses_alertes, mae, nb_surestimes, rmse, score_nasa
 
@@ -726,7 +727,7 @@ def lister_predictions(dossier=None):
 # Metriques au dernier cycle (producteurs et controle de coherence)
 # ---------------------------------------------------------------------------------------------------
 
-def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seuil_alerte=30):
+def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Recalcule les metriques de test au dernier cycle observe de chaque moteur, comme `evaluer_sur_test`.
 
@@ -743,7 +744,7 @@ def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seu
     seuil_surestimation : float, optionnel
         Seuil des surestimations dangereuses (20 cycles par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention pour les alertes (30 cycles par defaut, hypothese de travail).
+        Seuil d'intervention pour les alertes (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------

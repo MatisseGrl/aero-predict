@@ -201,3 +201,46 @@ def couverture(vrais, bas, haut):
         raise ValueError("Il faut le meme nombre (non nul) de vraies valeurs, de bornes basses et de bornes hautes.")
     dedans = (reelles >= bornes_basses) & (reelles <= bornes_hautes)  # vrai si la vraie valeur est dans l'intervalle
     return float(np.mean(dedans))
+
+
+def couverture_par_strate(vrais, bas, haut, plafond):
+    """
+    Couverture separee selon que la vraie valeur depasse ou non un plafond (ici : le plafond de 125 de la RUL d'entrainement).
+
+    Exemple : plafond 125, vraies valeurs 50, 100, 130, 140 ; intervalles qui contiennent les deux premieres valeurs mais
+    pas les deux dernieres -> strate « <= 125 » : 2 moteurs, couverture 1,0 ; strate « > 125 » : 2 moteurs, couverture 0,0.
+
+    C'est une MESURE descriptive sur un jeu deja fige : rien n'est regle d'apres elle.
+
+    Parameters
+    ----------
+    vrais : array-like
+        Les vraies valeurs (un moteur par ligne).
+    bas, haut : array-like
+        Les bornes basse et haute de l'intervalle de chaque moteur.
+    plafond : float
+        Le plafond : la strate « au plus » regroupe les vraies valeurs <= plafond, l'autre celles > plafond.
+
+    Returns
+    -------
+    dict
+        {"au_plus_plafond": {"nb": int, "couverture": float ou None}, "au_dessus_plafond": {...}}. La couverture est
+        None quand la strate est vide (une couverture de zero moteur n'existe pas ; ce n'est pas 0 %).
+    """
+    reelles = np.asarray(vrais, dtype=float)
+    bornes_basses = np.asarray(bas, dtype=float)
+    bornes_hautes = np.asarray(haut, dtype=float)
+    masques = {}
+    masques["au_plus_plafond"] = reelles <= plafond
+    masques["au_dessus_plafond"] = reelles > plafond
+
+    resultat = {}
+    for nom in masques:
+        masque = masques[nom]
+        fiche = {}
+        fiche["nb"] = int(np.sum(masque))
+        fiche["couverture"] = None
+        if fiche["nb"] > 0:
+            fiche["couverture"] = couverture(reelles[masque], bornes_basses[masque], bornes_hautes[masque])
+        resultat[nom] = fiche
+    return resultat

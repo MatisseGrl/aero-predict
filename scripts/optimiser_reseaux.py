@@ -432,7 +432,10 @@ def etape_travailleur(arguments):
 
     def journal(etude_en_cours, essai):
         """Affiche une ligne par essai fini."""
-        valeur = "elague" if essai.value is None else f"{essai.value:.3f}"
+        if essai.value is None:  # essai elague : pas de valeur finale
+            valeur = "elague"
+        else:
+            valeur = f"{essai.value:.3f}"
         afficher(f"travailleur {arguments.numero} : essai {essai.number} {essai.state.name} {valeur} {essai.params}")
 
     etude.optimize(lambda essai: objectif(essai, arguments.reseau, arguments.sous_jeu), callbacks=[fin, journal],

@@ -208,6 +208,14 @@ commun.restaurer_choix("influence_sous_jeu", sj.SOUS_JEUX)
 sous_jeu = colonne_sous_jeu.selectbox("Sous-jeu", sj.SOUS_JEUX, key="influence_sous_jeu",
                                       format_func=dd.description_sous_jeu)
 commun.memoriser_choix("influence_sous_jeu")
+
+# statut de chaque element montre : contributions recalculees a l'ouverture avec des modeles relus dans models/
+commun.ligne_statut([
+    ("contributions des capteurs", commun.STATUT_REEL,
+     "calculées à l'ouverture par le modèle lui-même (valeurs de Shapley des arbres)"),
+    ("modèles", commun.STATUT_PREENREGISTRE, f"`models/{sous_jeu}__<modèle>.joblib`, jamais réentraînés ici"),
+    ("mesures des moteurs de test", commun.STATUT_TIERS, f"NASA C-MAPSS, `data/test_{sous_jeu}.txt`"),
+])
 liste_modeles = list(dd.MODELES_AFFICHES)
 commun.restaurer_choix("influence_modele", liste_modeles)
 modele = colonne_modele.selectbox("Modèle", liste_modeles, key="influence_modele", format_func=dd.nom_modele,

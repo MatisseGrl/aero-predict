@@ -63,3 +63,15 @@ Deux conséquences pratiques avaient échappé à l'ADR-0009 :
 - Les valeurs Linux du RMSE plafonné (11,04) et du RMSE de validation croisée (9,157) ont été lues dans un journal à 2 et 3 décimales ; elles sont à remplacer par les valeurs complètes de l'artefact du prochain run.
 - LightGBM n'a pas encore été mesuré sous Linux : son contrôle par égalité stricte peut échouer au prochain run.
 - Les fichiers de la démonstration n'ont été produits que sur une plateforme. Les chiffres des arbres de FD002 à FD004 n'ont aucune mesure sur une autre machine.
+
+## Complément du 2026-12-08 (seconde exécution sous Linux)
+
+Ajouté après la publication de cette ADR, sans modifier ce qui précède.
+
+L'intégration continue a tourné sur les commits `2291fa0` et `eeb8a77` ([run 48150383247](https://github.com/MatisseGrl/aero-predict/actions/runs/48150383247)), avec le contrôle décrit ci-dessus : les deux jobs ont réussi.
+
+- XGBoost final redonne sur Linux x86_64 exactement les valeurs de la première exécution (12,4432 / 210,149 / 2) : le contrôle de la plateforme référencée passe.
+- LightGBM final, atteint pour la première fois sous Linux, redonne 12,76 / 234,6 / 3, à l'identique : la conséquence négative « son contrôle par égalité stricte peut échouer » ne s'est pas réalisée.
+- L'ensemble de 5 LSTM, rejoué sous Linux à partir des poids versionnés, redonne 11,16 / 227,2, identique au rapport.
+- Comparaison cycle par cycle des 13 096 prédictions de test de FD001 (artefact `predictions-fd001-linux-x86_64` contre les fichiers du Mac) : identiques pour LightGBM et la référence naïve, à 4e-14 près pour Random Forest ; différentes sur toutes les lignes pour XGBoost final, avec un écart maximal de 10,6 cycles sur une même prédiction. L'écart entre plateformes n'est donc pas un arrondi : ce sont d'autres arbres.
+- Les valeurs Linux du RMSE plafonné et du RMSE de validation croisée, lues dans un journal à 2 et 3 décimales, sont remplacées dans `scripts/generer_predictions_arbres.py` par leurs valeurs complètes, lues dans le fichier de métadonnées de l'artefact (11,0415 et 9,1573).

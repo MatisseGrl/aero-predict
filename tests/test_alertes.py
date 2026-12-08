@@ -55,32 +55,36 @@ def test_rien_a_signaler_les_deux_au_dessus_du_seuil():
 
 
 def test_prediction_pile_au_seuil_declenche_l_alerte():
-    """Prouve la regle "<=" : une prediction de exactement 30 declenche l'alerte, 30.0001 ne la declenche pas."""
-    assert classer_alerte(30.0, 10.0)[0] is True  # pile au seuil : en alerte
-    assert classer_alerte(30.0001, 10.0)[0] is False  # juste au-dessus : pas d'alerte
+    """Prouve la regle "<=" : une prediction pile au seuil declenche l'alerte, un epsilon au-dessus ne la declenche pas."""
+    seuil = SEUIL_ALERTE_DEFAUT
+    assert classer_alerte(seuil, 10.0)[0] is True  # pile au seuil : en alerte
+    assert classer_alerte(seuil + 0.0001, 10.0)[0] is False  # juste au-dessus : pas d'alerte
 
 
 def test_vraie_rul_pile_au_seuil_compte_comme_a_arreter():
     """
-    Prouve que la vraie RUL de exactement 30 compte comme "aurait du alerter" : predite 31 -> alerte MANQUEE,
-    alors que vraie 31 et predite 31 -> rien a signaler.
+    Prouve que la vraie RUL pile au seuil compte comme "aurait du alerter" : predite seuil+1 -> alerte MANQUEE,
+    alors que vraie seuil+1 et predite seuil+1 -> rien a signaler.
     """
-    assert classer_alerte(31.0, 30.0) == (False, STATUT_ALERTE_MANQUEE)
-    assert classer_alerte(31.0, 31.0) == (False, STATUT_RIEN_A_SIGNALER)
+    seuil = SEUIL_ALERTE_DEFAUT
+    assert classer_alerte(seuil + 1, seuil) == (False, STATUT_ALERTE_MANQUEE)
+    assert classer_alerte(seuil + 1, seuil + 1) == (False, STATUT_RIEN_A_SIGNALER)
 
 
 def test_quatre_cas_limites_autour_du_seuil():
     """Prouve les 4 combinaisons pile au seuil et un cycle au-dessus : un tableau de reference pour le jury."""
-    assert classer_alerte(30, 30)[1] == STATUT_ALERTE_CORRECTE  # predit 30, vrai 30
-    assert classer_alerte(31, 30)[1] == STATUT_ALERTE_MANQUEE  # predit 31, vrai 30
-    assert classer_alerte(30, 31)[1] == STATUT_FAUSSE_ALERTE  # predit 30, vrai 31
-    assert classer_alerte(31, 31)[1] == STATUT_RIEN_A_SIGNALER  # predit 31, vrai 31
+    seuil = SEUIL_ALERTE_DEFAUT
+    assert classer_alerte(seuil, seuil)[1] == STATUT_ALERTE_CORRECTE  # predit = vrai = seuil
+    assert classer_alerte(seuil + 1, seuil)[1] == STATUT_ALERTE_MANQUEE  # predit seuil+1, vrai seuil
+    assert classer_alerte(seuil, seuil + 1)[1] == STATUT_FAUSSE_ALERTE  # predit seuil, vrai seuil+1
+    assert classer_alerte(seuil + 1, seuil + 1)[1] == STATUT_RIEN_A_SIGNALER  # predit = vrai = seuil+1
 
 
 def test_seuil_personnalise():
     """Prouve que le seuil est un parametre : avec un seuil de 10, predit 20 et vrai 5 devient une alerte manquee."""
     assert classer_alerte(20.0, 5.0, seuil_alerte=10.0) == (False, STATUT_ALERTE_MANQUEE)
-    assert classer_alerte(20.0, 5.0)[1] == STATUT_ALERTE_CORRECTE  # meme cas avec le seuil par defaut (30)
+    # meme cas avec le seuil par defaut : 20 et 5 sont tous deux sous le seuil tant que celui-ci depasse 20
+    assert classer_alerte(20.0, 5.0)[1] == STATUT_ALERTE_CORRECTE
 
 
 def test_le_booleen_renvoye_est_un_vrai_bool_python():
@@ -94,8 +98,9 @@ def test_coherent_avec_les_compteurs_de_src_evaluation():
     Prouve que classer_alerte et les compteurs de src/evaluation.py appliquent la meme regle : sur 4 moteurs
     limites, le nombre de statuts "MANQUEE" et "fausse alerte" egale alertes_manquees et fausses_alertes.
     """
-    vrais = [30, 30, 31, 10]
-    predits = [30, 31, 30, 31]
+    seuil = SEUIL_ALERTE_DEFAUT
+    vrais = [seuil, seuil, seuil + 1, 10]
+    predits = [seuil, seuil + 1, seuil, seuil + 1]
     statuts = []
     for vrai, predit in zip(vrais, predits):
         statuts.append(classer_alerte(predit, vrai)[1])

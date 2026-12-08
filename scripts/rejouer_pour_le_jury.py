@@ -27,13 +27,27 @@ Verdicts (RMSE et score NASA, ecart a la valeur publiee) :
   verdict d'ecart et sans code d'erreur : rien ne prouve un bug. Le LSTM reste controle a l'identique ;
 - « ECART » : un chiffre controle differe. Le script le dit, sans le maquiller, et se termine avec le code 1.
 
+Autres sous-jeux (--sous-jeu FD002, FD003 ou FD004) : aucun chiffre n'est publie dans le code, donc AUCUN verdict face a un
+rapport. Le script recalcule le RMSE et le score NASA et les compare aux « metriques_test » du fichier de predictions du contrat
+(sorties/predictions/<SOUS_JEU>__<modele>.json), avec la mention « reference : fichier de predictions genere le <date> » : verdict
+« identique au fichier de predictions » (a l'arrondi pres, memes tolerances que ci-dessus) ou « ECART ». Ce fichier n'est pas
+une valeur publiee : il vient du meme code, sur la machine qui a prepare la demonstration (il ne note pas sa plateforme). Pour
+XGBoost la regle de plateforme s'applique toujours : sur une plateforme absente de REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME, le
+script affiche les chiffres sans verdict ni code d'erreur.
+
+Latence : la mesure en direct est comparee a la derniere archive (rapport direct / archive pour la mediane et le p95, et, si
+l'archive contient plusieurs series, la plage du p95 entre series). Le verdict reste celui de l'objectif de 200 ms au p95 :
+ces rapports sont de l'information, ils ne declenchent jamais un ECART.
+
+Un numero de moteur (--moteur) hors de la liste des moteurs de test du sous-jeu est refuse AVANT le rejeu des 100 moteurs.
+
 Le jeu de test sert ici a MESURER, une fois, et a comparer ; rien n'est regle ni appris sur lui.
 
 Utilisation, depuis la racine du depot :
 
     python scripts/rejouer_pour_le_jury.py                    # FD001, modeles retenus, duree < 2 minutes
     python scripts/rejouer_pour_le_jury.py --moteur 42        # le jury choisit un moteur : prediction par modele
-    python scripts/rejouer_pour_le_jury.py --sous-jeu FD002   # autre sous-jeu (pas de chiffre publie code : pas de verdict RMSE)
+    python scripts/rejouer_pour_le_jury.py --sous-jeu FD002   # autre sous-jeu : chiffres compares au fichier de predictions
     python scripts/rejouer_pour_le_jury.py --modeles lstm --sans-latence   # le seul modele versionne (poids de models/04h/), sans la latence
 """
 
@@ -66,6 +80,7 @@ if DOSSIER_SCRIPTS not in sys.path:
 
 # src.inference importe xgboost AVANT torch (ordre voulu du projet) : on l'importe avant les autres modules
 from src import inference as inf  # noqa: E402
+from src.contrat_predictions import lire_metadonnees  # noqa: E402
 from src.evaluation import rmse, score_nasa  # noqa: E402
 
 # les deux modules de scripts/ dont on reutilise les definitions (une seule definition des references et du protocole)
@@ -95,6 +110,10 @@ VERDICT_IDENTIQUE = "identique au rapport"
 VERDICT_PLATEFORME = "identique à la référence de cette plateforme"
 VERDICT_NON_REFERENCEE = "plateforme non référencée (pas de verdict)"
 VERDICT_ECART = "ECART"
+VERDICT_FICHIER = "identique au fichier de prédictions"
+
+# le modele dont les chiffres changent d'une plateforme a l'autre : sa regle de plateforme s'applique aussi hors FD001
+MODELE_A_REFERENCE_PLATEFORME = "xgboost_phase3"
 
 
 def comparer_au_publie(y_vrai, y_predit, publie, plateforme=None):
@@ -154,6 +173,56 @@ def comparer_au_publie(y_vrai, y_predit, publie, plateforme=None):
     meme_nasa = bool(round(resultat["score_nasa"], 1) == publie["score_nasa"])
     if meme_rmse and meme_nasa:
         resultat["verdict"] = VERDICT_IDENTIQUE
+    else:
+        resultat["verdict"] = VERDICT_ECART
+    return resultat
+
+
+def comparer_au_fichier(y_vrai, y_predit, metriques_test, modele, plateforme=None):
+    """
+    Recalcule le RMSE et le score NASA et les compare aux « metriques_test » d'un fichier de predictions du contrat.
+
+    Utilisee pour FD002 a FD004, ou aucun chiffre n'est publie dans le code : la reference est le fichier genere par
+    scripts/generer_predictions_arbres.py ou scripts/generer_predictions_reseaux.py, pas un rapport.
+
+    Parameters
+    ----------
+    y_vrai : array-like
+        Les RUL vraies au dernier cycle de chaque moteur.
+    y_predit : array-like
+        Les RUL predites par le modele rejoue.
+    metriques_test : dict
+        Les « metriques_test » du fichier : "rmse" et "score_nasa".
+    modele : str
+        La cle du modele. Pour XGBoost, la regle de plateforme s'applique : plateforme absente de
+        REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME, pas de verdict.
+    plateforme : tuple (str, str), optionnel
+        (systeme, architecture) ; la plateforme courante par defaut.
+
+    Returns
+    -------
+    dict
+        "rmse", "score_nasa" (recalcules), "ecart_rmse", "ecart_nasa" (recalcule - fichier) et "verdict" :
+        « identique au fichier de prédictions » (ecarts dans l'arrondi), « ECART », ou « plateforme non référencée »
+        (XGBoost seulement : ni verdict d'ecart ni erreur).
+    """
+    if plateforme is None:
+        plateforme = plateforme_courante()
+    resultat = {}
+    resultat["rmse"] = float(rmse(y_vrai, y_predit))
+    resultat["score_nasa"] = float(score_nasa(y_vrai, y_predit))
+    resultat["ecart_rmse"] = resultat["rmse"] - float(metriques_test["rmse"])
+    resultat["ecart_nasa"] = resultat["score_nasa"] - float(metriques_test["score_nasa"])
+    resultat["plateforme"] = plateforme
+
+    # regle de plateforme de XGBoost : sans reference pour cette plateforme, on ne peut pas dire si un ecart est une regression
+    if modele == MODELE_A_REFERENCE_PLATEFORME and plateforme not in REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME:
+        resultat["verdict"] = VERDICT_NON_REFERENCEE
+        return resultat
+
+    dans_l_arrondi = bool(abs(resultat["ecart_rmse"]) <= TOLERANCE_ARRONDI_RMSE and abs(resultat["ecart_nasa"]) <= TOLERANCE_ARRONDI_NASA)
+    if dans_l_arrondi:
+        resultat["verdict"] = VERDICT_FICHIER
     else:
         resultat["verdict"] = VERDICT_ECART
     return resultat
@@ -223,6 +292,66 @@ def mesurer_latence(inference, sous_jeu, modeles):
     return resumes
 
 
+def archivee_du_modele(archive, sous_jeu, modele):
+    """
+    Extrait d'une archive de performances la ligne d'un (sous-jeu, modele), ou None si elle n'y est pas.
+
+    Parameters
+    ----------
+    archive : dict ou None
+        Le contenu du JSON archive (ou None s'il n'y en a pas).
+    sous_jeu : str
+        "FD001" a "FD004".
+    modele : str
+        La cle du modele.
+
+    Returns
+    -------
+    dict ou None
+        Les chiffres archives du modele ("mediane_ms", "p95_ms", et "series" si l'archive en contient), ou None.
+    """
+    if archive is None:
+        return None
+    if sous_jeu not in archive["sous_jeux"]:
+        return None
+    return archive["sous_jeux"][sous_jeu]["modeles"].get(modele)
+
+
+def texte_rapport_archive(mesure, archivee):
+    """
+    Phrase qui situe la latence mesuree en direct par rapport a l'archive (information, pas un verdict).
+
+    Donne le rapport direct / archive de la mediane et du p95 ; et, si l'archive contient plusieurs series, la plage du p95
+    entre series (minimum a maximum, etendue). Si l'archive n'a qu'une serie ou n'a pas de plage, le dit.
+
+    Parameters
+    ----------
+    mesure : dict
+        La mesure en direct ("mediane", "p95", en ms).
+    archivee : dict ou None
+        Les chiffres archives du meme modele (cles "mediane_ms", "p95_ms", et "series" si presente), ou None.
+
+    Returns
+    -------
+    str
+        La phrase a afficher.
+    """
+    if archivee is None:
+        return "rapport direct / archive : sans objet (aucune mesure archivée pour ce modèle)"
+    texte = "rapport direct / archive"
+    if archivee["mediane_ms"] > 0:
+        texte = texte + f" : médiane x{mesure['mediane'] / archivee['mediane_ms']:.1f}"
+    if archivee["p95_ms"] > 0:
+        texte = texte + f", p95 x{mesure['p95'] / archivee['p95_ms']:.1f}"
+    series = archivee.get("series")
+    if series is None or series["nb_series"] < 2:
+        texte = texte + " ; archive sans plage entre séries (une seule série mesurée)"
+    else:
+        texte = texte + (f" ; plage du p95 archivé entre {series['nb_series']} séries : {series['p95_min_ms']:.1f} à "
+                         f"{series['p95_max_ms']:.1f} ms (étendue {series['p95_etendue_ms']:.1f} ms)")
+    return texte
+
+
 def lire_derniere_archive():
     """
     Lit la mesure de performance la plus recente archivee dans docs/resultats/mesures/.
@@ -278,6 +407,14 @@ def main(argv=None):
     debut_total = DEBUT_PROCESSUS
     nb_ecarts = 0
 
+    # un numero de moteur invalide est refuse TOUT DE SUITE, avant de recharger les modeles et de rejouer les moteurs
+    if arguments.moteur is not None:
+        moteurs_du_sous_jeu = inf.lister_moteurs_test(sous_jeu)
+        if arguments.moteur not in moteurs_du_sous_jeu:
+            afficher_ligne(f"REFUS : le moteur {arguments.moteur} n'existe pas dans le jeu de test de {sous_jeu} "
+                           f"(moteurs {moteurs_du_sous_jeu[0]} à {moteurs_du_sous_jeu[-1]}). Rien n'a été rejoué.")
+            return 1
+
     afficher_ligne("=" * 78)
     afficher_ligne(f"  REJEU POUR LE JURY - {sous_jeu} - {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}")
     afficher_ligne("=" * 78)
@@ -301,13 +438,28 @@ def main(argv=None):
     afficher_ligne("")
     afficher_ligne(f"      {'modèle':<18}{'RMSE':>8}{'publié':>8}{'écart':>8}  {'score NASA':>11}{'publié':>8}{'écart':>8}   verdict")
     comparaisons = {}
+    comparaisons_fichier = {}
+    nb_sans_verdict = 0  # lignes sans verdict (fichier de predictions illisible, plateforme non referencee) : dites au bilan
     for modele in modeles_rejoues:
         if sous_jeu not in PUBLIE:
-            comparaison = {}
-            comparaison["rmse"] = float(rmse(vraies, predites[modele]))
-            comparaison["score_nasa"] = float(score_nasa(vraies, predites[modele]))
-            afficher_ligne(f"      {inf.nom_modele(modele):<18}{comparaison['rmse']:>8.2f}{'-':>8}{'-':>8}  "
-                           f"{comparaison['score_nasa']:>11.1f}{'-':>8}{'-':>8}   pas de chiffre publié codé pour {sous_jeu}")
+            # aucun chiffre publie dans le code pour ce sous-jeu : on compare au fichier de predictions du contrat
+            try:
+                meta = lire_metadonnees(sous_jeu, modele)
+            except (FileNotFoundError, ValueError) as erreur:
+                nb_sans_verdict = nb_sans_verdict + 1
+                afficher_ligne(f"      {inf.nom_modele(modele):<18}{float(rmse(vraies, predites[modele])):>8.2f}"
+                               f"{'-':>8}{'-':>8}  {float(score_nasa(vraies, predites[modele])):>11.1f}{'-':>8}{'-':>8}   "
+                               f"aucun fichier de prédictions lisible ({erreur.__class__.__name__}), pas de verdict")
+                continue
+            metriques_fichier = meta["metriques_test"]
+            comparaison = comparer_au_fichier(vraies, predites[modele], metriques_fichier, modele)
+            comparaison["date_fichier"] = meta.get("date", "date inconnue")
+            comparaisons_fichier[modele] = comparaison
+            if comparaison["verdict"] == VERDICT_ECART:
+                nb_ecarts = nb_ecarts + 1
+            afficher_ligne(f"      {inf.nom_modele(modele):<18}{comparaison['rmse']:>8.2f}{float(metriques_fichier['rmse']):>8.2f}"
+                           f"{comparaison['ecart_rmse']:>+8.2f}  {comparaison['score_nasa']:>11.1f}"
+                           f"{float(metriques_fichier['score_nasa']):>8.1f}{comparaison['ecart_nasa']:>+8.1f}   {comparaison['verdict']}")
             continue
         publie = PUBLIE[sous_jeu][modele]
         comparaison = comparer_au_publie(vraies, predites[modele], publie)
@@ -316,6 +468,18 @@ def main(argv=None):
             nb_ecarts = nb_ecarts + 1
         afficher_ligne(f"      {publie['nom']:<18}{comparaison['rmse']:>8.2f}{publie['rmse']:>8.2f}{comparaison['ecart_rmse']:>+8.2f}  "
                        f"{comparaison['score_nasa']:>11.1f}{publie['score_nasa']:>8.1f}{comparaison['ecart_nasa']:>+8.1f}   {comparaison['verdict']}")
+    if sous_jeu not in PUBLIE:
+        # la colonne « publié » ci-dessus porte ici les metriques_test du fichier de predictions : on le dit, avec sa date
+        for modele in comparaisons_fichier:
+            comparaison = comparaisons_fichier[modele]
+            afficher_ligne(f"      {inf.nom_modele(modele)} : référence : fichier de prédictions généré le {comparaison['date_fichier']} "
+                           f"(sorties/predictions/{sous_jeu}__{modele}.json, colonne « publié » ci-dessus ; aucun chiffre publié "
+                           f"dans le code pour {sous_jeu}).")
+            if comparaison["verdict"] == VERDICT_NON_REFERENCEE:
+                nb_sans_verdict = nb_sans_verdict + 1
+                nom_plateforme = f"{comparaison['plateforme'][0]}/{comparaison['plateforme'][1]}"
+                afficher_ligne(f"      {inf.nom_modele(modele)} : plateforme {nom_plateforme} non référencée : chiffres affichés sans "
+                               f"verdict ni erreur (règle de plateforme de XGBoost, ADR-0011).")
     if sous_jeu in PUBLIE:
         for modele in modeles_rejoues:
             if "par_plateforme" not in PUBLIE[sous_jeu][modele]:
@@ -349,16 +513,17 @@ def main(argv=None):
         for modele in modeles_rejoues:
             mesure = latences[modele]
             texte_archive = "aucune mesure archivée"
-            if archive is not None and sous_jeu in archive["sous_jeux"]:
-                archivee = archive["sous_jeux"][sous_jeu]["modeles"].get(modele)
-                if archivee is not None:
-                    texte_archive = f"{archivee['mediane_ms']:.1f} / {archivee['p95_ms']:.1f} ms ({archive['date']})"
+            archivee = archivee_du_modele(archive, sous_jeu, modele)  # recherche faite une seule fois
+            if archivee is not None:
+                texte_archive = f"{archivee['mediane_ms']:.1f} / {archivee['p95_ms']:.1f} ms ({archive['date']})"
             verdict = "objectif tenu"
             if mesure["p95"] > objectif:
                 verdict = VERDICT_ECART
                 nb_ecarts = nb_ecarts + 1
             afficher_ligne(f"      {inf.nom_modele(modele):<18}{mesure['mediane']:>7.1f} ms{mesure['p95']:>6.1f} ms{mesure['max']:>6.1f} ms   "
                            f"{texte_archive:<32}{verdict}")
+            # information, jamais un verdict : rapport direct / archive et plage entre series de l'archive
+            afficher_ligne(f"      {'':<18}{texte_rapport_archive(mesure, archivee)}")
 
     # option : le jury choisit un moteur ; sa RUL vraie est connue (RUL_FD00X.txt), on la montre a cote des predictions
     if arguments.moteur is not None:
@@ -377,7 +542,10 @@ def main(argv=None):
     afficher_ligne("")
     afficher_ligne("=" * 78)
     if nb_ecarts == 0:
-        afficher_ligne(f"  Aucun écart. Durée totale (imports compris) : {time.perf_counter() - debut_total:.1f} s")
+        mention_sans_verdict = ""
+        if nb_sans_verdict > 0:
+            mention_sans_verdict = f" ; {nb_sans_verdict} ligne(s) sans verdict (référence absente ou non lisible)"
+        afficher_ligne(f"  Aucun écart{mention_sans_verdict}. Durée totale (imports compris) : {time.perf_counter() - debut_total:.1f} s")
     else:
         afficher_ligne(f"  {nb_ecarts} ligne(s) en ECART. Durée totale (imports compris) : {time.perf_counter() - debut_total:.1f} s")
     afficher_ligne("=" * 78)

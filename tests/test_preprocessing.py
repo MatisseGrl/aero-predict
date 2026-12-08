@@ -3,7 +3,8 @@ Tests unitaires de src/preprocessing.py : capteurs constants, normalisation min-
 
 Chaque test construit un PETIT tableau a la main (quelques lignes) dont le resultat attendu se calcule de tete,
 et l'explique en commentaire. Aucun fichier de data/, models/ ou sorties/ n'est lu : ces tests passent sur un
-clone neuf du depot. Ce sont les verifications que l'equipe peut montrer au jury pour les regles anti-fuite
+clone neuf du depot, sauf test_lisser_par_moteur_egal_lisser_capteurs_sur_le_train_de_fd001, qui lit
+data/train_FD001.txt (versionne, donc present sur un clone neuf). Ce sont les verifications que l'equipe peut montrer au jury pour les regles anti-fuite
 de la Phase 1 (normalisation apprise sur le train seulement, lissage causal et moteur par moteur).
 
 Lancement, depuis la racine du depot : python -m pytest -q -p no:cacheprovider tests/test_preprocessing.py
@@ -22,14 +23,19 @@ if RACINE_DEPOT not in sys.path:
     sys.path.insert(0, RACINE_DEPOT)
 
 import src.features as features  # noqa: E402
+from src.sous_jeux import lisser_par_moteur  # noqa: E402
 from src.preprocessing import (  # noqa: E402
     calculer_rul,
     find_constant_sensors,
     get_sensor_columns,
+    load_fd001,
     lisser_capteurs,
     normalize_minmax,
     plafonner_rul,
 )
+
+# les deux fonctions de lissage doivent satisfaire les memes regles (causalite, moteur par moteur, copie)
+FONCTIONS_LISSAGE = [lisser_capteurs, lisser_par_moteur]
 
 
 def test_get_sensor_columns_garde_seulement_les_capteurs_dans_l_ordre():
@@ -158,15 +164,17 @@ def test_preparer_test_applique_scaler_et_capteurs_du_train(monkeypatch):
     assert "sensor_2" not in contexte_test["test"].columns
 
 
-def test_lissage_moyenne_mobile_valeurs_calculees_a_la_main():
+@pytest.mark.parametrize("fonction_lissage", FONCTIONS_LISSAGE)
+def test_lissage_moyenne_mobile_valeurs_calculees_a_la_main(fonction_lissage):
     """Prouve la moyenne mobile : fenetre 3 sur [1, 2, 3, 10] donne [1, 1.5, 2, 5] (debut de serie : moyenne partielle)."""
     df = pd.DataFrame({"unit_number": [1, 1, 1, 1], "sensor_1": [1.0, 2.0, 3.0, 10.0]})
-    lisse = lisser_capteurs(df, ["sensor_1"], fenetre=3)
+    lisse = fonction_lissage(df, ["sensor_1"], fenetre=3)
     # cycle 1 : 1 ; cycle 2 : (1+2)/2 = 1.5 ; cycle 3 : (1+2+3)/3 = 2 ; cycle 4 : (2+3+10)/3 = 5
     assert lisse["sensor_1"].tolist() == [1.0, 1.5, 2.0, 5.0]
 
 
-def test_lissage_causal_un_cycle_futur_ne_change_pas_le_passe():
+@pytest.mark.parametrize("fonction_lissage", FONCTIONS_LISSAGE)
+def test_lissage_causal_un_cycle_futur_ne_change_pas_le_passe(fonction_lissage):
     """
     Prouve la causalite : on change la valeur du cycle 4 (de 10 a 1000), les lissages des cycles 1 a 3 restent
     identiques. Si le lissage lisait le futur, le cycle 3 changerait.
@@ -174,13 +182,14 @@ def test_lissage_causal_un_cycle_futur_ne_change_pas_le_passe():
     base = pd.DataFrame({"unit_number": [1, 1, 1, 1], "sensor_1": [1.0, 2.0, 3.0, 10.0]})
     modifie = base.copy()
     modifie.loc[3, "sensor_1"] = 1000.0  # on ne touche que le dernier cycle (le "futur" des cycles 1 a 3)
-    lisse_base = lisser_capteurs(base, ["sensor_1"], fenetre=3)["sensor_1"].tolist()
-    lisse_modifie = lisser_capteurs(modifie, ["sensor_1"], fenetre=3)["sensor_1"].tolist()
+    lisse_base = fonction_lissage(base, ["sensor_1"], fenetre=3)["sensor_1"].tolist()
+    lisse_modifie = fonction_lissage(modifie, ["sensor_1"], fenetre=3)["sensor_1"].tolist()
     assert lisse_base[:3] == lisse_modifie[:3]  # le passe est inchange
     assert lisse_base[3] != lisse_modifie[3]  # seul le cycle modifie lui-meme change (preuve que le test est sensible)
 
 
-def test_lissage_ne_melange_jamais_deux_moteurs():
+@pytest.mark.parametrize("fonction_lissage", FONCTIONS_LISSAGE)
+def test_lissage_ne_melange_jamais_deux_moteurs(fonction_lissage):
     """
     Prouve que le lissage se fait moteur par moteur : le 1er cycle du moteur 2 (100) reste 100, il n'est pas
     moyenne avec les derniers cycles du moteur 1 (valeurs 1 et 3).
@@ -189,16 +198,52 @@ def test_lissage_ne_melange_jamais_deux_moteurs():
         "unit_number": [1, 1, 2, 2],
         "sensor_1": [1.0, 3.0, 100.0, 200.0],
     })
-    lisse = lisser_capteurs(df, ["sensor_1"], fenetre=3)
+    lisse = fonction_lissage(df, ["sensor_1"], fenetre=3)
     # moteur 1 : [1, (1+3)/2 = 2] ; moteur 2 : [100, (100+200)/2 = 150] (jamais de melange avec le moteur 1)
     assert lisse["sensor_1"].tolist() == [1.0, 2.0, 100.0, 150.0]
 
 
-def test_lissage_ne_modifie_pas_le_tableau_d_entree():
-    """Prouve que lisser_capteurs renvoie une copie : le tableau de l'appelant garde ses valeurs brutes."""
+@pytest.mark.parametrize("fonction_lissage", FONCTIONS_LISSAGE)
+def test_lissage_ne_modifie_pas_le_tableau_d_entree(fonction_lissage):
+    """Prouve que la fonction de lissage renvoie une copie : le tableau de l'appelant garde ses valeurs brutes."""
     df = pd.DataFrame({"unit_number": [1, 1, 1], "sensor_1": [1.0, 2.0, 9.0]})
-    lisser_capteurs(df, ["sensor_1"], fenetre=3)
+    fonction_lissage(df, ["sensor_1"], fenetre=3)
     assert df["sensor_1"].tolist() == [1.0, 2.0, 9.0]
+
+
+@pytest.mark.parametrize("fonction_lissage", FONCTIONS_LISSAGE)
+def test_lissage_accepte_une_colonne_entiere_brute(fonction_lissage):
+    """
+    Prouve qu'une colonne capteur ENTIERE (cas de sensor_17 dans FD001 brut) est lissee sans erreur : pandas 3
+    refuse d'ecrire des flottants dans une colonne entiere, d'ou la conversion en float dans lisser_capteurs.
+    """
+    df = pd.DataFrame({"unit_number": [1, 1, 1, 1], "sensor_1": [1, 2, 3, 10]})  # entiers, comme dans le fichier brut
+    lisse = fonction_lissage(df, ["sensor_1"], fenetre=3)
+    # memes valeurs qu'avec des flottants : [1, 1.5, 2, 5]
+    assert lisse["sensor_1"].tolist() == [1.0, 1.5, 2.0, 5.0]
+    assert df["sensor_1"].tolist() == [1, 2, 3, 10]  # le tableau d'entree garde ses entiers
+
+
+def test_lisser_par_moteur_egal_lisser_capteurs_sur_le_train_de_fd001():
+    """
+    Prouve que lisser_par_moteur (la fonction rapide, utilisee par la demonstration et les sous-jeux) donne
+    exactement les memes valeurs que lisser_capteurs (la fonction de reference) sur le train de FD001 brut.
+    Lit data/train_FD001.txt (versionne) : aucun jeu de test, rien n'est regle d'apres ce controle.
+    """
+    train = load_fd001("train")
+    capteurs = get_sensor_columns(train.columns)
+    reference = lisser_capteurs(train, capteurs, fenetre=5)
+    rapide = lisser_par_moteur(train, capteurs, 5)
+    # memes colonnes capteurs, a la tolerance des flottants pres (l'ordre des additions peut differer)
+    np.testing.assert_allclose(
+        rapide[capteurs].to_numpy(dtype=float), reference[capteurs].to_numpy(dtype=float), rtol=0, atol=1e-9
+    )
+    # les colonnes qui ne sont pas des capteurs (unit_number, time_cycles, op_setting_*) ne sont pas touchees
+    autres = []
+    for colonne in train.columns:
+        if colonne not in capteurs:
+            autres.append(colonne)
+    pd.testing.assert_frame_equal(rapide[autres], reference[autres])
 
 
 def test_rul_derniere_ligne_vaut_zero_et_decroit_de_un_par_cycle():

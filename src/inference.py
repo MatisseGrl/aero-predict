@@ -47,6 +47,7 @@ l'inference en direct. L'application fixe en plus OMP_NUM_THREADS=1 au demarrage
 """
 
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -228,6 +229,24 @@ _MODULE_SCRIPT_ARBRES = None
 
 # cache des plages d'entrainement : sous-jeu -> {colonne -> (minimum train, maximum train)}
 _PLAGES_ENTRAINEMENT = {}
+
+# cache des colonnes constantes a l'entrainement : sous-jeu -> {colonne -> valeur constante}
+_CONSTANTES_ENTRAINEMENT = {}
+
+# une colonne constante a l'entrainement n'est pas refusee ; elle donne un avertissement si la valeur s'ecarte
+# de la constante de plus de cette fraction de max(|constante|, 1). Valeur choisie a priori (comme la marge de
+# 50 % des plages), pas d'apres le jeu de test : celui-ci ne sert qu'a verifier l'absence de faux avertissement.
+SEUIL_ECART_CONSTANTE = 0.05  # 5 % (sensor_1 : +-26 autour de 518,67 ; sensor_16 : +-0,05 autour de 0,03)
+
+# sous-jeux a six regimes de vol (les reglages op_setting_1 et 2 prennent six couples de valeurs) ; FD001 et FD003
+# n'ont qu'un regime (op_setting_1 reste a +-0,01 de 0)
+SOUS_JEUX_SIX_REGIMES = ("FD002", "FD004")
+# un fichier de FD002/FD004 d'au moins ce nombre de cycles doit montrer plusieurs regimes (etendue de op_setting_1
+# d'au moins ETENDUE_MIN_SIX_REGIMES). Seuil fixe a priori (6 regimes tires au hasard : 10 cycles tous dans le meme
+# regime, environ une chance sur 10 millions) ; verifie ensuite sur les premiers 10 cycles de chaque moteur des
+# quatre fichiers FD002/FD004 : aucun faux rejet. Avec 3 cycles, 6 a 9 moteurs sur 250 seraient rejetes a tort.
+NB_MIN_CYCLES_SIX_REGIMES = 10
+ETENDUE_MIN_SIX_REGIMES = 1.0
 
 
 class ErreurFichierMesures(ValueError):
@@ -932,11 +951,18 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
     elif os.path.exists(chemin):
         try:
             artefact = charger_artefact_arbres(chemin)
-            raison = raison_artefact_perime(artefact, contexte, modele)
-        except (ValueError, KeyError, EOFError, pickle.UnpicklingError) as erreur:
-            raison = f"fichier illisible ({erreur})"
-        if raison != "":
+        except Exception as erreur:  # noqa: BLE001 : un .joblib corrompu peut lever presque n'importe quoi
+            # mesure : EOFError (tronque, vide), ModuleNotFoundError (texte), plus zlib.error, OSError, ValueError...
+            raison = f"fichier illisible ({type(erreur).__name__} {erreur})"
             artefact = None
+        if artefact is not None:
+            # hors du except large : un defaut de code ici ne doit pas passer pour un fichier illisible
+            try:
+                raison = raison_artefact_perime(artefact, contexte, modele)
+            except (ValueError, KeyError) as erreur:
+                raison = f"péremption non vérifiable ({type(erreur).__name__} {erreur})"
+            if raison != "":
+                artefact = None
     else:
         raison = "artefact absent"
 
@@ -952,6 +978,8 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
         else:
             message = f"{nom_modele(modele)} : {raison}, entraîné en mémoire (non sauvegardé)."
     artefact["chemin"] = chemin
+    # provenance : le fichier a-t-il servi (relu ou ecrit) ou le modele n'existe-t-il qu'en memoire ?
+    artefact["en_memoire"] = (message != "" and not sauvegarder)
     regler_un_coeur(artefact["modele"])
     return artefact, message
 
@@ -959,6 +987,41 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
 # ---------------------------------------------------------------------------------------------------
 # Les deux reseaux : chargement seulement
 # ---------------------------------------------------------------------------------------------------
+
+def lire_poids_reseau(chemin):
+    """
+    Relit un fichier de poids .pt (src/deep_learning.py) en transformant toute erreur de lecture en ValueError claire.
+
+    Un fichier tronque, vide ou qui n'est pas un fichier torch leve des erreurs de types differents selon le
+    cas (mesure sur torch du venv : RuntimeError pour un zip tronque, EOFError pour un fichier vide,
+    pickle.UnpicklingError pour du texte ou des octets quelconques). Sans cette traduction, la page "Tester un
+    moteur" planterait avec une trace torch au lieu de declarer le reseau indisponible.
+
+    Parameters
+    ----------
+    chemin : str
+        Le fichier .pt.
+
+    Returns
+    -------
+    (torch.nn.Module, dict)
+        Le reseau en mode prediction et le contenu du fichier (comme `charger_modele`).
+
+    Raises
+    ------
+    ValueError
+        Si le fichier est illisible ou n'a pas le contenu attendu ; le message nomme le fichier et dit quoi faire.
+    """
+    try:
+        return charger_modele(chemin)
+    except Exception as erreur:  # noqa: BLE001 : un .pt abime peut lever presque n'importe quoi
+        # mesure : RuntimeError, EOFError, UnpicklingError, mais aussi IndexError (un .pt qui contient un simple
+        # tenseur) et ValueError (type de modele inconnu de creer_modele) : tous deviennent une ValueError qui nomme le fichier
+        raise ValueError(
+            f"{chemin_lisible(chemin)} : poids illisibles ({type(erreur).__name__}). "
+            "Restaurer le fichier avec : git checkout -- models/04h/ (ou relancer python scripts/sauvegarder_poids_04h.py)."
+        )
+
 
 def obtenir_reseau(contexte, modele, dossier=None):
     """
@@ -999,7 +1062,7 @@ def obtenir_reseau(contexte, modele, dossier=None):
     reseaux = []
     informations_premier = None
     for chemin in chemins:  # un fichier par graine, meme configuration
-        reseau, contenu = charger_modele(chemin)  # src/deep_learning.py : poids + hyperparametres, mode prediction
+        reseau, contenu = lire_poids_reseau(chemin)  # poids + hyperparametres, mode prediction ; ValueError si illisible
         informations_reseau = contenu.get("informations", {})
         if informations_premier is None:
             informations_premier = informations_reseau
@@ -1075,6 +1138,64 @@ def nom_modele(modele):
     return MODELES_CONNUS.get(modele, modele)
 
 
+def empreinte_fichier(chemin):
+    """
+    Empreinte courte d'un fichier : les 8 premiers caracteres de son SHA-256 (lu par blocs de 1 Mo).
+
+    Parameters
+    ----------
+    chemin : str
+        Le fichier.
+
+    Returns
+    -------
+    str
+        8 caracteres hexadecimaux ; "illisible" si le fichier ne peut pas etre lu (le journal ne doit rien casser).
+    """
+    calcul = hashlib.sha256()
+    try:
+        with open(chemin, "rb") as fichier:
+            bloc = fichier.read(1024 * 1024)
+            while len(bloc) > 0:
+                calcul.update(bloc)
+                bloc = fichier.read(1024 * 1024)
+    except OSError:
+        return "illisible"
+    return calcul.hexdigest()[:8]
+
+
+def lister_artefacts_lus(disponibles):
+    """
+    Liste les fichiers d'artefacts lus pour les modeles disponibles, avec l'empreinte courte de chacun.
+
+    Parameters
+    ----------
+    disponibles : dict
+        cle du modele -> description (cles "chemin" et, pour un ensemble de reseaux, "chemins").
+
+    Returns
+    -------
+    list de dict
+        Un dict par fichier : "modele", "fichier" (chemin lisible, relatif au depot) et "sha256_8".
+    """
+    artefacts = []
+    for modele in disponibles:
+        chemins = disponibles[modele].get("chemins")  # un fichier par graine pour un ensemble de reseaux
+        if chemins is None:
+            chemins = [disponibles[modele]["chemin"]]
+        for chemin in chemins:
+            ligne = {}
+            ligne["modele"] = modele
+            ligne["fichier"] = chemin_lisible(chemin)
+            if disponibles[modele].get("en_memoire", False):
+                # modele entraine en memoire : le fichier (absent ou perime) n'a pas servi, son empreinte mentirait
+                ligne["sha256_8"] = "entraîné en mémoire"
+            else:
+                ligne["sha256_8"] = empreinte_fichier(chemin)
+            artefacts.append(ligne)
+    return artefacts
+
+
 def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=True, sauvegarder=True):
     """
     Prepare tout ce qu'il faut pour predire en direct sur un sous-jeu : preparation apprise sur le train + modeles.
@@ -1105,7 +1226,8 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
           "longueur_fenetre") ;
         - "indisponibles" : dict cle -> raison (ex. fichier de poids absent) ;
         - "messages" : list de str (ex. un modele a arbres entraine a l'instant) ;
-        - "duree_chargement_s" : float.
+        - "duree_chargement_s" : float ;
+        - "duree_empreintes_s" : float, temps du calcul des empreintes SHA-256 du journal (hors duree_chargement_s).
     """
     verifier_sous_jeu(sous_jeu)
     if modeles is None:
@@ -1129,6 +1251,7 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
                 entree["famille"] = "arbres"
                 entree["objet"] = artefact["modele"]
                 entree["chemin"] = artefact["chemin"]
+                entree["en_memoire"] = artefact["en_memoire"]  # vrai : entraine ici, le fichier n'a pas servi
                 entree["date"] = artefact["date_entrainement"]
                 entree["description"] = artefact["description_modele"]
                 entree["nb_lignes_train"] = artefact["nb_lignes_train"]
@@ -1173,11 +1296,16 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     inference["indisponibles"] = indisponibles
     inference["messages"] = messages
     inference["duree_chargement_s"] = float(time.perf_counter() - debut)
-    # trace du chargement (src/journal.py) : quels modeles sont prets, lesquels manquent et pourquoi
+    # trace du chargement (src/journal.py) : quels modeles sont prets, lesquels manquent et pourquoi, et quels
+    # fichiers ont ete lus (empreinte courte : prouve quelle version des poids a servi la prediction)
+    debut_empreintes = time.perf_counter()
+    artefacts_lus = lister_artefacts_lus(disponibles)
+    inference["duree_empreintes_s"] = float(time.perf_counter() - debut_empreintes)
     journal.enregistrer("chargement_modeles", {
         "sous_jeu": sous_jeu,
         "modeles_charges": list(disponibles.keys()),
         "modeles_indisponibles": indisponibles,
+        "fichiers_artefacts": artefacts_lus,
         "duree_ms": round(1000.0 * inference["duree_chargement_s"], 1),
     })
     return inference
@@ -1354,7 +1482,10 @@ def convertir_en_reel(valeur, numero_ligne, colonne):
     try:
         nombre = float(valeur)
     except ValueError:
-        raise ErreurFichierMesures(f"Ligne {numero_ligne}, colonne {colonne} : {valeur!r} n'est pas un nombre.")
+        message = f"Ligne {numero_ligne}, colonne {colonne} : {valeur!r} n'est pas un nombre"
+        if "," in valeur:  # CSV d'un Excel francais : 0,0023 au lieu de 0.0023
+            message = message + " (séparateur décimal : utiliser le point)"
+        raise ErreurFichierMesures(message + ".")
     if not np.isfinite(nombre):
         raise ErreurFichierMesures(f"Ligne {numero_ligne}, colonne {colonne} : valeur non finie ({valeur!r}).")
     return nombre
@@ -1377,13 +1508,55 @@ def plages_entrainement(sous_jeu):
     if sous_jeu not in _PLAGES_ENTRAINEMENT:
         train = charger_sous_jeu(sous_jeu, "train")
         plages = {}
+        constantes = {}
         for colonne in COLONNES_PLAGE:
             minimum = float(train[colonne].min())
             maximum = float(train[colonne].max())
-            if maximum > minimum:  # constante : rien a verifier
+            if maximum > minimum:
                 plages[colonne] = (minimum, maximum)
+            else:  # constante : pas de plage, mais on garde sa valeur pour reperer une valeur aberrante
+                constantes[colonne] = minimum
         _PLAGES_ENTRAINEMENT[sous_jeu] = plages
+        _CONSTANTES_ENTRAINEMENT[sous_jeu] = constantes
     return _PLAGES_ENTRAINEMENT[sous_jeu]
+
+
+def colonnes_constantes(sous_jeu):
+    """
+    Valeur des colonnes constantes sur le train brut du sous-jeu (reglages et capteurs que les modeles n'utilisent pas).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        colonne -> valeur constante (ex. sensor_1 -> 518.67 sur FD001).
+    """
+    plages_entrainement(sous_jeu)  # remplit aussi le cache des constantes
+    return _CONSTANTES_ENTRAINEMENT[sous_jeu]
+
+
+def ecart_constante_inhabituel(valeur, constante):
+    """
+    Dit si une valeur s'eloigne beaucoup de la constante observee a l'entrainement pour cette colonne.
+
+    Parameters
+    ----------
+    valeur : float
+        La mesure lue.
+    constante : float
+        La valeur constante du train.
+
+    Returns
+    -------
+    bool
+        Vrai si l'ecart depasse SEUIL_ECART_CONSTANTE * max(|constante|, 1).
+    """
+    echelle = max(abs(constante), 1.0)  # plancher de 1 : une constante proche de 0 ne rend pas le test trop strict
+    return abs(valeur - constante) > SEUIL_ECART_CONSTANTE * echelle
 
 
 def verifier_plage(valeur, numero_ligne, colonne, sous_jeu, plages):
@@ -1422,6 +1595,64 @@ def verifier_plage(valeur, numero_ligne, colonne, sous_jeu, plages):
     raise ErreurFichierMesures(message)
 
 
+def ligne_numerique(cases):
+    """
+    Dit si toutes les cases d'une ligne lue sont des nombres (c'est alors une ligne de mesures, pas un en-tete).
+
+    Parameters
+    ----------
+    cases : list de str
+        Les cases de la ligne.
+
+    Returns
+    -------
+    bool
+        Vrai si chaque case se convertit en nombre.
+    """
+    for case in cases:
+        try:
+            float(case.strip().strip('"'))
+        except ValueError:
+            return False
+    return True
+
+
+def verifier_regimes(mesures, sous_jeu):
+    """
+    Refuse un fichier a un seul regime de vol quand le sous-jeu selectionne en a six (FD002, FD004).
+
+    Un moteur de FD001 ou FD003 reste a un regime : op_setting_1 varie de 0,01 environ sur tout le moteur. Un
+    moteur de FD002 ou FD004 passe sans cesse d'un regime a l'autre (op_setting_1 entre 0 et 42). Sans cette
+    regle, un fichier de FD001 passait la verification de plage de FD002 (son regime unique est l'un des six).
+    Limite : sous NB_MIN_CYCLES_SIX_REGIMES cycles, un vrai moteur de FD002 peut n'avoir encore vu qu'un regime,
+    donc le controle ne s'applique pas (un fichier court d'un autre sous-jeu n'est alors pas repere).
+
+    Parameters
+    ----------
+    mesures : pandas.DataFrame
+        Les mesures lues (colonnes de COLUMNS).
+    sous_jeu : str ou None
+        Le sous-jeu selectionne ; None : pas de controle.
+
+    Raises
+    ------
+    ErreurFichierMesures
+        Si le sous-jeu a six regimes et que le fichier n'en montre qu'un.
+    """
+    if sous_jeu not in SOUS_JEUX_SIX_REGIMES or len(mesures) < NB_MIN_CYCLES_SIX_REGIMES:
+        return
+    minimum = float(mesures["op_setting_1"].min())
+    maximum = float(mesures["op_setting_1"].max())
+    if maximum - minimum >= ETENDUE_MIN_SIX_REGIMES:
+        return
+    raise ErreurFichierMesures(
+        f"Les réglages de vol de ce fichier restent dans un seul régime (op_setting_1 entre {minimum:g} et "
+        f"{maximum:g} sur {len(mesures)} cycles), alors qu'un moteur de {sous_jeu} passe par six régimes "
+        f"(op_setting_1 de 0 à 42). Ce fichier ressemble à un sous-jeu à un seul régime (FD001 ou FD003) : "
+        f"changer le sous-jeu sélectionné."
+    )
+
+
 def lire_fichier_mesures(contenu, sous_jeu=None):
     """
     Lit et valide un fichier de mesures d'UN moteur, au format C-MAPSS brut ou CSV.
@@ -1445,6 +1676,8 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
     -------
     pandas.DataFrame
         Les mesures, colonnes dans l'ordre de COLUMNS, unit_number et time_cycles entiers, index 0..n-1.
+        `mesures.attrs["avertissements"]` : liste de textes (vide s'il n'y en a pas), un par colonne constante
+        a l'entrainement dont une valeur est tres eloignee (non refusee : les modeles ne lisent pas ces colonnes).
 
     Raises
     ------
@@ -1453,8 +1686,11 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
     """
     texte = decoder_contenu(contenu)
     plages = {}  # vide : pas de controle de plage
+    constantes = {}  # vide : pas de controle des colonnes constantes
     if sous_jeu is not None:
         plages = plages_entrainement(sous_jeu)
+        constantes = colonnes_constantes(sous_jeu)
+    inhabituelles = {}  # colonne constante -> [premiere ligne fautive, valeur, nombre de lignes fautives]
 
     # lignes non vides (les fichiers NASA finissent souvent par des espaces et une ligne vide)
     lignes = []
@@ -1469,7 +1705,7 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
         raise ErreurFichierMesures("Le fichier est vide.")
 
     # format : CSV avec en-tete si la premiere ligne contient le nom de la premiere colonne
-    avec_en_tete = COLUMNS[0] in lignes[0]
+    avec_en_tete = COLUMNS[0] in lignes[0].lower()  # sans tenir compte de la casse (UNIT_NUMBER, Unit_Number...)
     separateur = None  # None : espaces de largeur variable (format C-MAPSS brut)
     noms = list(COLUMNS)
     lignes_donnees = lignes
@@ -1480,7 +1716,7 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
             separateur = ";"
         noms = []
         for nom in lignes[0].split(separateur):
-            noms.append(nom.strip().strip('"'))
+            noms.append(nom.strip().strip('"').lower())  # noms normalises en minuscules
         inconnus = []
         for nom in noms:
             if nom not in COLUMNS:
@@ -1513,11 +1749,25 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
         else:
             cases = lignes_donnees[position].split(separateur)
         if len(cases) != len(noms):
-            raise ErreurFichierMesures(f"Ligne {numero} : {len(cases)} valeurs au lieu de {len(noms)}.")
+            message = f"Ligne {numero} : {len(cases)} valeurs au lieu de {len(noms)}."
+            if position == 0 and not avec_en_tete and len(cases) == 1 and (";" in cases[0] or "," in cases[0]):
+                # une seule case contenant ; ou , : fichier CSV (souvent Excel francais) sans ligne d'en-tete
+                message = (message + " Séparateur ';' ou ',' sans en-tête : ajouter la ligne d'en-tête "
+                           "unit_number;time_cycles;... ou séparer les valeurs par des espaces ; "
+                           "séparateur décimal : utiliser le point.")
+            elif position == 0 and not avec_en_tete and not ligne_numerique(cases):
+                # premiere ligne sans nombre et sans nom de colonne connu : c'est probablement un en-tete mal ecrit
+                message = (message + " En-tête non reconnu : noms attendus " + ", ".join(COLUMNS[:6]) + "... "
+                           "(les 26 noms de src/preprocessing.COLUMNS).")
+            raise ErreurFichierMesures(message)
         ligne_valeurs = []
         for indice in range(len(cases)):
             valeur = convertir_en_reel(cases[indice].strip().strip('"'), numero, noms[indice])
             verifier_plage(valeur, numero, noms[indice], sous_jeu, plages)  # sans effet si plages est vide
+            if noms[indice] in constantes and ecart_constante_inhabituel(valeur, constantes[noms[indice]]):
+                if noms[indice] not in inhabituelles:
+                    inhabituelles[noms[indice]] = [numero, valeur, 0]
+                inhabituelles[noms[indice]][2] = inhabituelles[noms[indice]][2] + 1
             ligne_valeurs.append(valeur)
         valeurs.append(ligne_valeurs)
     mesures = pd.DataFrame(valeurs, columns=noms)
@@ -1547,7 +1797,20 @@ def lire_fichier_mesures(contenu, sous_jeu=None):
 
     mesures["unit_number"] = mesures["unit_number"].astype(int)
     mesures["time_cycles"] = mesures["time_cycles"].astype(int)
-    return mesures.reset_index(drop=True)
+    mesures = mesures.reset_index(drop=True)
+
+    # avertissements (rien n'est refuse : les modeles n'utilisent pas ces colonnes) : un message par colonne
+    avertissements = []
+    for colonne in inhabituelles:
+        ligne_fautive, valeur_fautive, nombre = inhabituelles[colonne]
+        avertissements.append(
+            f"colonne {colonne} ignorée par les modèles, valeur inhabituelle : {valeur_fautive:g} à la ligne "
+            f"{ligne_fautive} ({nombre} ligne(s) concernée(s) ; valeur constante à l'entraînement de {sous_jeu} : "
+            f"{constantes[colonne]:g}). La prédiction n'est pas modifiée."
+        )
+    verifier_regimes(mesures, sous_jeu)  # un fichier a un seul regime n'est pas un moteur de FD002/FD004
+    mesures.attrs["avertissements"] = avertissements  # lu par l'application : mesures.attrs.get("avertissements", [])
+    return mesures
 
 
 # ---------------------------------------------------------------------------------------------------

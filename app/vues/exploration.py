@@ -55,6 +55,13 @@ commun.restaurer_choix("exploration_sous_jeu", sj.SOUS_JEUX)
 sous_jeu = st.selectbox("Sous-jeu", sj.SOUS_JEUX, key="exploration_sous_jeu", format_func=dd.description_sous_jeu)
 commun.memoriser_choix("exploration_sous_jeu")
 
+# statut de chaque element montre : les mesures sont celles de la NASA, la preparation est recalculee a l'ouverture
+commun.ligne_statut([
+    ("mesures des capteurs", commun.STATUT_TIERS, f"NASA C-MAPSS, `data/train_{sous_jeu}.txt`"),
+    ("préparation (normalisation, lissage, RUL plafonnée, capteurs retirés)", commun.STATUT_REEL,
+     "calculée à l'ouverture par `src.sous_jeux.preparer_sous_jeu`"),
+])
+
 donnees = donnees_exploration(sous_jeu)
 
 # choix du moteur d'entrainement et du capteur (les capteurs retires n'existent plus apres la preparation)

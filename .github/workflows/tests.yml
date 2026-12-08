@@ -1,6 +1,7 @@
 # Intégration continue : rejoue sur une machine neuve (Linux, fournie par GitHub) ce qu'un nouveau venu ferait
-# après un clone : installer les versions figées, lancer les tests, régénérer les arbres de FD001, puis rejouer le
-# modèle retenu (ensemble de 5 LSTM, poids versionnés dans models/04h/).
+# après un clone : installer les versions figées, publier les prédictions des réseaux depuis les poids versionnés,
+# lancer les tests, régénérer les arbres de FD001, puis rejouer le modèle retenu (ensemble de 5 LSTM, poids versionnés
+# dans models/04h/).
 # Aucun modèle à arbres ni fichier de sorties n'est versionné : les tests qui en dépendent se sautent, ils n'échouent pas.
 name: tests
 
@@ -24,8 +25,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+      # Publication des prédictions des réseaux (LSTM, LSTM seul, CNN 1D de FD001 à FD004) depuis les poids versionnés
+      # (models/04h/) : aucun entraînement, environ une minute sur le Mac de l'équipe (mesure sur machine chargée, non
+      # représentative). Sans elle, les tests « direct = précalculé » des réseaux (12, dans tests/test_anti_triche.py) se
+      # sautent sur un clone neuf (pas de sorties/). Le script s'arrête si un RMSE de test s'écarte de 1e-4 du calcul de
+      # nuit. NON VÉRIFIÉ sous Linux pour les 12 réseaux : le job rejeu-fd001 ne rejoue le LSTM de FD001 qu'à l'arrondi près
+      # (0,005), pas à 1e-4. L'étape ne fait donc pas échouer le job (continue-on-error), à retirer après un premier run
+      # où elle passe. Risque non couvert : si elle passe mais que « direct = précalculé » dépasse sa tolérance sous
+      # Linux, l'étape pytest ci-dessous devient rouge ; au premier run rouge sur test_direct_egal_precalcule, rendre la
+      # tolérance explicite ou isoler ces tests. Les modèles à arbres restent absents : leurs tests se sautent toujours.
+      - name: Publier les prédictions des réseaux (poids versionnés, sans réentraînement)
+        continue-on-error: true
+        run: python scripts/publier_reseaux_04h.py
       - name: Lancer les tests
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
 
   # 2. Le rejeu sur une autre machine que celles de l'équipe (Linux x86_64) :
   #    - les arbres de FD001 : le script s'arrête en erreur sur une RÉGRESSION. XGBoost est contrôlé contre la référence de sa

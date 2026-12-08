@@ -16,8 +16,16 @@ sous-jeu (FD001 a FD004) :
    par l'inference en direct (`src.inference.predire_au_cycle`) ; couverture et largeur moyenne sur le test.
    C'est une dispersion non calibree : aucune demi-largeur n'est apprise.
 
-Sorties VERSIONNEES (donnees brutes de la mesure) : docs/resultats/intervalles/intervalles_<SOUS_JEU>.json et
-docs/resultats/intervalles/README.md (tableau lisible genere). src/inference.py relit les demi-largeurs de ces JSON.
+Sorties VERSIONNEES (donnees brutes de la mesure) : docs/resultats/intervalles/intervalles_<SOUS_JEU>.json,
+docs/resultats/intervalles/intervalles_<SOUS_JEU>__<modele>_brut.csv (UNE LIGNE PAR MOTEUR DE TEST : vraie RUL, prediction,
+borne basse, borne haute, dedans ; on recalcule a la main chaque couverture du JSON) et docs/resultats/intervalles/README.md
+(tableau lisible genere). src/inference.py relit les demi-largeurs de ces JSON.
+
+Couverture STRATIFIEE selon la vraie RUL du moteur test (<= 125 et > 125, le plafond de la cible d'entrainement), avec
+l'effectif de chaque strate. C'est une MESURE descriptive sur le test, une fois, apres que tout est fige : RIEN n'est regle
+d'apres elle (aucune demi-largeur, tranche ou niveau n'est modifie). Hypothese a tester par cette mesure, non etablie : la
+sous-couverture vient surtout des moteurs dont la vraie RUL depasse 125, au-dela de ce que des modeles entraines sur une RUL
+plafonnee a 125 predisent presque jamais.
 
 Prerequis : models/ et sorties/ (python scripts/preparer_demo.py), car la mesure sur le test relit les predictions
 precalculees des arbres et les poids des reseaux.
@@ -26,9 +34,11 @@ Exemples, depuis la racine du depot :
 
     python scripts/calibrer_intervalles.py                        # les quatre sous-jeux
     python scripts/calibrer_intervalles.py --sous-jeux FD001      # un seul sous-jeu
+    python scripts/calibrer_intervalles.py --dossier-sortie /tmp/essai   # ecrit ailleurs que dans docs/ (verification)
 """
 
 import argparse
+import csv
 import datetime
 import json
 import os
@@ -109,6 +119,61 @@ def calibrer_modele(X, y, groups, config):
     return fiche
 
 
+COLONNES_BRUT = ["moteur", "rul_vraie", "rul_predite", "borne_basse", "borne_haute", "dedans"]
+
+
+def fabriquer_lignes_brutes(moteurs, vrais, predites, bas, haut):
+    """
+    Assemble les lignes du CSV brut : une par moteur de test, avec le verdict « dedans » (bornes comprises).
+
+    Parameters
+    ----------
+    moteurs : array-like de int
+        Les numeros de moteurs.
+    vrais, predites, bas, haut : array-like de float
+        La vraie RUL, la RUL predite, les bornes basse et haute de l'intervalle de chaque moteur.
+
+    Returns
+    -------
+    list de dict
+        Cles de COLONNES_BRUT ; "dedans" vaut 1 si la vraie RUL est entre les bornes (comprises), 0 sinon.
+    """
+    lignes = []
+    for position in range(len(moteurs)):
+        ligne = {}
+        ligne["moteur"] = int(moteurs[position])
+        ligne["rul_vraie"] = float(vrais[position])
+        ligne["rul_predite"] = float(predites[position])
+        ligne["borne_basse"] = float(bas[position])
+        ligne["borne_haute"] = float(haut[position])
+        ligne["dedans"] = 0
+        if ligne["borne_basse"] <= ligne["rul_vraie"] <= ligne["borne_haute"]:
+            ligne["dedans"] = 1
+        lignes.append(ligne)
+    return lignes
+
+
+def ecrire_csv_brut(lignes, chemin):
+    """
+    Ecrit le CSV brut d'un (sous-jeu, modele) : une ligne par moteur de test.
+
+    Parameters
+    ----------
+    lignes : list de dict
+        Les lignes (cles de COLONNES_BRUT).
+    chemin : str
+        Le fichier .csv a ecrire.
+    """
+    with open(chemin, "w", newline="", encoding="utf-8") as fichier:
+        ecrivain = csv.writer(fichier)
+        ecrivain.writerow(COLONNES_BRUT)
+        for ligne in lignes:
+            valeurs = []
+            for colonne in COLONNES_BRUT:
+                valeurs.append(ligne[colonne])
+            ecrivain.writerow(valeurs)
+
+
 def mesurer_sur_le_test(sous_jeu, modele, demi_largeurs):
     """
     Mesure, sur le test officiel, la couverture de l'intervalle d'un modele a arbres dont les demi-largeurs sont figees.
@@ -128,7 +193,9 @@ def mesurer_sur_le_test(sous_jeu, modele, demi_largeurs):
     Returns
     -------
     dict
-        "couverture_test", "largeur_moyenne_test" (cycles), "nb_moteurs_test", "nb_moteurs_rul_au_dessus_plafond".
+        "couverture_test", "largeur_moyenne_test" (cycles), "nb_moteurs_test", "nb_moteurs_rul_au_dessus_plafond",
+        "couverture_par_strate" (selon la vraie RUL : <= 125 et > 125, avec l'effectif de chaque strate) et "lignes_brutes"
+        (une ligne par moteur test, pour le CSV brut). Mesure descriptive : rien n'est regle d'apres elle.
     """
     tableau, _ = lire_predictions(sous_jeu, modele)
     derniers = extraire_dernier_cycle(tableau)  # une ligne par moteur test : son dernier cycle observe
@@ -139,12 +206,16 @@ def mesurer_sur_le_test(sous_jeu, modele, demi_largeurs):
         bas.append(borne_basse)
         haut.append(borne_haute)
     vrais = derniers["rul_vraie"].to_numpy(dtype=float)
+    moteurs = derniers["unit_number"].to_numpy(dtype=int)
+    predites = derniers["rul_predite"].to_numpy(dtype=float)
 
     mesure = {}
     mesure["couverture_test"] = intervalle.couverture(vrais, bas, haut)
     mesure["largeur_moyenne_test"] = float(np.mean(np.asarray(haut) - np.asarray(bas)))
     mesure["nb_moteurs_test"] = int(len(derniers))
     mesure["nb_moteurs_rul_au_dessus_plafond"] = int(np.sum(vrais > PLAFOND_RUL))
+    mesure["couverture_par_strate"] = intervalle.couverture_par_strate(vrais, bas, haut, PLAFOND_RUL)
+    mesure["lignes_brutes"] = fabriquer_lignes_brutes(moteurs, vrais, predites, bas, haut)
     return mesure
 
 
@@ -163,14 +234,17 @@ def mesurer_enveloppe_lstm(sous_jeu):
     Returns
     -------
     dict ou None
-        "nature", "graines", "couverture_test", "largeur_moyenne_test", "nb_moteurs_test" ; None si les poids
+        "nature", "graines", "couverture_test", "largeur_moyenne_test", "nb_moteurs_test", "couverture_par_strate",
+        "lignes_brutes" (voir `mesurer_sur_le_test`) ; None si les poids
         des reseaux sont absents (avertissement affiche).
     """
     inference = inf.charger_modeles(sous_jeu, modeles=["lstm"], entrainer_si_absent=False, sauvegarder=False)
     if "lstm" not in inference["modeles"]:
         print(f"  Enveloppe LSTM ignoree : {inference['indisponibles'].get('lstm')}")
         return None
+    moteurs = []
     vrais = []
+    predites = []
     bas = []
     haut = []
     for moteur in inf.lister_moteurs_test(sous_jeu):
@@ -181,6 +255,8 @@ def mesurer_enveloppe_lstm(sous_jeu):
         bas.append(borne["bas"])
         haut.append(borne["haut"])
         vrais.append(donnees["rul_finale"])  # vraie RUL au dernier cycle observe
+        moteurs.append(int(moteur))
+        predites.append(resultat["predictions"]["lstm"])
 
     mesure = {}
     mesure["nature"] = "dispersion des reseaux de l'ensemble, non calibree"
@@ -188,6 +264,8 @@ def mesurer_enveloppe_lstm(sous_jeu):
     mesure["couverture_test"] = intervalle.couverture(vrais, bas, haut)
     mesure["largeur_moyenne_test"] = float(np.mean(np.asarray(haut) - np.asarray(bas)))
     mesure["nb_moteurs_test"] = int(len(vrais))
+    mesure["couverture_par_strate"] = intervalle.couverture_par_strate(vrais, bas, haut, PLAFOND_RUL)
+    mesure["lignes_brutes"] = fabriquer_lignes_brutes(moteurs, vrais, predites, bas, haut)
     return mesure
 
 
@@ -221,8 +299,9 @@ def calibrer_sous_jeu(sous_jeu):
 
     Returns
     -------
-    dict
-        Le contenu du fichier intervalles_<SOUS_JEU>.json.
+    tuple (dict, dict)
+        Le contenu du fichier intervalles_<SOUS_JEU>.json, et pour chaque modele (arbres et "lstm") ses lignes brutes
+        (une par moteur de test) pour le CSV brut.
     """
     contexte = inf.preparer_contexte(sous_jeu)  # preparation apprise sur le train du sous-jeu
 
@@ -238,9 +317,11 @@ def calibrer_sous_jeu(sous_jeu):
 
     # etape 2 : demi-largeurs figees ; seulement MAINTENANT on regarde le test, pour mesurer
     nb_au_dessus_plafond = 0
+    lignes_brutes = {}
     for modele in MODELES_CALIBRES:
         mesure = mesurer_sur_le_test(sous_jeu, modele, modeles[modele]["demi_largeurs"])
         nb_au_dessus_plafond = mesure.pop("nb_moteurs_rul_au_dessus_plafond")
+        lignes_brutes[modele] = mesure.pop("lignes_brutes")  # vont dans le CSV brut, pas dans le JSON
         modeles[modele].update(mesure)
         print(f"  {sous_jeu} {modele} : couverture test {100 * mesure['couverture_test']:.1f} %, "
               f"largeur moyenne {mesure['largeur_moyenne_test']:.1f} cycles")
@@ -262,10 +343,11 @@ def calibrer_sous_jeu(sous_jeu):
     fichier["modeles"] = modeles
     enveloppe = mesurer_enveloppe_lstm(sous_jeu)
     if enveloppe is not None:
+        lignes_brutes["lstm"] = enveloppe.pop("lignes_brutes")
         fichier["lstm"] = enveloppe
         print(f"  {sous_jeu} lstm (enveloppe des reseaux) : couverture test {100 * enveloppe['couverture_test']:.1f} %, "
               f"largeur moyenne {enveloppe['largeur_moyenne_test']:.1f} cycles")
-    return fichier
+    return fichier, lignes_brutes
 
 
 def pourcentage(valeur):
@@ -304,7 +386,31 @@ def virgule(valeur, decimales):
     return f"{valeur:.{decimales}f}".replace(".", ",")
 
 
-def ecrire_readme(fichiers, duree_s):
+def texte_strate(strates, nom):
+    """
+    Ecrit la couverture d'une strate avec son effectif (« 95 % (n = 87) »), ou « non mesurée » / « strate vide ».
+
+    Parameters
+    ----------
+    strates : dict ou None
+        Le "couverture_par_strate" d'un modele (None : fichier anterieur a cette mesure).
+    nom : str
+        "au_plus_plafond" ou "au_dessus_plafond".
+
+    Returns
+    -------
+    str
+        Le texte de la cellule.
+    """
+    if strates is None:
+        return "non mesurée"
+    fiche = strates[nom]
+    if fiche["couverture"] is None:
+        return "strate vide (n = 0)"
+    return f"{pourcentage(fiche['couverture'])} (n = {fiche['nb']})"
+
+
+def ecrire_readme(fichiers, duree_s, dossier_sortie=DOSSIER_SORTIE):
     """
     Ecrit docs/resultats/intervalles/README.md : le tableau lisible des mesures de tous les sous-jeux.
 
@@ -314,6 +420,8 @@ def ecrire_readme(fichiers, duree_s):
         sous-jeu -> contenu du fichier JSON (tous ceux du dossier, pas seulement ceux de l'execution courante).
     duree_s : float
         Duree de l'execution courante du script en secondes.
+    dossier_sortie : str, optionnel
+        Dossier ou ecrire le README (docs/resultats/intervalles/ par defaut).
 
     Returns
     -------
@@ -324,7 +432,8 @@ def ecrire_readme(fichiers, duree_s):
     lignes.append("# Intervalle autour de la RUL prédite : mesures")
     lignes.append("")
     lignes.append("Fichier GÉNÉRÉ par `python scripts/calibrer_intervalles.py` : ne pas le modifier à la main. "
-                  "Les données brutes sont les `intervalles_<SOUS_JEU>.json` de ce dossier. Méthode : docstring de "
+                  "Agrégats : `intervalles_<SOUS_JEU>.json` ; données brutes (une ligne par moteur de test) : "
+                  "`intervalles_<SOUS_JEU>__<modèle>_brut.csv`. Méthode : docstring de "
                   "`src/intervalle.py`.")
     lignes.append("")
     lignes.append("- **Arbres** (Random Forest, XGBoost, LightGBM) : intervalle empirique, à 90 % visé. Demi-largeur = erreur "
@@ -341,6 +450,14 @@ def ecrire_readme(fichiers, duree_s):
                   "la vraie RUL n'est pas plafonnée ; or les modèles à arbres sont entraînés sur une RUL plafonnée à 125 et ne "
                   "prédisent presque jamais au-delà. Le nombre de moteurs de test dont la vraie RUL dépasse 125 est donné "
                   "pour chaque sous-jeu. La méthode n'a pas été retouchée pour rapprocher la couverture de 90 %.")
+    lignes.append("- **Couverture selon la vraie RUL** : la couverture est aussi donnée séparément pour les moteurs dont la vraie RUL "
+                  "est ≤ 125 et pour ceux dont elle est > 125 (le plafond de la cible d'entraînement), avec l'effectif de chaque "
+                  "strate. C'est une **mesure sur le test, faite une fois quand tout est figé : rien n'est réglé d'après elle**. "
+                  "Hypothèse à tester, non établie : la sous-couverture vient surtout des moteurs dont la vraie RUL dépasse 125 ; "
+                  "les chiffres ci-dessous disent ce que la mesure montre, pas pourquoi. Avec peu de moteurs dans une strate, sa "
+                  "couverture est très incertaine (un moteur de plus ou de moins déplace la valeur de 1 / effectif).")
+    lignes.append("- **Données brutes** : `intervalles_<SOUS_JEU>__<modèle>_brut.csv`, une ligne par moteur de test "
+                  "(vraie RUL, prédiction, bornes, dedans).")
     lignes.append("- **Lecture des demi-largeurs** : la tranche « ≥ 100 » est plus étroite que celle de 60 à 100, parce que la "
                   "cible de validation y est plafonnée à 125 et que ces prédictions sont surtout des débuts de vie. L'erreur "
                   "citée (« 9 fois sur 10 inférieure à X cycles ») est mesurée contre la RUL plafonnée de la validation, "
@@ -380,8 +497,19 @@ def ecrire_readme(fichiers, duree_s):
             lignes.append(f"| {MODELES_CONNUS['lstm']}, enveloppe non calibrée | sans objet | sans objet | "
                           f"{pourcentage(fiche['couverture_test'])} | aucun | {virgule(fiche['largeur_moyenne_test'], 1)} cycles | "
                           f"{fiche['nb_moteurs_test']} |")
+        lignes.append("")
+        lignes.append("Couverture sur le test selon la vraie RUL du moteur (effectif de la strate entre parenthèses) :")
+        lignes.append("")
+        lignes.append("| Modèle | Vraie RUL ≤ 125 | Vraie RUL > 125 |")
+        lignes.append("|---|---|---|")
+        for modele in fichier["modeles"]:
+            lignes.append(f"| {MODELES_CONNUS[modele]} | {texte_strate(fichier['modeles'][modele].get('couverture_par_strate'), 'au_plus_plafond')} | "
+                          f"{texte_strate(fichier['modeles'][modele].get('couverture_par_strate'), 'au_dessus_plafond')} |")
+        if "lstm" in fichier:
+            lignes.append(f"| {MODELES_CONNUS['lstm']}, enveloppe non calibrée | {texte_strate(fichier['lstm'].get('couverture_par_strate'), 'au_plus_plafond')} | "
+                          f"{texte_strate(fichier['lstm'].get('couverture_par_strate'), 'au_dessus_plafond')} |")
     lignes.append("")
-    chemin = os.path.join(DOSSIER_SORTIE, "README.md")
+    chemin = os.path.join(dossier_sortie, "README.md")
     with open(chemin, "w", encoding="utf-8") as sortie:
         sortie.write("\n".join(lignes))
     return chemin
@@ -403,15 +531,20 @@ def main(argv=None):
     parseur = argparse.ArgumentParser(description="Calibre l'intervalle autour de la RUL predite et mesure sa couverture.")
     parseur.add_argument("--sous-jeux", nargs="+", default=list(SOUS_JEUX), choices=list(SOUS_JEUX),
                          help="sous-jeux a traiter (defaut : les quatre)")
+    parseur.add_argument("--dossier-sortie", default=DOSSIER_SORTIE,
+                         help="dossier des fichiers ecrits (defaut : docs/resultats/intervalles/) ; pour verifier sans toucher a docs/")
     arguments = parseur.parse_args(argv)
+    dossier_sortie = os.path.abspath(arguments.dossier_sortie)
 
     debut = time.perf_counter()
-    os.makedirs(DOSSIER_SORTIE, exist_ok=True)
+    os.makedirs(dossier_sortie, exist_ok=True)
     fichiers = {}
     for sous_jeu in arguments.sous_jeux:
         print(f"{sous_jeu} :")
-        fichiers[sous_jeu] = calibrer_sous_jeu(sous_jeu)
-        chemin = os.path.join(DOSSIER_SORTIE, f"intervalles_{sous_jeu}.json")
+        fichiers[sous_jeu], lignes_brutes = calibrer_sous_jeu(sous_jeu)
+        for modele in lignes_brutes:
+            ecrire_csv_brut(lignes_brutes[modele], os.path.join(dossier_sortie, f"intervalles_{sous_jeu}__{modele}_brut.csv"))
+        chemin = os.path.join(dossier_sortie, f"intervalles_{sous_jeu}.json")
         with open(chemin, "w", encoding="utf-8") as sortie:
             json.dump(fichiers[sous_jeu], sortie, indent=2, ensure_ascii=False)
             sortie.write("\n")
@@ -421,11 +554,11 @@ def main(argv=None):
     # le README reflete TOUS les JSON du dossier (un lancement partiel ne fait pas disparaitre les autres sous-jeux)
     tous = {}
     for sous_jeu in SOUS_JEUX:
-        chemin = os.path.join(DOSSIER_SORTIE, f"intervalles_{sous_jeu}.json")
+        chemin = os.path.join(dossier_sortie, f"intervalles_{sous_jeu}.json")
         if os.path.exists(chemin):
             with open(chemin, "r", encoding="utf-8") as entree:
                 tous[sous_jeu] = json.load(entree)
-    chemin_readme = ecrire_readme(tous, duree)
+    chemin_readme = ecrire_readme(tous, duree, dossier_sortie)
     print(f"Ecrit : {chemin_readme}")
     print(f"\nDuree totale : {duree:.1f} s")
 

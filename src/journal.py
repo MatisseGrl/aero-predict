@@ -36,7 +36,7 @@ NOM_BOITE_GMAO = "alertes_gmao.jsonl"
 
 # les types d'evenements et leurs champs obligatoires (en plus de "horodatage" et "type")
 CHAMPS_OBLIGATOIRES = {
-    "chargement_modeles": ["sous_jeu", "modeles_charges", "modeles_indisponibles", "duree_ms"],
+    "chargement_modeles": ["sous_jeu", "modeles_charges", "modeles_indisponibles", "fichiers_artefacts", "duree_ms"],
     "prediction": ["sous_jeu", "moteur", "cycle", "modele", "rul_predite", "temps_modele_ms",
                    "temps_preparation_ms"],
     "alerte": ["sous_jeu", "moteur", "cycle", "modele", "rul_predite", "seuil", "statut"],

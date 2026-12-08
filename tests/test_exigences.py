@@ -557,6 +557,51 @@ def test_toute_fonction_et_classe_a_une_docstring():
     assert manquantes == [], "sans docstring : " + ", ".join(manquantes)
 
 
+# types de noeuds ast qui sont du code condense (convention AGENTS.md, regle 3 : boucles explicites, pas de one-liners)
+NOEUDS_CONDENSES = {
+    ast.ListComp: "comprehension de liste",
+    ast.DictComp: "comprehension de dictionnaire",
+    ast.SetComp: "comprehension d'ensemble",
+    ast.GeneratorExp: "expression generatrice",
+    ast.IfExp: "expression conditionnelle sur une ligne (x if c else y)",
+}
+
+
+def lister_code_condense(chemins):
+    """
+    Cherche, par analyse syntaxique, le code condense interdit par la convention du depot (AGENTS.md, regle 3).
+
+    Parameters
+    ----------
+    chemins : list de str
+        Les fichiers Python a analyser.
+
+    Returns
+    -------
+    list de str
+        Une entree "fichier:ligne type" par occurrence, fichier relatif a la racine du depot.
+    """
+    trouves = []  # on part d'une liste vide
+    for chemin in chemins:
+        with open(chemin, encoding="utf-8") as fichier:
+            arbre = ast.parse(fichier.read())
+        for noeud in ast.walk(arbre):  # ast.walk parcourt tous les noeuds, y compris ceux imbriques
+            for type_noeud in NOEUDS_CONDENSES:
+                if isinstance(noeud, type_noeud):
+                    trouves.append(f"{os.path.relpath(chemin, RACINE_DEPOT)}:{noeud.lineno} {NOEUDS_CONDENSES[type_noeud]}")
+    trouves.sort()
+    return trouves
+
+
+def test_pas_de_code_condense_dans_src_app_scripts():
+    """
+    Convention de lisibilite (AGENTS.md, regle 3) : aucune comprehension, expression generatrice ni expression
+    conditionnelle sur une ligne dans src/, app/ et scripts/. tests/ n'est pas controle pour l'instant.
+    """
+    trouves = lister_code_condense(lister_fichiers_du_code())
+    assert trouves == [], "code condense (a ecrire en boucles explicites) : " + ", ".join(trouves)
+
+
 # ---------------------------------------------------------------------------------------------------
 # Coherence du CSV des exigences
 # ---------------------------------------------------------------------------------------------------

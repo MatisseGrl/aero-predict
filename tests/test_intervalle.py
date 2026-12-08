@@ -114,13 +114,18 @@ def lire_fichier_calibration(sous_jeu):
 
 def test_fichiers_versionnes_coherents():
     """
-    Pour chaque sous-jeu : niveau vise 0,9, 4 tranches de demi-largeurs positives qui couvrent TOUTES les lignes du
-    train (somme des effectifs = nombre de lignes), couvertures entre 0 et 1, couverture en validation >= 0,9.
+    Pour chaque sous-jeu : niveau vise archive = intervalle.NIVEAU_VISE, 4 tranches de demi-largeurs positives qui couvrent TOUTES les lignes du
+    train (somme des effectifs = nombre de lignes), couvertures entre 0 et 1, couverture en validation >= niveau vise.
     """
     for sous_jeu in SOUS_JEUX:
         fichier = lire_fichier_calibration(sous_jeu)
         assert fichier["sous_jeu"] == sous_jeu
-        assert fichier["niveau_vise"] == 0.9
+        # compare au niveau vise du CODE (intervalle.NIVEAU_VISE), pas a 0.9 ecrit en dur : si le niveau change sans
+        # recalibrer, les JSON versionnes portent encore l'ancien niveau et la page afficherait un niveau faux
+        assert fichier["niveau_vise"] == intervalle.NIVEAU_VISE, (
+            f"{sous_jeu} : niveau vise archive {fichier['niveau_vise']} != intervalle.NIVEAU_VISE {intervalle.NIVEAU_VISE} ; "
+            f"recalibrer avec : python scripts/calibrer_intervalles.py"
+        )
         assert fichier["bornes_tranches"] == [30.0, 60.0, 100.0]
         nb_lignes_train = len(charger_sous_jeu(sous_jeu, "train"))
         assert sorted(fichier["modeles"].keys()) == sorted(inf.MODELES_INTERVALLE_ARBRES)
@@ -141,6 +146,53 @@ def test_fichiers_versionnes_coherents():
         assert fichier["lstm"]["largeur_moyenne_test"] >= 0.0
         for cle in ["date", "commit", "versions"]:
             assert cle in fichier
+        # CSV bruts et couverture stratifiee (archives recentes) : relus et recalcules a la main
+        verifier_csv_bruts_et_strates(sous_jeu, fichier)
+
+
+def verifier_csv_bruts_et_strates(sous_jeu, fichier):
+    """
+    Pour chaque modele du JSON qui porte « couverture_par_strate », relit intervalles_<SOUS_JEU>__<modele>_brut.csv
+    et verifie : moyenne de « dedans » = couverture_test, effectif et couverture de chaque strate (<= 125 et > 125).
+    Un JSON sans cette mesure (archive anterieure) n'est pas verifie ici.
+    """
+    import csv
+    dossier = os.path.dirname(inf.chemin_calibration_intervalles(sous_jeu))
+    # tous les modeles du JSON : les arbres puis le LSTM
+    fiches = {}
+    for modele in fichier["modeles"]:
+        fiches[modele] = fichier["modeles"][modele]
+    fiches["lstm"] = fichier["lstm"]
+    for modele in fiches:
+        fiche = fiches[modele]
+        if fiche.get("couverture_par_strate") is None:
+            continue
+        chemin = os.path.join(dossier, f"intervalles_{sous_jeu}__{modele}_brut.csv")
+        assert os.path.exists(chemin), f"{chemin} absent : recalibrer avec : python scripts/calibrer_intervalles.py"
+        with open(chemin, "r", encoding="utf-8", newline="") as fichier_csv:
+            lignes = list(csv.DictReader(fichier_csv))
+        assert len(lignes) == fiche["nb_moteurs_test"], f"{sous_jeu}/{modele}"
+        # moyenne de « dedans » = couverture publiee
+        somme = 0
+        for ligne in lignes:
+            somme = somme + int(ligne["dedans"])
+        assert somme / len(lignes) == pytest.approx(fiche["couverture_test"], abs=1e-6), f"{sous_jeu}/{modele}"
+        # strates selon la vraie RUL : le bord 125 est dans la strate basse
+        effectifs = {"au_plus_plafond": 0, "au_dessus_plafond": 0}
+        dedans = {"au_plus_plafond": 0, "au_dessus_plafond": 0}
+        for ligne in lignes:
+            strate = "au_plus_plafond"
+            if float(ligne["rul_vraie"]) > 125.0:
+                strate = "au_dessus_plafond"
+            effectifs[strate] = effectifs[strate] + 1
+            dedans[strate] = dedans[strate] + int(ligne["dedans"])
+        for strate in effectifs:
+            publiee = fiche["couverture_par_strate"][strate]
+            assert publiee["nb"] == effectifs[strate], f"{sous_jeu}/{modele}/{strate}"
+            if effectifs[strate] == 0:
+                assert publiee["couverture"] is None
+            else:
+                assert publiee["couverture"] == pytest.approx(dedans[strate] / effectifs[strate], abs=1e-6), f"{sous_jeu}/{modele}/{strate}"
 
 
 def test_calibration_ne_recoit_aucune_donnee_de_test():
@@ -321,3 +373,51 @@ def test_la_page_affiche_l_intervalle_et_sa_couverture():
     assert entre, textes
     assert calibre, textes  # XGBoost est coche par defaut
     assert dispersion, textes  # le LSTM (5 reseaux) aussi
+
+
+# ---------------------------------------------------------------------------------------------------
+# Couverture stratifiee selon la vraie RUL et CSV brut par moteur
+# ---------------------------------------------------------------------------------------------------
+
+def test_couverture_par_strate_a_la_main():
+    """Vraies RUL 50, 100, 125, 130, 140 ; seules 50, 100 et 130 sont dans leur intervalle : <= 125 -> 2 / 3, > 125 -> 1 / 2."""
+    vrais = [50.0, 100.0, 125.0, 130.0, 140.0]
+    bas = [45.0, 95.0, 130.0, 128.0, 150.0]
+    haut = [55.0, 105.0, 135.0, 132.0, 160.0]
+    strates = intervalle.couverture_par_strate(vrais, bas, haut, 125.0)
+    assert strates["au_plus_plafond"]["nb"] == 3  # 125 compte dans « au plus 125 »
+    assert strates["au_plus_plafond"]["couverture"] == pytest.approx(2.0 / 3.0)
+    assert strates["au_dessus_plafond"]["nb"] == 2
+    assert strates["au_dessus_plafond"]["couverture"] == pytest.approx(0.5)
+    # strate vide : couverture inconnue (None), pas 0 %
+    vide = intervalle.couverture_par_strate([10.0], [5.0], [15.0], 125.0)
+    assert vide["au_dessus_plafond"] == {"nb": 0, "couverture": None}
+
+
+def test_csv_brut_par_moteur_se_recalcule(tmp_path):
+    """Chaque ligne du CSV brut porte « dedans » = vraie RUL entre les bornes (comprises) ; la moyenne de « dedans » est la couverture."""
+    import csv
+    sys.path.insert(0, os.path.join(RACINE_DEPOT, "scripts"))
+    import calibrer_intervalles as ci
+    vrais = [10.0, 20.0, 30.0]
+    bas = [8.0, 25.0, 30.0]
+    haut = [12.0, 35.0, 32.0]
+    lignes = ci.fabriquer_lignes_brutes([1, 2, 3], vrais, [10.0, 30.0, 31.0], bas, haut)
+    verdicts = []
+    for ligne in lignes:
+        verdicts.append(ligne["dedans"])
+    assert verdicts == [1, 0, 1]  # borne comprise pour le moteur 3
+    chemin = str(tmp_path / "brut.csv")
+    ci.ecrire_csv_brut(lignes, chemin)
+    with open(chemin, "r", encoding="utf-8", newline="") as fichier:
+        relues = list(csv.DictReader(fichier))
+    assert list(relues[0].keys()) == ci.COLONNES_BRUT
+    somme = 0
+    for ligne in relues:
+        somme = somme + int(ligne["dedans"])
+    assert somme / len(relues) == pytest.approx(intervalle.couverture(vrais, bas, haut))
+    # texte de la cellule du README : effectif toujours donne
+    strates = intervalle.couverture_par_strate(vrais, bas, haut, 125.0)
+    assert ci.texte_strate(strates, "au_plus_plafond") == "67 % (n = 3)"
+    assert ci.texte_strate(strates, "au_dessus_plafond") == "strate vide (n = 0)"
+    assert ci.texte_strate(None, "au_plus_plafond") == "non mesurée"

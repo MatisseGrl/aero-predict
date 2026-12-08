@@ -90,7 +90,11 @@ def validation_et_protocole(sous_jeu, modele):
     """
     architecture = inf.type_reseau(modele)  # "lstm" ou "cnn1d" : nomme le fichier de confirmation du 04h
     confirmation = lire_json(sous_jeu, "confirmation_" + architecture)
-    cle = "cv_candidat" if confirmation["comparaison"]["retenu"] else "cv_reference"
+    # la confirmation garde deux jeux de resultats : le candidat s'il a ete retenu, la reference sinon
+    if confirmation["comparaison"]["retenu"]:
+        cle = "cv_candidat"
+    else:
+        cle = "cv_reference"
     rmse_neufs = []
     for graine in ["1000", "1001", "1002"]:
         rmse_neufs.append(confirmation[cle][graine]["rmse_cv_moyen"])

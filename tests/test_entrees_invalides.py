@@ -179,6 +179,261 @@ def test_sans_sous_jeu_pas_de_controle_de_plage():
     assert float(mesures["sensor_11"].iloc[0]) == 9e99
 
 
+def texte_depuis_tableau(tableau):
+    """
+    Ecrit un tableau de mesures (un moteur) au format C-MAPSS brut : une ligne par cycle, valeurs separees par des espaces.
+
+    Parameters
+    ----------
+    tableau : pandas.DataFrame
+        Les mesures d'un moteur (26 colonnes de src/preprocessing.COLUMNS).
+
+    Returns
+    -------
+    str
+        Le contenu du fichier.
+    """
+    lignes = []
+    for ligne in tableau.itertuples(index=False):
+        valeurs = []
+        for valeur in ligne:
+            valeurs.append(repr(float(valeur)))
+        lignes.append(" ".join(valeurs))
+    return "\n".join(lignes)
+
+
+def moteurs_de_test(sous_jeu):
+    """
+    Decoupe le jeu de test brut d'un sous-jeu en moteurs.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    list de pandas.DataFrame
+        Un tableau par moteur, dans l'ordre des numeros.
+    """
+    # jeu de test officiel lu pour MESURER seulement (EX-10) : aucun seuil ni aucune regle n'est reglee d'apres lui
+    test = charger_sous_jeu(sous_jeu, "test")
+    moteurs = []
+    for numero in sorted(test["unit_number"].unique()):
+        moteurs.append(test[test["unit_number"] == numero])
+    return moteurs
+
+
+def texte_csv(nb_cycles=3, entete=None, remplacer=None):
+    """
+    Ecrit les premiers cycles du moteur 1 de FD001 en CSV avec en-tete (virgules).
+
+    Parameters
+    ----------
+    nb_cycles : int, optionnel
+        Le nombre de cycles.
+    entete : list de str ou None, optionnel
+        Les noms de colonnes a ecrire (None : les 26 noms de src/preprocessing.COLUMNS).
+    remplacer : dict ou None, optionnel
+        indice de colonne -> texte a ecrire a sa place dans la derniere ligne (pour une virgule decimale).
+
+    Returns
+    -------
+    str
+        Le contenu du fichier.
+    """
+    cases_par_ligne = texte_moteur(nb_cycles=nb_cycles).split("\n")
+    if entete is None:
+        entete = list(inf.COLUMNS)
+    lignes = [",".join(entete)]
+    for position in range(len(cases_par_ligne)):
+        cases = cases_par_ligne[position].split()
+        if remplacer is not None and position == len(cases_par_ligne) - 1:
+            for indice in remplacer:
+                cases[indice] = remplacer[indice]
+        lignes.append(",".join(cases))
+    return "\n".join(lignes)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Messages de lecture : virgule decimale, en-tete en majuscules, en-tete non reconnu
+# ---------------------------------------------------------------------------------------------------
+
+def test_virgule_decimale_d_excel_francais_dit_quoi_faire():
+    """Un CSV d'Excel francais ("0,0023" entre guillemets, separateur ;) donne un message qui demande le point."""
+    ligne = texte_moteur(nb_cycles=1).split()
+    ligne[2] = '"0,0023"'  # op_setting_1 ecrit avec une virgule decimale
+    contenu = ";".join(inf.COLUMNS) + "\n" + ";".join(ligne)
+    with pytest.raises(inf.ErreurFichierMesures) as erreur:
+        inf.lire_fichier_mesures(contenu, "FD001")
+    message = str(erreur.value)
+    assert "Ligne 2, colonne op_setting_1" in message
+    assert "'0,0023' n'est pas un nombre" in message
+    assert "séparateur décimal : utiliser le point" in message
+
+
+def test_pas_de_conseil_de_virgule_sans_virgule():
+    """Une valeur non numerique SANS virgule n'ajoute pas le conseil sur le separateur decimal."""
+    ligne = texte_moteur(nb_cycles=1).split()
+    ligne[5] = "abc"
+    contenu = ";".join(inf.COLUMNS) + "\n" + ";".join(ligne)
+    with pytest.raises(inf.ErreurFichierMesures) as erreur:
+        inf.lire_fichier_mesures(contenu, "FD001")
+    assert "'abc' n'est pas un nombre" in str(erreur.value)
+    assert "séparateur décimal" not in str(erreur.value)
+
+
+def test_en_tete_en_majuscules_reconnu():
+    """Un en-tete ecrit en majuscules (UNIT_NUMBER, TIME_CYCLES...) est lu comme le meme en-tete en minuscules."""
+    majuscules = []
+    for nom in inf.COLUMNS:
+        majuscules.append(nom.upper())
+    mesures = inf.lire_fichier_mesures(texte_csv(nb_cycles=3, entete=majuscules), "FD001")
+    attendu = inf.lire_fichier_mesures(texte_moteur(nb_cycles=3), "FD001")
+    assert len(mesures) == 3
+    assert mesures.equals(attendu)
+
+
+def test_en_tete_non_reconnu_donne_les_noms_attendus():
+    """Une premiere ligne de mots qui n'est pas un en-tete connu dit quels noms de colonnes sont attendus."""
+    contenu = "numero moteur cycle reglage\n" + texte_moteur(nb_cycles=2)
+    with pytest.raises(inf.ErreurFichierMesures) as erreur:
+        inf.lire_fichier_mesures(contenu, "FD001")
+    message = str(erreur.value)
+    assert "Ligne 1 : 4 valeurs au lieu de 26" in message
+    assert "En-tête non reconnu : noms attendus unit_number, time_cycles, op_setting_1" in message
+
+
+def test_csv_excel_francais_sans_en_tete_dit_quoi_faire():
+    """Un CSV a ';' et virgules decimales SANS en-tete n'est pas pris pour un en-tete mal ecrit."""
+    contenu = "1;1;-0,0007;-0,0004;100;518,67\n"
+    with pytest.raises(inf.ErreurFichierMesures) as erreur:
+        inf.lire_fichier_mesures(contenu, "FD001")
+    message = str(erreur.value)
+    assert "Ligne 1 : 1 valeurs au lieu de 26" in message
+    assert "sans en-tête" in message
+    assert "séparateur décimal : utiliser le point" in message
+    assert "En-tête non reconnu" not in message
+
+
+def test_ligne_de_mesures_trop_courte_n_est_pas_un_en_tete():
+    """Une premiere ligne NUMERIQUE mais incomplete garde le message de comptage, sans parler d'en-tete."""
+    contenu = "1 1 0.5 0.5 100\n"
+    with pytest.raises(inf.ErreurFichierMesures) as erreur:
+        inf.lire_fichier_mesures(contenu, "FD001")
+    assert "5 valeurs au lieu de 26" in str(erreur.value)
+    assert "En-tête non reconnu" not in str(erreur.value)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Colonnes constantes a l'entrainement : avertissement, jamais de refus
+# ---------------------------------------------------------------------------------------------------
+
+def test_colonnes_constantes_memorisees():
+    """Sur FD001, les 7 colonnes constantes du train sont memorisees avec leur valeur ; FD002 n'en a aucune."""
+    constantes = inf.colonnes_constantes("FD001")
+    assert sorted(constantes) == ["op_setting_3", "sensor_1", "sensor_10", "sensor_16", "sensor_18", "sensor_19", "sensor_5"]
+    assert constantes["sensor_1"] == pytest.approx(518.67)
+    assert inf.colonnes_constantes("FD002") == {}
+    for colonne in constantes:  # une colonne constante n'a pas de plage
+        assert colonne not in inf.plages_entrainement("FD001")
+
+
+def test_colonne_constante_aberrante_avertit_sans_refuser():
+    """sensor_1 = 1e9 sur FD001 : le fichier est accepte, la prediction n'est pas touchee, un avertissement le dit."""
+    mesures = inf.lire_fichier_mesures(texte_moteur(nb_cycles=4, modifier={"sensor_1": 1e9}), "FD001")
+    assert len(mesures) == 4
+    assert float(mesures["sensor_1"].iloc[0]) == 1e9  # la valeur n'est pas modifiee
+    avertissements = mesures.attrs["avertissements"]
+    assert len(avertissements) == 1  # un seul message pour la colonne, pas un par ligne
+    assert "colonne sensor_1 ignorée par les modèles, valeur inhabituelle : 1e+09" in avertissements[0]
+    assert "ligne 1" in avertissements[0]
+    assert "4 ligne(s)" in avertissements[0]
+    assert "518.67" in avertissements[0]
+
+
+def test_plusieurs_colonnes_constantes_aberrantes_un_message_chacune():
+    """Deux colonnes constantes aberrantes donnent deux avertissements, un par colonne."""
+    mesures = inf.lire_fichier_mesures(texte_moteur(nb_cycles=2, modifier={"sensor_1": 1e9, "sensor_18": 5.0}), "FD001")
+    assert len(mesures.attrs["avertissements"]) == 2
+
+
+def test_fichier_normal_sans_avertissement_et_sans_sous_jeu():
+    """Un moteur normal n'a aucun avertissement ; sans sous-jeu, la liste existe et reste vide."""
+    assert inf.lire_fichier_mesures(texte_moteur(nb_cycles=3), "FD001").attrs["avertissements"] == []
+    assert inf.lire_fichier_mesures(texte_moteur(nb_cycles=3, modifier={"sensor_1": 1e9})).attrs["avertissements"] == []
+
+
+def test_aucun_faux_avertissement_ni_faux_rejet_sur_les_707_moteurs_de_test():
+    """
+    Les 707 moteurs de test des 4 sous-jeux (100 + 259 + 100 + 248) passent sous leur propre sous-jeu, sans avertissement.
+
+    Le jeu de test sert ici a MESURER seulement (EX-10) : le seuil des avertissements (SEUIL_ECART_CONSTANTE) et
+    celui du controle des regimes (NB_MIN_CYCLES_SIX_REGIMES) sont fixes dans src/inference.py avant cette mesure.
+    """
+    nb_moteurs = 0
+    nb_avertissements = 0
+    for sous_jeu in ["FD001", "FD002", "FD003", "FD004"]:
+        for tableau in moteurs_de_test(sous_jeu):
+            mesures = inf.lire_fichier_mesures(texte_depuis_tableau(tableau), sous_jeu)  # leve si faux rejet
+            nb_moteurs = nb_moteurs + 1
+            nb_avertissements = nb_avertissements + len(mesures.attrs["avertissements"])
+    assert nb_moteurs == 707
+    assert nb_avertissements == 0
+
+
+# ---------------------------------------------------------------------------------------------------
+# Coherence du sous-jeu : un moteur a un regime refuse sous un sous-jeu a six regimes
+# ---------------------------------------------------------------------------------------------------
+
+def test_fichier_fd001_refuse_sous_fd002_et_fd004():
+    """Un moteur de FD001 (un seul regime) est refuse quand FD002 ou FD004 (six regimes) est selectionne."""
+    for sous_jeu in ["FD002", "FD004"]:
+        with pytest.raises(inf.ErreurFichierMesures) as erreur:
+            inf.lire_fichier_mesures(texte_moteur("FD001", 1), sous_jeu)
+        message = str(erreur.value)
+        assert "seul régime" in message
+        assert sous_jeu in message
+        assert "FD001 ou FD003" in message
+
+
+def test_fichier_fd003_refuse_sous_fd004():
+    """Meme regle pour FD003 sous FD004, et pour un moteur FD001 tronque a exactement 10 cycles."""
+    with pytest.raises(inf.ErreurFichierMesures, match="seul régime"):
+        inf.lire_fichier_mesures(texte_moteur("FD003", 1), "FD004")
+    with pytest.raises(inf.ErreurFichierMesures, match="seul régime"):
+        inf.lire_fichier_mesures(texte_moteur("FD001", 1, nb_cycles=inf.NB_MIN_CYCLES_SIX_REGIMES), "FD002")
+
+
+def test_limite_fichier_court_d_un_autre_sous_jeu_non_detecte():
+    """
+    LIMITE DECLAREE : sous 10 cycles, un fichier de FD001 passe sous FD002 (un vrai moteur de FD002 n'a pas encore vu
+    plusieurs regimes en 3 cycles : 6 a 9 moteurs sur 250 seraient rejetes a tort). Ce test documente le trou.
+    """
+    mesures = inf.lire_fichier_mesures(texte_moteur("FD001", 1, nb_cycles=inf.NB_MIN_CYCLES_SIX_REGIMES - 1), "FD002")
+    assert len(mesures) == inf.NB_MIN_CYCLES_SIX_REGIMES - 1
+
+
+def test_dix_premiers_cycles_de_chaque_moteur_six_regimes_acceptes():
+    """
+    Les 10 premiers cycles de chacun des 507 moteurs de test de FD002 et FD004 sont acceptes (aucun faux rejet).
+    Mesure seule (EX-10) : le jeu de test ne sert pas a regler NB_MIN_CYCLES_SIX_REGIMES, fixe a priori.
+    """
+    nb_moteurs = 0
+    for sous_jeu in ["FD002", "FD004"]:
+        for tableau in moteurs_de_test(sous_jeu):
+            inf.lire_fichier_mesures(texte_depuis_tableau(tableau.head(inf.NB_MIN_CYCLES_SIX_REGIMES)), sous_jeu)
+            nb_moteurs = nb_moteurs + 1
+    assert nb_moteurs == 507
+
+
+def test_moteur_fd002_accepte_sous_fd004_et_refuse_sous_fd001():
+    """Un moteur a six regimes reste accepte sous l'autre sous-jeu a six regimes, et refuse sous un sous-jeu a un regime."""
+    assert len(inf.lire_fichier_mesures(texte_moteur("FD002", 1), "FD004")) > 0
+    with pytest.raises(inf.ErreurFichierMesures, match="ne semble pas venir du sous-jeu FD001"):
+        inf.lire_fichier_mesures(texte_moteur("FD002", 1), "FD001")
+
+
 # ---------------------------------------------------------------------------------------------------
 # valider_predictions
 # ---------------------------------------------------------------------------------------------------

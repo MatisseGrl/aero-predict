@@ -30,6 +30,14 @@ commun.restaurer_choix("comparaison_sous_jeu", sous_jeux)
 sous_jeu = st.selectbox("Sous-jeu", sous_jeux, key="comparaison_sous_jeu", format_func=dd.description_sous_jeu)
 commun.memoriser_choix("comparaison_sous_jeu")
 
+# statut de chaque element montre : aucun chiffre n'est calcule ici, tout est lu dans des fichiers produits avant la demo
+commun.ligne_statut([
+    ("chiffres du tableau et des graphiques", commun.STATUT_PREENREGISTRE,
+     f"`sorties/predictions/{sous_jeu}__<modèle>.json`, produits par les scripts de préparation"),
+    ("résultats LSTM graine par graine", commun.STATUT_PREENREGISTRE, "`docs/resultats/04h/`, produits par le notebook 04h"),
+    ("données des moteurs", commun.STATUT_TIERS, "NASA C-MAPSS"),
+])
+
 # un fichier de predictions invalide ne doit pas afficher une exception brute : on nomme le fichier, la cause et la commande
 try:
     tableau = commun.comparaison(sous_jeu)
@@ -131,7 +139,9 @@ with st.container(border=True):
         pire = resume["pire"]
         phrases = []
         phrases.append(f"Test {sous_jeu}, dernier cycle observé de chaque moteur.")
-        phrases.append(f"La moyenne des {resume['nb_graines']} LSTM arrive {texte_rang} sur {resume['nb_graines'] + 1} "
+        # "2e des 6 variantes LSTM" : le rang est PARMI les variantes LSTM (graines + moyenne), pas parmi les modeles du tableau
+        phrases.append(f"La moyenne des {resume['nb_graines']} LSTM arrive {texte_rang} des {resume['nb_graines'] + 1} "
+                       f"variantes LSTM ({resume['nb_graines']} graines et leur moyenne) "
                        f"en RMSE ({commun.fr(resume['rmse_moyenne'], 2)}, "
                        f"{texte_alertes(resume['alertes_moyenne'])}).")
         if resume["graine_demo"] is not None:
