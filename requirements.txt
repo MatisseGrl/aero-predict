@@ -1,4 +1,7 @@
-# Outils de développement (hooks git, pas liés à une phase)
+# Dépendances de ce que le code importe vraiment (src/, app/, scripts/, tests/, notebooks/), vérifié par grep le
+# 2026-12-08. Versions exactes relevées dans le venv du projet : requirements-lock.txt (ADR-0009).
+
+# Outils de développement (hooks git, pas liés à une phase : utilisés par .pre-commit-config.yaml, pas importés)
 pre-commit
 nbstripout
 pytest
@@ -8,27 +11,28 @@ pandas
 numpy
 scipy
 matplotlib
-seaborn
-jupyter
+
+# Notebooks : exécution (scripts/generer_notebooks_resultats.py) et lecture (tests)
+nbconvert
+nbformat
+ipykernel
+ipython
 
 # Phase 3 : modélisation ML classique + deep learning
 scikit-learn
 xgboost
 lightgbm
 torch
+joblib
+cloudpickle
 
 # Phase 4 : optimisation des hyperparamètres (recherche guidée TPE)
 optuna
-
-# Phase 4-5 : explicabilité
-shap
 
 # Phase 5 : dashboard
 streamlit
 plotly
 
-# Phase 6 : plateforme MLOps (bonus)
-fastapi
-uvicorn
-sqlalchemy
-mlflow
+# Retirés le 2026-12-08, car aucun fichier du dépôt (notebooks compris) ne les importe :
+# seaborn (EDA), jupyter (remplacé par nbconvert, nbformat, ipykernel), shap (explicabilité, non réalisée),
+# fastapi, uvicorn, sqlalchemy, mlflow (Phase 6 plateforme MLOps, non réalisée).

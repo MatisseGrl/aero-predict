@@ -6,11 +6,25 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Phase actuelle
 
-**Phase 4 — Évaluation : commencée le 2026-11-04.** Point de départ : le protocole d'évaluation obligatoire ([`docs/protocole_evaluation.md`](protocole_evaluation.md), [ADR-0007](decisions/0007-protocole-evaluation-obligatoire.md)), dont la section 0 liste ce qui manque au XGBoost de la Phase 3. La Phase 3 (XGBoost, FD001) reste terminée et validée.
+**Phases 1 à 4 terminées** (Phase 4 validée par Matisse le 2026-11-07, voir l'entrée « Phase 4 marquée terminée »). Le tableau de bord Streamlit (`app/`) existe depuis le 2026-11-05. L'explicabilité (SHAP, Phase 5) et la plateforme (API, base de données, Docker : Phase 6, bonus) ne sont pas réalisées.
 
-**En revue (Benjamin), en deux Pull Requests vers `main`** : `phase-04/modeles-ben` (comparaison de modèles sur FD001, FD002–FD004, LSTM et CNN 1D, variable « écart à l'état initial » de Matisse appliquée aux 6 modèles, protocole d'évaluation sur FD001, comparaison à la littérature), puis `phase-04/demo-ben`, empilée sur la première (démo Streamlit avec prédiction en direct d'un moteur de test). Elles remplacent la PR de la branche `phase-04/prototype-ben`, fermée. Rien n'est encore validé par l'équipe ; les étapes du protocole encore manquantes sont listées dans la dernière entrée. Le workflow complet de `CONTRIBUTING.md` (PR + revue) s'applique : un second contributeur code (fin de la période solo, ADR-0005).
+**En cours : préparation de la soutenance finale du 2026-12-17** (démonstration, qualification, transmission), sur la branche `claude/aero-predict-review-docs-8e04a7`, non fusionnée à ce jour.
 
 ## Dernière modification
+
+- **Qui** : Benjamin (avec Claude Code)
+- **Date** : 2026-12-08
+- **Quoi** : préparation de la soutenance finale, premier lot, sur la branche `claude/aero-predict-review-docs-8e04a7` (non fusionnée).
+  - Le code de la démo du 2026-11-11 (entrée suivante), resté non committé depuis la soutenance 2, est committé tel quel (11 fichiers, +1 365 lignes).
+  - Contrôle de reproduction de XGBoost final sur FD001 : l'égalité stricte est remplacée par une tolérance (0,10 de RMSE, 12,0 de score NASA), définie dans `scripts/generer_predictions_arbres.py` et importée par `tests/test_evaluation_sous_jeu.py` ([ADR-0009](decisions/0009-tolerance-xgboost-et-environnement-fige.md), statut « Proposée »). Mesuré le 2026-12-08 sur un Mac arm64 (Apple M5 Pro, xgboost 3.4.1, 1 cœur) : 12,78 / 232,5 / 2 surestimés, pour une référence publiée de 12,73 / 223,5. Le script, lancé sur FD001 dans un dossier de brouillon, passe en 94 s ; avant, il s'arrêtait sur cette machine.
+  - `requirements-lock.txt` : versions des paquets importés par le code (Python 3.13.9, macOS arm64). `requirements.txt` : retrait de seaborn, shap, fastapi, uvicorn, sqlalchemy, mlflow et jupyter, qu'aucun fichier du dépôt n'importe.
+  - Garde-fous d'entrée (`src/inference.py`) : `lire_fichier_mesures(contenu, sous_jeu)` refuse une mesure non finie ou hors de la plage d'entraînement du sous-jeu élargie de 50 % (`MARGE_PLAGE_ENTRAINEMENT`), en donnant la ligne, la colonne, la valeur et la plage ; un réglage de vol hors plage signale un fichier d'un autre sous-jeu ; une prédiction non finie ou négative n'est plus affichée comme une RUL. Aucun faux rejet sur les 707 moteurs de test des 4 sous-jeux. La page « Comparer les modèles » affiche un message au lieu d'une exception quand un fichier de prédictions est invalide ; un fichier importé est revalidé quand on change de sous-jeu.
+  - Tests : 174 réussis, 0 sauté (54 avant). Nouveaux fichiers : `test_preprocessing.py`, `test_features.py`, `test_alertes.py`, `test_evaluation.py`, `test_contrat_predictions.py` (99 tests unitaires sur de petites données, sans `models/` ni `sorties/`), `test_entrees_invalides.py` et `test_application.py` (entrées refusées ; application lancée sans serveur avec `streamlit.testing`).
+  - Section « Phase actuelle » ci-dessus mise à jour : elle décrivait encore la Phase 4 comme commencée et deux Pull Requests en revue.
+- **Pourquoi** : audit du dépôt face à la grille de la soutenance finale (2026-12-08) : démo absente de GitHub, recette non rejouable sur la machine de démonstration, aucune vérification d'entrée invalide, aucun test unitaire des modules de préparation, de métriques et d'alertes.
+- **Impact** : chaque lot a été écrit par un agent d'exécution, puis relu sur le code par un second agent (Claude Code) ; aucune relecture par un membre de l'équipe à ce jour. Restent ouverts : l'étape des arbres de `scripts/preparer_demo.py` n'a pas été rejouée sur les 4 sous-jeux ; la tolérance appliquée au RMSE plafonné (11,46) et à la validation croisée (9,12) de XGBoost n'est fondée sur aucune mesure entre machines ; la page « Comparer » ne nomme pas le fichier fautif ; `requirements-lock.txt` ne fige pas les dépendances indirectes et n'a été essayé sur aucune autre machine ; les services promis à la soutenance 1 et non livrés (influence des capteurs, intervalle de confiance, API, base de données, Docker, authentification) ne sont pas tranchés.
+
+### 2026-11-11 — Démo : LSTM à 1 réseau et preuve anti-triche
 
 - **Qui** : Benjamin (avec Claude Code)
 - **Date** : 2026-11-11

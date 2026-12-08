@@ -156,7 +156,7 @@ def importer_fichier(sous_jeu):
         st.session_state[CLE_ERREUR_IMPORT] = "Choisir d'abord un fichier."
         return
     try:
-        mesures = inf.lire_fichier_mesures(fichier.getvalue())
+        mesures = inf.lire_fichier_mesures(fichier.getvalue(), sous_jeu)  # plage du sous-jeu choisi
     except inf.ErreurFichierMesures as erreur:
         st.session_state[CLE_ERREUR_IMPORT] = str(erreur)
         return
@@ -245,7 +245,14 @@ def calculer_jusqu_a(inference, mesures, cycle_cible, modeles, budget_s=None):
                 manquants.append(modele)
         if len(manquants) == 0:
             continue
-        resultat = inf.predire_au_cycle(inference, mesures, cycle, manquants)
+        try:
+            resultat = inf.predire_au_cycle(inference, mesures, cycle, manquants)
+        except inf.ErreurFichierMesures as erreur:
+            # prediction non finie ou negative : on l'affiche comme une erreur, jamais comme une RUL, et on oublie le moteur
+            st.session_state[CLE_ERREUR_IMPORT] = str(erreur)
+            st.session_state[CLE_LECTURE] = False
+            st.session_state.pop(CLE_MOTEUR, None)
+            st.rerun(scope="app")
         for modele in manquants:
             predictions[modele].append(resultat["predictions"][modele])
         st.session_state[CLE_TEMPS] = resultat  # temps du dernier pas calcule
@@ -632,7 +639,8 @@ with colonne_tirage:
 with colonne_numero:
     st.selectbox("ou choisir un moteur test", commun.moteurs_test(sous_jeu), index=None, placeholder="numéro",
                  key=CLE_NUMERO, on_change=choisir_numero, args=(sous_jeu,))
-with st.expander("Importer un fichier de mesures", expanded=False, icon=":material/upload_file:"):
+with st.expander("Importer un fichier de mesures", expanded=st.session_state.get(CLE_ERREUR_IMPORT, "") != "",
+                 icon=":material/upload_file:"):  # ouvert si une erreur est a lire
     st.file_uploader("Mesures d'un moteur (format C-MAPSS ou CSV)", type=["txt", "csv"], key="live_fichier")
     st.number_input("RUL vraie au dernier cycle (facultatif, pour révéler)", min_value=0, value=None, step=1,
                     key="live_rul_import")
@@ -641,8 +649,14 @@ with st.expander("Importer un fichier de mesures", expanded=False, icon=":materi
         st.error(st.session_state[CLE_ERREUR_IMPORT], icon=":material/error:")
 
 moteur = st.session_state.get(CLE_MOTEUR)
-# un moteur du jeu de test appartient a son sous-jeu : changer de sous-jeu l'oublie
-if moteur is not None and moteur["origine"] != "import" and moteur["sous_jeu"] != sous_jeu:
+# un moteur appartient a son sous-jeu : changer de sous-jeu l'oublie (meme un fichier importe, valide
+# seulement contre les plages de SON sous-jeu : il serait sinon predit sans controle sur un autre)
+if moteur is not None and moteur["sous_jeu"] != sous_jeu:
+    if moteur["origine"] == "import":
+        st.session_state[CLE_ERREUR_IMPORT] = (f"Fichier importé pour {moteur['sous_jeu']} : le réimporter "
+                                               f"pour {sous_jeu}.")
+        del st.session_state[CLE_MOTEUR]
+        st.rerun()  # relance pour afficher le message dans l'encadre d'import
     del st.session_state[CLE_MOTEUR]
     moteur = None
 if moteur is None:

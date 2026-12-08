@@ -20,7 +20,9 @@ Interface publique (utilisee par l'application et par le notebook 05) :
   l'ensemble ; correspondance cle -> type de reseau et graines : RESEAUX_DEMO) ;
 - `mesures_moteur_test(sous_jeu, moteur)` et `tirer_moteur_test(sous_jeu, graine)` : les mesures brutes d'un
   moteur du jeu de test, et sa RUL vraie au dernier cycle (RUL_FD00X.txt) ;
-- `lire_fichier_mesures(contenu)` : lit et valide un fichier de mesures importe (format C-MAPSS brut ou CSV) ;
+- `lire_fichier_mesures(contenu, sous_jeu=None)` : lit et valide un fichier de mesures importe (format C-MAPSS
+  brut ou CSV) ; avec `sous_jeu`, refuse toute mesure hors de la plage du train elargie de
+  MARGE_PLAGE_ENTRAINEMENT ;
 - `predire_au_cycle(inference, mesures, cycle)` : la RUL predite par chaque modele au cycle t, et le temps
   de calcul en millisecondes ;
 - `predire_trajectoire(inference, mesures)` : `predire_au_cycle` repete a chaque cycle (une troncature par cycle) ;
@@ -150,6 +152,14 @@ VERSION_FORMAT_ARTEFACT = 1
 TAILLE_MAX_FICHIER_OCTETS = 1_000_000  # 1 Mo : un moteur C-MAPSS fait au plus quelques dizaines de ko
 NB_MAX_CYCLES_FICHIER = 1000  # le plus long moteur des quatre jeux d'entrainement a 543 cycles
 
+# Garde-fou d'entree : une mesure importee doit rester dans la plage observee a l'entrainement du sous-jeu, elargie
+# de cette marge (part de l'etendue max - min du train, de chaque cote). Mesure du 2026-12-08 sur les 707 moteurs de
+# test des 4 sous-jeux : la pire sortie de plage d'une mesure de test est 9,1 % de l'etendue (FD003, sensor_17),
+# donc 50 % ne rejette aucun moteur de test et rejette pourtant un capteur x 1000 (1 000 fois l'etendue).
+MARGE_PLAGE_ENTRAINEMENT = 0.5
+# colonnes verifiees : les 3 reglages de vol et les 21 capteurs (une colonne constante sur le train n'a pas de plage)
+COLONNES_PLAGE = COLUMNS[2:]  # apres unit_number et time_cycles
+
 # tolerance des comparaisons d'empreinte de preparation (reels recalcules : K-Means peut varier au dernier chiffre)
 TOLERANCE_EMPREINTE = 1e-9
 
@@ -201,6 +211,9 @@ LIBELLES_CAPTEURS = {
 
 # cache du module "script des arbres" (charge une seule fois)
 _MODULE_SCRIPT_ARBRES = None
+
+# cache des plages d'entrainement : sous-jeu -> {colonne -> (minimum train, maximum train)}
+_PLAGES_ENTRAINEMENT = {}
 
 
 class ErreurFichierMesures(ValueError):
@@ -1326,7 +1339,69 @@ def convertir_en_reel(valeur, numero_ligne, colonne):
     return nombre
 
 
-def lire_fichier_mesures(contenu):
+def plages_entrainement(sous_jeu):
+    """
+    Plage (minimum, maximum) observee sur le train brut du sous-jeu, pour chaque reglage et capteur variable.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        colonne -> (minimum, maximum). Une colonne constante sur le train (capteur inutilise) est absente.
+    """
+    if sous_jeu not in _PLAGES_ENTRAINEMENT:
+        train = charger_sous_jeu(sous_jeu, "train")
+        plages = {}
+        for colonne in COLONNES_PLAGE:
+            minimum = float(train[colonne].min())
+            maximum = float(train[colonne].max())
+            if maximum > minimum:  # constante : rien a verifier
+                plages[colonne] = (minimum, maximum)
+        _PLAGES_ENTRAINEMENT[sous_jeu] = plages
+    return _PLAGES_ENTRAINEMENT[sous_jeu]
+
+
+def verifier_plage(valeur, numero_ligne, colonne, sous_jeu, plages):
+    """
+    Refuse une mesure hors de la plage d'entrainement du sous-jeu, elargie de MARGE_PLAGE_ENTRAINEMENT.
+
+    Parameters
+    ----------
+    valeur : float
+        La mesure lue.
+    numero_ligne : int
+        Le numero de ligne dans le fichier (a partir de 1), pour le message.
+    colonne : str
+        Le nom de la colonne.
+    sous_jeu : str
+        Le sous-jeu selectionne (pour le message).
+    plages : dict
+        Le resultat de `plages_entrainement`.
+
+    Raises
+    ------
+    ErreurFichierMesures
+        Si la valeur sort de la plage admise.
+    """
+    if colonne not in plages:
+        return
+    minimum, maximum = plages[colonne]
+    marge = MARGE_PLAGE_ENTRAINEMENT * (maximum - minimum)
+    if minimum - marge <= valeur <= maximum + marge:
+        return
+    message = (f"Ligne {numero_ligne}, colonne {colonne} : valeur {valeur:g} hors de la plage admise "
+               f"[{minimum - marge:g} ; {maximum + marge:g}] (plage observée à l'entraînement de {sous_jeu} : "
+               f"[{minimum:g} ; {maximum:g}], marge de {MARGE_PLAGE_ENTRAINEMENT:.0%}).")
+    if colonne.startswith("op_setting_"):
+        message = message + f" Ce fichier ne semble pas venir du sous-jeu {sous_jeu} sélectionné."
+    raise ErreurFichierMesures(message)
+
+
+def lire_fichier_mesures(contenu, sous_jeu=None):
     """
     Lit et valide un fichier de mesures d'UN moteur, au format C-MAPSS brut ou CSV.
 
@@ -1335,12 +1410,15 @@ def lire_fichier_mesures(contenu):
       (unit_number, time_cycles, 3 reglages, 21 capteurs), sans en-tete ;
     - CSV avec en-tete : les 26 noms de src/preprocessing.COLUMNS (dans n'importe quel ordre), separes
       par des virgules (ou des points-virgules).
-    Regles : un seul moteur ; cycles consecutifs 1, 2, 3, ... dans l'ordre ; uniquement des nombres finis.
+    Regles : un seul moteur ; cycles consecutifs 1, 2, 3, ... dans l'ordre ; uniquement des nombres finis ;
+    si `sous_jeu` est donne, chaque reglage et capteur reste dans la plage du train de ce sous-jeu (`verifier_plage`).
 
     Parameters
     ----------
     contenu : bytes ou str
         Le contenu du fichier.
+    sous_jeu : str ou None, optionnel
+        Le sous-jeu selectionne ("FD001" a "FD004") ; None : pas de controle de plage.
 
     Returns
     -------
@@ -1353,6 +1431,9 @@ def lire_fichier_mesures(contenu):
         Avec un message en francais qui dit quoi corriger.
     """
     texte = decoder_contenu(contenu)
+    plages = {}  # vide : pas de controle de plage
+    if sous_jeu is not None:
+        plages = plages_entrainement(sous_jeu)
 
     # lignes non vides (les fichiers NASA finissent souvent par des espaces et une ligne vide)
     lignes = []
@@ -1414,7 +1495,9 @@ def lire_fichier_mesures(contenu):
             raise ErreurFichierMesures(f"Ligne {numero} : {len(cases)} valeurs au lieu de {len(noms)}.")
         ligne_valeurs = []
         for indice in range(len(cases)):
-            ligne_valeurs.append(convertir_en_reel(cases[indice].strip().strip('"'), numero, noms[indice]))
+            valeur = convertir_en_reel(cases[indice].strip().strip('"'), numero, noms[indice])
+            verifier_plage(valeur, numero, noms[indice], sous_jeu, plages)  # sans effet si plages est vide
+            ligne_valeurs.append(valeur)
         valeurs.append(ligne_valeurs)
     mesures = pd.DataFrame(valeurs, columns=noms)
     mesures = mesures[list(COLUMNS)]  # ordre de src/preprocessing.COLUMNS
@@ -1545,6 +1628,8 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
     ------
     ValueError
         Cycle hors des mesures, mesures invalides, ou modele indisponible.
+    ErreurFichierMesures
+        Prediction non finie ou negative (sous-classe de ValueError).
     """
     debut_total = time.perf_counter()
     cycle = int(cycle)
@@ -1572,6 +1657,10 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
         entree = inference["modeles"][modele]  # un modele a arbres porte ses colonnes ("feature_cols")
         debut = time.perf_counter()
         predictions[modele] = predire_un_modele(entree, preparees)
+        # derniere barriere : jamais de RUL non finie ou negative affichee comme une RUL valide
+        if not np.isfinite(predictions[modele]) or predictions[modele] < 0:
+            raise ErreurFichierMesures(f"Prédiction inexploitable de {nom_modele(modele)} au cycle {cycle} "
+                                       f"({predictions[modele]}) : les mesures sortent du domaine d'apprentissage.")
         temps[modele] = 1000.0 * (time.perf_counter() - debut)
 
     resultat = {}

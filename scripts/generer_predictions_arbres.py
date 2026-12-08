@@ -169,11 +169,25 @@ ATTENDU_FD001 = {
     ("xgboost_phase3", JEU_BASE): {"rmse": 19.70, "score_nasa": 852.9, "nb_surestimes": 9},
     ("xgboost_phase3", JEU_CANDIDAT): {"rmse": 13.10, "score_nasa": 237.0, "nb_surestimes": 2},
 }
-# meme controle pour les modeles finaux (31 features + reglages finaux) : chiffres du notebook 04g (Matisse),
-# sauf XGBoost, recalcule sur 1 coeur (le 04g, sur tous les coeurs d'une machine a 16 coeurs, donne 12,70 / 220,0)
+# tolerances du controle de XGBoost final SEUL (ADR-0009). Avec subsample < 1, XGBoost ne donne pas les memes
+# arbres d'une machine a l'autre, meme sur 1 coeur. Mesures sur FD001 (31 variables, reglages finaux) :
+#   RMSE test 12,70 (16 coeurs), 12,73 (1 coeur, machine de Matisse), 12,78 (1 coeur, Apple M5 Pro arm64, xgboost 3.4.1)
+#   et 12,78 (4 coeurs, machine de Matisse) ; score NASA 220,0 / 223,5 / 232,5. Ecart maximal a la reference publiee (12,73 / 223,5) : 0,05 et 9,0.
+# Les tolerances valent environ le double (RMSE) et 1,3 fois (score NASA) cet ecart maximal. Une vraie regression
+# est refusee : XGBoost a reglages de base donne 13,10 / 237,0 (ecarts 0,37 et 13,5). Le nombre de surestimes (2
+# sur les deux mesures a 1 coeur, 12,73 et 12,78 ; non documente pour 12,70) reste controle par egalite stricte.
+TOLERANCE_RMSE_XGBOOST_FINAL = 0.10
+TOLERANCE_NASA_XGBOOST_FINAL = 12.0
+
+# meme controle pour les modeles finaux (31 features + reglages finaux) : chiffres du notebook 04g (Matisse).
+# Random Forest et LightGBM : egalite stricte (retrouves a l'identique sur le Mac arm64 le 2026-12-08).
+# XGBoost : chiffres de la machine de Matisse sur 1 coeur, controles avec les tolerances ci-dessus.
 ATTENDU_FD001_FINAL = {
     ("random_forest", JEU_CANDIDAT): {"rmse": 13.14, "score_nasa": 243.3, "nb_surestimes": 3},
-    ("xgboost_phase3", JEU_CANDIDAT): {"rmse": 12.73, "score_nasa": 223.5, "nb_surestimes": 2},
+    ("xgboost_phase3", JEU_CANDIDAT): {
+        "rmse": 12.73, "score_nasa": 223.5, "nb_surestimes": 2,
+        "tolerance_rmse": TOLERANCE_RMSE_XGBOOST_FINAL, "tolerance_score_nasa": TOLERANCE_NASA_XGBOOST_FINAL,
+    },
     ("lightgbm", JEU_CANDIDAT): {"rmse": 12.76, "score_nasa": 234.6, "nb_surestimes": 3},
 }
 
@@ -294,7 +308,9 @@ def configuration_version_retenue(cle_modele, jeu_retenu, n_jobs=N_JOBS_DEFAUT):
     if config["famille"] == "xgboost":
         # 1 coeur IMPOSE (n_jobs ignore ici) : avec subsample < 1, XGBoost ne donne pas les memes arbres selon
         # le nombre de coeurs (mesure sur FD001, 16 coeurs : RMSE test 12,70 avec tous, 12,73 avec 1, 12,78
-        # avec 4). Sur 1 coeur, le resultat ne depend plus de la machine ; cout : environ 2 s d'entrainement.
+        # avec 4). Le nombre de coeurs est donc fixe, mais le resultat depend encore de la machine : sur 1 coeur,
+        # 12,73 (machine de Matisse) et 12,78 (Apple M5 Pro arm64, xgboost 3.4.1). Le controle de reproduction
+        # de ce script tolere cet ecart (TOLERANCE_RMSE_XGBOOST_FINAL). Cout du 1 coeur : environ 2 s.
         config["hyperparametres"]["n_jobs"] = 1
     return config
 
@@ -580,7 +596,9 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
     duree_preparation, duree_cv : float
         Durees de la preparation et de la validation croisee, en secondes (metadonnees).
     attendus : dict, optionnel
-        Chiffres de test FD001 a retrouver, cle (modele, jeu) ; ATTENDU_FD001 par defaut.
+        Chiffres de test FD001 a retrouver, cle (modele, jeu) ; ATTENDU_FD001 par defaut. Si l'entree contient
+        'tolerance_rmse' et 'tolerance_score_nasa', RMSE et score NASA sont controles a cet ecart absolu pres
+        (ADR-0009) ; sinon a l'identique. Le nombre de surestimes est toujours controle a l'identique.
 
     Returns
     -------
@@ -636,17 +654,40 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
         attendus = ATTENDU_FD001  # chiffres des versions a reglages de base
     if sous_jeu == "FD001" and (cle_modele, jeu) in attendus:
         attendu = attendus[(cle_modele, jeu)]
-        assert round(metriques_test["rmse"], 2) == attendu["rmse"], (
-            f"FD001/{cle_modele}/{jeu} : RMSE test {metriques_test['rmse']:.4f} au lieu de {attendu['rmse']}"
-        )
-        assert round(metriques_test["score_nasa"], 1) == attendu["score_nasa"], (
-            f"FD001/{cle_modele}/{jeu} : score NASA {metriques_test['score_nasa']:.4f} au lieu de {attendu['score_nasa']}"
-        )
+        if "tolerance_rmse" in attendu:
+            # XGBoost final : controle a tolerance (ADR-0009) ; on affiche la valeur mesuree et l'ecart a la reference
+            ecart_rmse = metriques_test["rmse"] - attendu["rmse"]
+            ecart_nasa = metriques_test["score_nasa"] - attendu["score_nasa"]
+            print(f"  Controle a tolerance : RMSE {metriques_test['rmse']:.4f} (reference {attendu['rmse']}, ecart "
+                  f"{ecart_rmse:+.4f}, tolerance {attendu['tolerance_rmse']}) ; score NASA "
+                  f"{metriques_test['score_nasa']:.2f} (reference {attendu['score_nasa']}, ecart {ecart_nasa:+.2f}, "
+                  f"tolerance {attendu['tolerance_score_nasa']})")
+            assert abs(ecart_rmse) <= attendu["tolerance_rmse"], (
+                f"FD001/{cle_modele}/{jeu} : RMSE test {metriques_test['rmse']:.4f}, ecart {ecart_rmse:+.4f} a la "
+                f"reference {attendu['rmse']} (tolerance {attendu['tolerance_rmse']})"
+            )
+            assert abs(ecart_nasa) <= attendu["tolerance_score_nasa"], (
+                f"FD001/{cle_modele}/{jeu} : score NASA {metriques_test['score_nasa']:.2f}, ecart {ecart_nasa:+.2f} a "
+                f"la reference {attendu['score_nasa']} (tolerance {attendu['tolerance_score_nasa']})"
+            )
+        else:
+            # autres modeles : egalite stricte sur les chiffres publies
+            assert round(metriques_test["rmse"], 2) == attendu["rmse"], (
+                f"FD001/{cle_modele}/{jeu} : RMSE test {metriques_test['rmse']:.4f} au lieu de {attendu['rmse']}"
+            )
+            assert round(metriques_test["score_nasa"], 1) == attendu["score_nasa"], (
+                f"FD001/{cle_modele}/{jeu} : score NASA {metriques_test['score_nasa']:.4f} au lieu de {attendu['score_nasa']}"
+            )
         assert metriques_test["nb_surestimes"] == attendu["nb_surestimes"], (
             f"FD001/{cle_modele}/{jeu} : {metriques_test['nb_surestimes']} surestimes au lieu de {attendu['nb_surestimes']}"
         )
-        print(f"  Controle FD001 ({jeu}) : chiffres publies retrouves ({attendu['rmse']} / {attendu['score_nasa']} / "
-              f"{attendu['nb_surestimes']}).")
+        # libelle du type de controle applique, pour le message
+        if "tolerance_rmse" in attendu:
+            precision = "a tolerance pres"
+        else:
+            precision = "a l'identique"
+        print(f"  Controle FD001 ({jeu}) : chiffres publies retrouves {precision} ({attendu['rmse']} / "
+              f"{attendu['score_nasa']} / {attendu['nb_surestimes']}).")
 
     # 6. fichier du contrat, pour la version retenue seulement
     if ecrire_contrat:
