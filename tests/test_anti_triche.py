@@ -153,6 +153,9 @@ def test_preuve_moteur_importe_et_dernier_cycle():
     """Preuve de la demo : un fichier importe (moteur=None) n'est jamais compare a un fichier precalcule ;
     au dernier cycle, il n'y a aucun vol futur a saboter (et les predictions restent identiques)."""
     inference = inference_reelle("FD001")
+    # modele a arbres absent (models/*.joblib n'est pas versionne) : test saute, avec la raison donnee par l'inference
+    if "xgboost_phase3" not in inference["modeles"]:
+        pytest.skip(f"FD001/xgboost_phase3 : {inference['indisponibles'].get('xgboost_phase3')}")
     moteur = inf.mesures_moteur_test("FD001", 1)
     mesures = moteur["mesures"]
     dernier = moteur["nb_cycles"]
