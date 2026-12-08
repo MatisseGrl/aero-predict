@@ -10,7 +10,7 @@
   "nb_plis": 5,
   "graine_plis": 42,
   "date": "2026-12-08",
-  "commit": "641038085bb20d7de123c76a3686bd1f21838530",
+  "commit": "ac8a9b2f09fcd6effbbb08982ba932fbefbfe96b",
   "modifications_non_commitees": true,
   "versions": {
     "python": "3.13.9",
@@ -25,9 +25,9 @@
     "random_forest": {
       "demi_largeurs": [
         6.317354155127452,
-        13.394018375770322,
+        13.394018375770337,
         28.47494109613031,
-        13.333351792064477
+        13.333351792064448
       ],
       "nb_residus": [
         2966,
@@ -37,8 +37,18 @@
       ],
       "couverture_validation": 0.9000809061488673,
       "couverture_test": 0.77,
-      "largeur_moyenne_test": 32.49902548716148,
-      "nb_moteurs_test": 100
+      "largeur_moyenne_test": 32.49902548716146,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.8823529411764706
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.13333333333333333
+        }
+      }
     },
     "xgboost_phase3": {
       "demi_largeurs": [
@@ -56,7 +66,17 @@
       "couverture_validation": 0.9000809061488673,
       "couverture_test": 0.84,
       "largeur_moyenne_test": 30.045683009624483,
-      "nb_moteurs_test": 100
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.9294117647058824
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.3333333333333333
+        }
+      }
     },
     "lightgbm": {
       "demi_largeurs": [
@@ -74,7 +94,17 @@
       "couverture_validation": 0.9000809061488673,
       "couverture_test": 0.81,
       "largeur_moyenne_test": 31.103281564336577,
-      "nb_moteurs_test": 100
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.9058823529411765
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.26666666666666666
+        }
+      }
     }
   },
   "lstm": {
@@ -88,6 +118,16 @@
     ],
     "couverture_test": 0.19,
     "largeur_moyenne_test": 4.209617241285741,
-    "nb_moteurs_test": 100
+    "nb_moteurs_test": 100,
+    "couverture_par_strate": {
+      "au_plus_plafond": {
+        "nb": 85,
+        "couverture": 0.2235294117647059
+      },
+      "au_dessus_plafond": {
+        "nb": 15,
+        "couverture": 0.0
+      }
+    }
   }
 }

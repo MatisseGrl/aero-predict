@@ -10,7 +10,7 @@
   "nb_plis": 5,
   "graine_plis": 42,
   "date": "2026-12-08",
-  "commit": "641038085bb20d7de123c76a3686bd1f21838530",
+  "commit": "ac8a9b2f09fcd6effbbb08982ba932fbefbfe96b",
   "modifications_non_commitees": true,
   "versions": {
     "python": "3.13.9",
@@ -38,7 +38,17 @@
       "couverture_validation": 0.9000539444558121,
       "couverture_test": 0.7258687258687259,
       "largeur_moyenne_test": 34.83948154812547,
-      "nb_moteurs_test": 259
+      "nb_moteurs_test": 259,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 202,
+          "couverture": 0.8861386138613861
+        },
+        "au_dessus_plafond": {
+          "nb": 57,
+          "couverture": 0.15789473684210525
+        }
+      }
     },
     "xgboost_phase3": {
       "demi_largeurs": [
@@ -56,7 +66,17 @@
       "couverture_validation": 0.9000167413828383,
       "couverture_test": 0.7181467181467182,
       "largeur_moyenne_test": 33.00433215867138,
-      "nb_moteurs_test": 259
+      "nb_moteurs_test": 259,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 202,
+          "couverture": 0.8811881188118812
+        },
+        "au_dessus_plafond": {
+          "nb": 57,
+          "couverture": 0.14035087719298245
+        }
+      }
     },
     "lightgbm": {
       "demi_largeurs": [
@@ -74,7 +94,17 @@
       "couverture_validation": 0.9000539444558121,
       "couverture_test": 0.7181467181467182,
       "largeur_moyenne_test": 33.602839864538936,
-      "nb_moteurs_test": 259
+      "nb_moteurs_test": 259,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 202,
+          "couverture": 0.8861386138613861
+        },
+        "au_dessus_plafond": {
+          "nb": 57,
+          "couverture": 0.12280701754385964
+        }
+      }
     }
   },
   "lstm": {
@@ -88,6 +118,16 @@
     ],
     "couverture_test": 0.3783783783783784,
     "largeur_moyenne_test": 8.470045553671348,
-    "nb_moteurs_test": 259
+    "nb_moteurs_test": 259,
+    "couverture_par_strate": {
+      "au_plus_plafond": {
+        "nb": 202,
+        "couverture": 0.48514851485148514
+      },
+      "au_dessus_plafond": {
+        "nb": 57,
+        "couverture": 0.0
+      }
+    }
   }
 }
