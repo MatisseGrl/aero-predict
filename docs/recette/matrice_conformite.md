@@ -2,13 +2,13 @@
 
 Fichier **généré** par `scripts/generer_matrice_conformite.py` : ne pas le modifier à la main. Source des exigences : [`docs/exigences/exigences.csv`](../exigences/exigences.csv).
 
-- Date de génération : 2026-12-08 19:54 CET
-- Commit testé : 121f712
+- Date de génération : 2026-12-08 21:08 CET
+- Commit testé : 2291fa0
 - Environnement : Python 3.13.9, pandas 3.0.6, numpy 2.5.3, scikit-learn 1.9.1, xgboost 3.4.1, lightgbm 4.7.0, torch 2.15.0, streamlit 1.66.1, optuna 5.0.0, pytest 9.2.0
 - Pour la régénérer (lance pytest sur `tests/`, de 3 à 8 minutes selon la machine) : `python scripts/generer_matrice_conformite.py`
 - Sans relancer pytest : `python scripts/generer_matrice_conformite.py rapport.xml`, avec un rapport produit par `pytest tests --junitxml=rapport.xml`
-- Durée de pytest : 178 s
-- Bilan du run : 248 réussis, 0 échoués, 0 sautés, 0 échecs attendus (xfail), sur 248 tests collectés
+- Durée de pytest : 228 s
+- Bilan du run : 268 réussis, 0 échoués, 0 sautés, 0 échecs attendus (xfail), sur 268 tests collectés
 
 Statuts : « satisfaite » = tous les tests liés réussissent ; « partiellement satisfaite », « non satisfaite » et « non testée » viennent soit du CSV (statut déclaré, avec écart et action), soit du run (test en échec : non satisfaite ; test sauté faute d'artefacts : non testée). Un test sauté ne prouve rien.
 
