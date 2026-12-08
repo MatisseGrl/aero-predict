@@ -1,0 +1,45 @@
+# Intégration continue : rejoue sur une machine neuve (Linux, fournie par GitHub) ce qu'un nouveau venu ferait
+# après un clone : installer les versions figées, lancer les tests, puis régénérer les arbres de FD001.
+# Aucun modèle ni fichier de sorties n'est versionné : les tests qui en dépendent se sautent, ils n'échouent pas.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # 1. La suite de tests, sur un clone neuf
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Installer les versions figées (PyTorch sans GPU)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+      - name: Lancer les tests
+        run: python -m pytest -q
+
+  # 2. Le rejeu des modèles à arbres de FD001 sur une autre machine que celle de référence :
+  #    le script s'arrête en erreur si XGBoost sort de la tolérance fixée par l'ADR-0009
+  rejeu-arbres-fd001:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Installer les versions figées (PyTorch sans GPU)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+      - name: Régénérer les prédictions des arbres de FD001
+        run: python scripts/generer_predictions_arbres.py --sous-jeux FD001
