@@ -118,7 +118,7 @@ aero-predict/
 │       └── tests.yml          # intégration continue, 3 jobs : tests (environnement figé), arbres FD001 + rejeu du LSTM, image (construit l'image Docker et interroge l'API)
 ├── Dockerfile, docker-compose.yml, .dockerignore # image de l'API (port 7860) et composition avec l'application (port 8501) ; `docker compose up` jamais lancé
 ├── deploiement/
-│   └── huggingface/README.md  # carte du Space Hugging Face prévu (refusé sans abonnement PRO : rien n'est publié, rien n'est en ligne)
+│   └── azure/deployer_container_apps.sh # API sur Azure Container Apps (interface sur Vercel : api/interface/vercel.json) ; rien n'est encore déployé
 ├── api/
 │   └── principal.py           # API FastAPI : /sante, /modeles, /predire (alias /predict), /predire/fichier, /moteurs-test/…, /docs (lancement : `uvicorn api.principal:app --port 8000`)
 ├── app/                       # application de démonstration Streamlit (lancement : `streamlit run app/tableau_de_bord.py`)
