@@ -29,6 +29,13 @@ Lancement, depuis la racine du depot : python -m pytest -p no:cacheprovider -q t
     `test_readme_sans_mesure_de_demonstration_inchange` et `test_archive_demonstration_versionnee_coherente`, qui se
     saute tant que l'archive versionnee n'existe pas.
 
+(i) option --api (latence HTTP de l'API) : `test_resume_des_appels_http_calcule_a_la_main`, `test_cas_de_la_mesure_http`,
+    `test_moteur_le_plus_long_trouve_par_le_calcul` (le moteur long est cherche en parcourant l'API, pas ecrit en dur),
+    `test_section_api_du_readme_remplacee_et_ordonnee`, `test_mesure_http_reelle_de_l_api` (lance vraiment l'API avec peu d'appels
+    dans un dossier temporaire, 6 cas dont 2 sur le moteur le plus long ; se saute proprement si uvicorn, httpx ou les modeles
+    manquent) et `test_archive_api_versionnee_coherente` (l'archive versionnee, si elle existe : cas, 240 appels, p95 et max
+    recalcules depuis le brut ; elle se saute tant qu'aucune archive n'existe).
+
 Les tests (c) et (e) se sautent proprement, avec la commande a lancer, quand l'archive ou les modeles manquent.
 """
 
@@ -36,6 +43,7 @@ import glob
 import os
 import statistics
 import sys
+import tempfile
 
 import pytest
 
@@ -667,3 +675,253 @@ def test_archive_demonstration_versionnee_coherente():
     # le README des mesures cite cette archive
     with open(os.path.join(mp.DOSSIER_MESURES, "README.md"), "r", encoding="utf-8") as fichier:
         assert os.path.basename(fichiers[-1]) in fichier.read()
+
+
+def test_resume_des_appels_http_calcule_a_la_main():
+    """Mediane, p95, maximum et moyenne des appels HTTP sur des durees fixes dont on connait la reponse."""
+    # 1, 2, 3, 4, 5 : mediane 3, p95 4,8, maximum 5, moyenne 3 (ordre melange expres)
+    resume = mp.resumer_appels([4, 1, 5, 3, 2])
+    assert resume["nb"] == 5
+    assert resume["mediane"] == pytest.approx(3.0)
+    assert resume["p95"] == pytest.approx(4.8)
+    assert resume["max"] == pytest.approx(5.0)
+    assert resume["moyenne"] == pytest.approx(3.0)
+    # une valeur extreme : la moyenne la suit, la mediane non
+    resume = mp.resumer_appels([10, 10, 10, 10, 60])
+    assert resume["mediane"] == pytest.approx(10.0)
+    assert resume["moyenne"] == pytest.approx(20.0)
+
+
+def test_cas_de_la_mesure_http():
+    """Les 4 cas demandes existent ; le fichier envoye a /predire/fichier garde une ligne de 26 nombres par cycle."""
+    lignes = []
+    for cycle in range(3):
+        ligne = []
+        for colonne in range(26):
+            ligne.append(float(colonne + 10 * cycle))
+        lignes.append(ligne)
+    texte = mp.mesures_en_texte_brut(lignes)
+    assert len(texte.split("\n")) == 3
+    assert len(texte.split("\n")[0].split(" ")) == 26
+    cas = mp.definir_cas_api(lignes)
+    assert len(cas) == 4
+    assert cas[0]["moteur"] == 1 and cas[0]["nb_cycles"] == 3 and "moteur" not in cas[3]
+    # avec un moteur long : deux cas de /predire s'ajoutent, sur les mesures du moteur long
+    long_ = lignes + lignes
+    cas_long = mp.definir_cas_api(lignes, 1, long_, 49)
+    assert len(cas_long) == 6
+    assert cas_long[4]["json"]["origine_connue"] is True and len(cas_long[4]["json"]["mesures"]) == 6
+    assert cas_long[5]["json"]["origine_connue"] is False and cas_long[5]["json"]["sous_jeu"] == "auto"
+    assert cas_long[5]["moteur"] == 49 and cas_long[5]["nb_cycles"] == 6
+    assert cas[0]["json"]["origine_connue"] is True and cas[0]["json"]["sous_jeu"] == "FD001"
+    assert cas[1]["json"]["origine_connue"] is False and cas[1]["json"]["sous_jeu"] == "auto"
+    assert cas[2]["chemin"] == "/predire/fichier" and cas[2]["fichier"] == texte
+    assert cas[3]["methode"] == "GET" and cas[3]["chemin"] == "/sante"
+
+
+class ReponseFactice:
+    """Reponse HTTP minimale : un code et un corps JSON."""
+
+    def __init__(self, code, corps=None):
+        """Garde le code et le corps."""
+        self.status_code = code
+        self.corps = corps
+
+    def json(self):
+        """Renvoie le corps."""
+        return self.corps
+
+
+class ClientFactice:
+    """Faux client : GET /moteurs-test/FD001/<n> renvoie n lignes de mesures pour les cycles donnes, puis 404."""
+
+    def __init__(self, nb_cycles):
+        """nb_cycles : liste du nombre de cycles de chaque moteur (moteur 1 d'abord)."""
+        self.nb_cycles = nb_cycles
+        self.chemins = []
+
+    def get(self, chemin):
+        """Repond comme l'API : 200 et les mesures, ou 404 au-dela du dernier moteur."""
+        self.chemins.append(chemin)
+        numero = int(chemin.split("/")[-1])
+        if numero > len(self.nb_cycles):
+            return ReponseFactice(404)
+        lignes = []
+        for _ in range(self.nb_cycles[numero - 1]):
+            lignes.append([float(numero)])
+        return ReponseFactice(200, {"mesures": lignes})
+
+
+def test_moteur_le_plus_long_trouve_par_le_calcul():
+    """Le moteur long est cherche en parcourant les moteurs de l'API (le premier gagne a egalite), jamais ecrit en dur."""
+    client = ClientFactice([2, 3, 3, 1, 1])
+    longueurs, court, long_ = mp.longueurs_des_moteurs_test(client)
+    assert longueurs == {"nb_moteurs": 5, "cycles_min": 1, "cycles_max": 3, "numero_court": 4, "numero_long": 2}
+    assert len(court) == 1 and court[0] == [4.0]
+    assert len(long_) == 3 and long_[0] == [2.0]
+    assert client.chemins[-1] == "/moteurs-test/FD001/6"  # s'arrete au premier 404
+    with pytest.raises(RuntimeError):
+        mp.longueurs_des_moteurs_test(ClientFactice([]))
+
+
+def test_section_api_du_readme_remplacee_et_ordonnee(tmp_path):
+    """La section de l'API est ajoutee a la fin, remplacee (pas dupliquee) au rappel, et survit a la section de demonstration."""
+    import json
+    dossier = str(tmp_path)
+    readme = os.path.join(dossier, "README.md")
+    with open(readme, "w", encoding="utf-8") as fichier:
+        fichier.write("# Latence\n")
+    # sans archive de l'API : rien n'est ecrit
+    assert mp.completer_readme_api(dossier) is False
+    conditions = {"systeme": "s", "processeur": "p", "python": "3", "paquets": {"httpx": "1"}, "commit": "abc",
+                  "arbre_de_travail_propre": True}
+    resultats = {"GET /sante": {"premier_appel_ms": 5.0, "durees_ms": [10.0, 20.0, 30.0, 40.0, 50.0], "statut": "ok"},
+                 "POST /predire, origine connue": {"premier_appel_ms": 9.0, "durees_ms": [10.0, 20.0, 30.0, 40.0, 50.0],
+                                                   "sous_jeu_utilise": "FD001", "mode": "origine_connue", "modeles": ["lstm", "xgboost_phase3"],
+                                                   "moteur": 1, "nb_cycles": 31},
+                 "POST /predire, origine connue, moteur long": {"premier_appel_ms": 9.0, "durees_ms": [10.0, 20.0, 30.0, 40.0, 50.0],
+                                                                "sous_jeu_utilise": "FD001", "mode": "origine_connue", "modeles": ["lstm"],
+                                                                "moteur": 49, "nb_cycles": 303}}
+    longueurs = {"nb_moteurs": 100, "cycles_min": 31, "cycles_max": 303, "numero_court": 1, "numero_long": 49}
+    archive = mp.assembler_archive_api(conditions, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0], mp.datetime.datetime(2026, 12, 9, 10, 0),
+                                       1.5, 5, 2, 31, resultats, longueurs)
+    assert archive["protocole"]["nb_cycles"] == 31
+    assert archive["cas"]["GET /sante"]["statut"] == "ok"
+    assert archive["cas"]["POST /predire, origine connue"]["modeles"] == ["lstm", "xgboost_phase3"]
+    assert archive["cas"]["GET /sante"]["mediane_ms"] == 30.0
+    assert archive["cas"]["GET /sante"]["objectif_tenu"] is True
+    assert mp.ecrire_archive_api(archive, resultats, dossier, "2026-12-09_1000") == ("api_2026-12-09_1000.json", "api_2026-12-09_1000_brut.csv.gz")
+    assert mp.ecrire_archive_api(archive, resultats, dossier, "2026-12-09_1000") is None  # jamais ecrasee
+    assert mp.completer_readme_api(dossier) is True
+    assert mp.completer_readme_api(dossier) is True
+    # une archive de demonstration arrive apres : sa section passe AVANT celle de l'API, qui reste presente une seule fois
+    demo = archive_factice([{"nom": "FD001 (rejeu 1)", "commande": "c", "duree_s": 6.0, "code_sortie": 0, "delai_depasse": False,
+                             "lignes_verdict": [], "sortie": ""}])
+    mp.ecrire_demonstration(demo, [], page_factice(), dossier, "2026-12-09_0900")
+    assert mp.completer_readme_demonstration(dossier) is True
+    with open(readme, "r", encoding="utf-8") as fichier:
+        texte = fichier.read()
+    assert texte.startswith("# Latence")
+    assert texte.count(mp.MARQUEUR_SECTION_API) == 1
+    assert texte.count(mp.MARQUEUR_SECTION_DEMONSTRATION) == 1
+    assert texte.index(mp.MARQUEUR_SECTION_DEMONSTRATION) < texte.index(mp.MARQUEUR_SECTION_API)
+    assert "| GET /sante | 5 | 5.0 | 30.0 |" in texte
+    assert "EX-23" in texte and "pour information" in texte
+    assert "31 cycles, le plus court des 100 moteurs de test de FD001" in texte
+    assert "le moteur 49 (303 cycles, le plus long)" in texte
+    assert "| moteur 49 de FD001, 303 cycles |" in texte
+    assert "sans décodage du JSON de la réponse" in texte
+    assert "FD001, mode origine_connue, 2 modèles : lstm, xgboost_phase3" in texte
+    assert "une connexion réutilisée" in texte
+
+
+def test_mesure_http_reelle_de_l_api(tmp_path, monkeypatch):
+    """Lance vraiment `--api` (peu d'appels, dossier temporaire) : archive coherente avec le brut, API arretee ensuite."""
+    import csv
+    import gzip
+    import importlib.util
+    import json
+    for module in ["uvicorn", "httpx", "multipart"]:
+        if importlib.util.find_spec(module) is None:
+            pytest.skip("module " + module + " absent : pip install -r requirements.txt")
+    if not os.path.isdir(os.path.join(RACINE_DEPOT, "models", "sans_origine")):
+        pytest.skip("models/sans_origine absent ; le fabriquer avec : " + COMMANDE_PREPARATION)
+    inference = inf.charger_modeles("FD001", modeles=["xgboost_phase3"], entrainer_si_absent=False, sauvegarder=False)
+    if "xgboost_phase3" not in inference["modeles"]:
+        pytest.skip("modele xgboost_phase3 de FD001 absent de models/ ; le fabriquer avec : " + COMMANDE_PREPARATION)
+    # main pose des variables d'environnement : monkeypatch les remet dans leur etat d'avant a la fin du test
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    monkeypatch.setenv("UVICORN_ACCESS_LOG", "false")
+    journaux_avant = set(glob.glob(os.path.join(tempfile.gettempdir(), "journal_mesures_*")))
+    code = mp.main(["--api", "--nb-appels", "5", "--nb-chauffe", "2", "--dossier-sortie", str(tmp_path)])
+    assert code == 0
+    # le dossier du journal du serveur est supprime a la fin : aucun nouveau dossier journal_mesures_*
+    journaux_apres = set(glob.glob(os.path.join(tempfile.gettempdir(), "journal_mesures_*")))
+    assert journaux_apres - journaux_avant == set()
+    fichiers = sorted(glob.glob(os.path.join(str(tmp_path), "api_*.json")))
+    assert len(fichiers) == 1
+    with open(fichiers[0], "r", encoding="utf-8") as fichier:
+        archive = json.load(fichier)
+    assert archive["demarrage_s"] > 0
+    assert len(archive["cas"]) == 6
+    longs = archive["cas"]["POST /predire, sans origine, sous-jeu auto, moteur long"]
+    assert (longs["moteur"], longs["nb_cycles"]) == (49, 303)
+    assert archive["cas"]["POST /predire, origine connue"]["nb_cycles"] == 31
+    brut = {}
+    with gzip.open(fichiers[0][:-len(".json")] + "_brut.csv.gz", "rt", newline="", encoding="utf-8") as fichier:
+        for ligne in csv.DictReader(fichier):
+            brut.setdefault(ligne["cas"], []).append(float(ligne["duree_ms"]))
+    for nom in archive["cas"]:
+        assert archive["cas"][nom]["nb"] == 5 == len(brut[nom])
+        assert archive["cas"][nom]["p95_ms"] == pytest.approx(mp.resumer_appels(brut[nom])["p95"], abs=1e-3)
+        assert archive["cas"][nom]["max_ms"] == max(brut[nom])
+    assert archive["protocole"]["nb_cycles"] == 31
+    assert "statut" in archive["cas"]["GET /sante"]
+    assert len(archive["cas"]["POST /predire, origine connue"]["modeles"]) >= 1
+
+
+def test_mesure_http_de_l_api_en_echec_arrete_l_api(tmp_path, monkeypatch):
+    """Un cas qui echoue : code 1, API arretee, rien d'ecrit, journal du serveur supprime, UVICORN_ACCESS_LOG retrouve son etat."""
+    import importlib.util
+    import verifier_api as va
+    for module in ["uvicorn", "httpx", "multipart"]:
+        if importlib.util.find_spec(module) is None:
+            pytest.skip("module " + module + " absent : pip install -r requirements.txt")
+    if not os.path.isdir(os.path.join(RACINE_DEPOT, "models", "sans_origine")):
+        pytest.skip("models/sans_origine absent ; le fabriquer avec : " + COMMANDE_PREPARATION)
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    # variable absente avant l'appel : la mesure doit la retirer en sortant (branche pop)
+    monkeypatch.delenv("UVICORN_ACCESS_LOG", raising=False)
+    processus_lances = []
+    lancer_origine = va.lancer_serveur_local
+
+    def lancer_en_gardant_le_processus(port, dossier_journal):
+        """Lance le vrai serveur et garde son processus pour verifier plus tard qu'il est arrete."""
+        processus = lancer_origine(port, dossier_journal)
+        processus_lances.append(processus)
+        return processus
+
+    def cas_en_echec(client, cas, nb_chauffe, nb_appels):
+        """Fait echouer la mesure du premier cas."""
+        raise RuntimeError("echec voulu par le test")
+
+    monkeypatch.setattr(va, "lancer_serveur_local", lancer_en_gardant_le_processus)
+    monkeypatch.setattr(mp, "chronometrer_cas", cas_en_echec)
+    journaux_avant = set(glob.glob(os.path.join(tempfile.gettempdir(), "journal_mesures_*")))
+    code = mp.main(["--api", "--nb-appels", "1", "--nb-chauffe", "1", "--dossier-sortie", str(tmp_path)])
+    assert code == 1
+    assert len(processus_lances) == 1
+    assert processus_lances[0].poll() is not None
+    assert glob.glob(os.path.join(str(tmp_path), "api_*")) == []
+    assert "UVICORN_ACCESS_LOG" not in os.environ
+    journaux_apres = set(glob.glob(os.path.join(tempfile.gettempdir(), "journal_mesures_*")))
+    assert journaux_apres - journaux_avant == set()
+
+
+def test_archive_api_versionnee_coherente():
+    """L'archive de l'API versionnee (si elle existe) est coherente : 6 cas, 240 appels, p95 et max recalcules depuis le brut."""
+    import csv
+    import gzip
+    import json
+    fichiers = sorted(glob.glob(os.path.join(mp.DOSSIER_MESURES, "api_*.json")))
+    if len(fichiers) == 0:
+        pytest.skip("aucune archive de l'API (lancer python scripts/mesurer_performances.py --api)")
+    with open(fichiers[-1], "r", encoding="utf-8") as fichier:
+        archive = json.load(fichier)
+    assert len(archive["cas"]) == 6
+    assert archive["commit_affiche"].startswith(archive["conditions"]["commit"])
+    assert len(archive["charge_systeme"]["debut"]) == 3
+    assert len(archive["charge_systeme"]["fin"]) == 3
+    brut = {}
+    with gzip.open(fichiers[-1][:-len(".json")] + "_brut.csv.gz", "rt", newline="", encoding="utf-8") as fichier:
+        for ligne in csv.DictReader(fichier):
+            brut.setdefault(ligne["cas"], []).append(float(ligne["duree_ms"]))
+    for nom in archive["cas"]:
+        assert archive["cas"][nom]["nb"] == 240 == len(brut[nom]), nom
+        assert archive["protocole"]["nb_chauffe"] == 10
+        resume = mp.resumer_appels(brut[nom])
+        assert archive["cas"][nom]["p95_ms"] == pytest.approx(resume["p95"], abs=1e-3), nom
+        assert archive["cas"][nom]["max_ms"] == pytest.approx(resume["max"], abs=1e-3), nom
+    with open(os.path.join(mp.DOSSIER_MESURES, "README.md"), "r", encoding="utf-8") as fichier:
+        readme = fichier.read()
+    assert os.path.basename(fichiers[-1]) in readme

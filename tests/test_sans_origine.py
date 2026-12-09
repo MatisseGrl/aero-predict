@@ -1071,10 +1071,15 @@ def test_fichier_d_etats_ancien_et_nouveau_format(tmp_path):
     assert "DIFFÉRENT" in script.phrase_provenance_etats(contexte)
 
 
-def test_reprise_refuse_des_modeles_qui_ne_correspondent_pas_aux_etats(modeles_temporaires):
-    """Les artefacts du fixture (W = 10, trois familles, reglages du projet) concordent avec des etats identiques et sont refuses si W, familles ou reglages different."""
+def test_reprise_refuse_des_modeles_qui_ne_correspondent_pas_aux_etats(modeles_temporaires, monkeypatch):
+    """Les artefacts du fixture (W = 10, trois familles, petites configurations) concordent avec des etats identiques et sont refuses si W, familles ou reglages different."""
     dossier = modeles_temporaires["dossier"]
     familles = ["moyenne", "ecart_type", "pente"]
+    # les artefacts du fixture ont ete entraines avec les petites configurations : ce sont les « reglages du projet » de ce test
+    petites = {}
+    for cle in so.CONFIGS_SANS_ORIGINE:
+        petites[cle] = petite_configuration(so.CONFIGS_SANS_ORIGINE[cle])
+    monkeypatch.setattr(so, "CONFIGS_SANS_ORIGINE", petites)
     bons = {"FD001": {"fenetre": 10, "familles": familles, "hyperparametres": {}}}
     assert script.verifier_modeles_contre_etats(bons, ["FD001"], dossier) == []
     mauvaise_fenetre = {"FD001": {"fenetre": 30, "familles": familles, "hyperparametres": {}}}
@@ -1085,6 +1090,39 @@ def test_reprise_refuse_des_modeles_qui_ne_correspondent_pas_aux_etats(modeles_t
     assert any("max_depth" in ecart for ecart in script.verifier_modeles_contre_etats(mauvais_reglage, ["FD001"], dossier))
 
 
+def test_reprise_avec_une_recherche_optuna_non_adoptee_ne_plante_pas(modeles_temporaires, monkeypatch):
+    """Recherche lancee mais non adoptee : les etats portent None ; la verification compare aux reglages du projet (aucune TypeError) et signale un ecart."""
+    dossier = modeles_temporaires["dossier"]
+    familles = ["moyenne", "ecart_type", "pente"]
+    originaux = so.CONFIGS_SANS_ORIGINE
+    petites = {}
+    for cle in originaux:
+        petites[cle] = petite_configuration(originaux[cle])
+    non_adoptes = {"xgboost_sans_origine": None, "lightgbm_sans_origine": None}
+    etats = {"FD001": {"fenetre": 10, "familles": familles, "hyperparametres": non_adoptes}}
+    # artefacts entraines avec les reglages du projet (ici les petites configurations) : aucun ecart
+    monkeypatch.setattr(so, "CONFIGS_SANS_ORIGINE", petites)
+    assert script.verifier_modeles_contre_etats(etats, ["FD001"], dossier) == []
+    # reglages du projet differents de ceux des artefacts : l'ecart est signale, et non sauté
+    monkeypatch.setattr(so, "CONFIGS_SANS_ORIGINE", originaux)
+    ecarts = script.verifier_modeles_contre_etats(etats, ["FD001"], dossier)
+    assert len(ecarts) > 0
+    assert any("n_estimators" in ecart for ecart in ecarts)
+
+
+def test_reprise_refuse_un_fichier_d_etats_sans_les_mesures_recentes(monkeypatch, tmp_path, capsys):
+    """Un fichier d'etats sans importance, courbes, classifieur ou courbe d'apprentissage LightGBM est refuse (code 2) avec la liste des cles manquantes."""
+    etats = {}
+    for sous_jeu in ["FD001", "FD002", "FD003", "FD004"]:
+        etats[sous_jeu] = {"suivi_court": {"nb_vols_min": so.NB_VOLS_MIN_FIABLE}}
+    monkeypatch.setattr(script, "lire_fichier_etats", lambda chemin: (etats, None))
+    code = script.main(["--reprendre-etats", "etats_factices.pkl", "--dossier-sortie", str(tmp_path), "--dossier-modeles", str(tmp_path)])
+    assert code == 2
+    sortie = capsys.readouterr().out
+    assert "manquent dans le fichier d'etats" in sortie
+    assert "FD001:importance" in sortie and "FD004:courbe_apprentissage_lightgbm" in sortie
+
+
 def test_la_raison_de_fiabilite_ne_cite_aucun_chemin_du_depot():
     """La raison renvoyee au client (fiable ou non) ne cite pas de dossier du depot."""
     for nb in (3, so.NB_VOLS_MIN_FIABLE, 200):
@@ -1093,11 +1131,13 @@ def test_la_raison_de_fiabilite_ne_cite_aucun_chemin_du_depot():
 
 
 
-def test_la_constante_est_comparee_a_la_mesure_avant_toute_lecture_du_test(monkeypatch, tmp_path):
+def test_la_constante_est_comparee_a_la_mesure_avant_toute_lecture_du_test(monkeypatch, tmp_path, capsys):
     """Si NB_VOLS_MIN_FIABLE ne redonne pas la mesure de validation croisee, le script s'arrete (code 2) AVANT la verification du choix et le test officiel."""
     etats = {}
     for sous_jeu in ["FD001", "FD002", "FD003", "FD004"]:
-        etats[sous_jeu] = {"suivi_court": {"nb_vols_min": so.NB_VOLS_MIN_FIABLE + 10}}
+        # les quatre mesures exigees en reprise sont presentes (valeurs vides) : le refus ne peut venir que de la constante
+        etats[sous_jeu] = {"suivi_court": {"nb_vols_min": so.NB_VOLS_MIN_FIABLE + 10}, "importance": [], "courbes_reglages": [],
+                           "classifieur": {}, "courbe_apprentissage_lightgbm": []}
     appels = []
 
     def interdit(*arguments, **options):
@@ -1112,6 +1152,10 @@ def test_la_constante_est_comparee_a_la_mesure_avant_toute_lecture_du_test(monke
     code = script.main(["--reprendre-etats", "etats_factices.pkl", "--dossier-sortie", str(tmp_path), "--dossier-modeles", str(tmp_path)])
     assert code == 2
     assert appels == []
+    # le code 2 vient bien de la comparaison de la constante (et non du controle des mesures manquantes)
+    sortie = capsys.readouterr().out
+    assert "ne redonne pas la mesure" in sortie
+    assert "manquent dans le fichier d'etats" not in sortie
 
 
 def test_le_nom_dit_si_les_reglages_viennent_d_optuna():
@@ -1125,3 +1169,273 @@ def test_le_nom_dit_si_les_reglages_viennent_d_optuna():
     assert "reglages finaux" not in config_optuna["nom"]
     # la configuration d'origine n'est pas modifiee par l'appel precedent
     assert "reglages finaux" in so.configuration_sans_origine("xgboost_sans_origine")["nom"]
+
+
+# ---------------------------------------------------------------------------------------------------
+# Protocole §4 (classifieur dedie), §5 (courbes sur les reglages), §7 (importance), §9 (figures)
+# ---------------------------------------------------------------------------------------------------
+
+def donnees_synthetiques(nb_moteurs=30, graine=0):
+    """
+    Un petit jeu synthetique : la variable "a" suit la RUL, "b" et "c" sont du bruit.
+
+    Parameters
+    ----------
+    nb_moteurs : int, optionnel
+        Nombre de moteurs.
+    graine : int, optionnel
+        Graine du tirage.
+
+    Returns
+    -------
+    (pandas.DataFrame, pandas.Series, pandas.Series)
+        Les variables a, b, c, la RUL de chaque ligne et le numero de moteur de chaque ligne.
+    """
+    generateur = np.random.default_rng(graine)
+    lignes_a = []
+    lignes_b = []
+    lignes_c = []
+    ruls = []
+    moteurs = []
+    for moteur in range(nb_moteurs):
+        longueur = int(generateur.integers(25, 45))
+        for cycle in range(longueur):
+            rul = float(longueur - 1 - cycle)
+            lignes_a.append(rul + generateur.normal(scale=2.0))
+            lignes_b.append(float(generateur.normal()))
+            lignes_c.append(float(generateur.normal()))
+            ruls.append(rul)
+            moteurs.append(moteur)
+    X = pd.DataFrame({"a": lignes_a, "b": lignes_b, "c": lignes_c})
+    return X, pd.Series(ruls), pd.Series(moteurs)
+
+
+def test_arbres_tronques_egaux_a_un_entrainement_plus_court():
+    """Les n premiers arbres d'un XGBoost de N arbres redonnent un XGBoost entraine a n arbres (base des courbes sur n_estimators)."""
+    from xgboost import XGBRegressor
+    X, y, _ = donnees_synthetiques()
+    reglages = {"max_depth": 3, "learning_rate": 0.1, "subsample": 0.7, "colsample_bytree": 0.7, "random_state": 42, "n_jobs": 1}
+    long = XGBRegressor(n_estimators=40, **reglages).fit(X, y)
+    court = XGBRegressor(n_estimators=15, **reglages).fit(X, y)
+    assert np.allclose(long.predict(X, iteration_range=(0, 15)), court.predict(X), atol=1e-4)
+
+
+def test_courbes_de_validation_sur_les_reglages(monkeypatch):
+    """Une ligne par profondeur et par nombre d'arbres, la valeur adoptee est marquee, les plis sont les memes (5 valeurs par colonne)."""
+    monkeypatch.setattr(script, "REGLAGES_COURBES_VALIDATION", {"max_depth": (2, 4), "n_estimators": (10, 20)})
+    X, y, groupes = donnees_synthetiques()
+    plis = script.calculer_plis(X, y, groupes, n_splits=5, random_state=42)
+    lignes = script.etape_courbes_validation_reglages("FD001", X, y, groupes, plis, {"max_depth": 4, "n_estimators": 20, "learning_rate": 0.2})
+    assert [(ligne["reglage"], ligne["valeur"]) for ligne in lignes] == [("max_depth", 2), ("max_depth", 4), ("n_estimators", 10), ("n_estimators", 20)]
+    assert [ligne["valeur_adoptee"] for ligne in lignes] == [False, True, False, True]
+    for ligne in lignes:
+        assert np.isfinite(ligne["rmse_entrainement_moyen"]) and np.isfinite(ligne["rmse_validation_moyen"])
+        assert ligne["rmse_validation_pli4"] > 0.0 and "rmse_validation_pli5" not in ligne
+    # la profondeur 4 et 20 arbres des reglages adoptes se retrouvent a l'identique dans les deux courbes
+    assert lignes[1]["rmse_validation_moyen"] == pytest.approx(lignes[3]["rmse_validation_moyen"], abs=1e-4)
+
+
+def test_seuil_du_classifieur_respecte_le_rappel_minimal_et_les_metriques_sont_coherentes():
+    """Le seuil de probabilite donne un rappel >= 0,95 en validation ; les metriques au seuil recoupent la definition, l'AUC est celle de scikit-learn."""
+    from sklearn.metrics import roc_auc_score
+    generateur = np.random.default_rng(1)
+    vrais = np.concatenate([np.arange(0.0, 30.0), 30.0 + 90.0 * generateur.random(300)])
+    probabilites = np.clip(0.8 - vrais / 100.0 + 0.2 * generateur.normal(size=len(vrais)), 0.0, 1.0)
+    choix = script.choisir_seuil_classifieur(vrais, probabilites, 30)
+    assert choix["rappel_validation"] >= script.so.RAPPEL_MIN_PROTOCOLE
+    fiche = script.metriques_du_classifieur(vrais, probabilites, 30, choix["seuil_probabilite"])
+    etiquettes = (vrais <= 30).astype(int)
+    alertes = (probabilites >= choix["seuil_probabilite"]).astype(int)
+    assert fiche["vp"] == int(np.sum((etiquettes == 1) & (alertes == 1)))
+    assert fiche["fn"] == int(np.sum((etiquettes == 1) & (alertes == 0)))
+    assert fiche["vn"] + fiche["fp"] + fiche["fn"] + fiche["vp"] == len(vrais)
+    assert fiche["rappel"] == pytest.approx(choix["rappel_validation"], abs=1e-12)
+    assert fiche["precision"] == pytest.approx(choix["precision_validation"], abs=1e-12)
+    assert fiche["auc_roc"] == pytest.approx(roc_auc_score(etiquettes, probabilites), abs=1e-12)
+    assert "seuil_alerte" not in fiche and fiche["proportion_positifs"] == pytest.approx(np.mean(etiquettes))
+
+
+def test_classifieur_dedie_en_validation_croisee_par_moteur(monkeypatch):
+    """Probabilites hors pli complètes entre 0 et 1, un classifieur final par horizon, deux lignes de comparaison par horizon, aucun moteur des deux cotes (assert interne)."""
+    monkeypatch.setattr(script, "HORIZONS_CLASSIFICATION", (5, 10))
+    reglages = dict(script.REGLAGES_CLASSIFIEUR)
+    reglages["n_estimators"] = 20
+    monkeypatch.setattr(script, "REGLAGES_CLASSIFIEUR", reglages)
+    X, y, groupes = donnees_synthetiques()
+    oof = np.clip(np.asarray(y) + np.random.default_rng(2).normal(scale=4.0, size=len(y)), 0.0, None)
+    resultat = script.etape_classifieur_sans_origine("FD001", X, y, groupes, oof)
+    assert sorted(resultat["probabilites_oof"]) == [5, 10]
+    for horizon in (5, 10):
+        probabilites = resultat["probabilites_oof"][horizon]
+        assert len(probabilites) == len(y) and probabilites.min() >= 0.0 and probabilites.max() <= 1.0
+        assert hasattr(resultat["classifieurs"][horizon], "predict_proba")
+    assert [ligne["methode"] for ligne in resultat["comparaison"]] == ["regression_seuil_choisi", "classifieur_dedie"] * 2
+    # un variable informative bat le hasard
+    assert resultat["lignes"][0]["auc_roc"] > 0.9
+
+
+def test_gain_natif_et_permutation_designent_la_variable_informative():
+    """Part du gain somme a 1 ; la variable "a" est en tete par le gain et par la permutation hors pli (XGBoost) ; LightGBM aussi par le gain."""
+    from lightgbm import LGBMRegressor
+    from xgboost import XGBRegressor
+    X, y, groupes = donnees_synthetiques()
+    plis = script.calculer_plis(X, y, groupes, n_splits=5, random_state=42)
+    fabrique = lambda: XGBRegressor(n_estimators=30, max_depth=3, learning_rate=0.2, random_state=42, n_jobs=1)  # noqa: E731
+    suivi = script.ajuster_par_pli(fabrique, X, y, groupes, plis, garder_modeles=True)
+    permutation = script.importance_par_permutation("FD001", "xgboost_sans_origine", X, y, suivi["modeles"], plis)
+    final = fabrique().fit(X, y)
+    gain_xgb = script.lignes_gain_natif("FD001", "xgboost_sans_origine", final, list(X.columns))
+    gain_lgb = script.lignes_gain_natif("FD001", "lightgbm_sans_origine", LGBMRegressor(n_estimators=30, verbose=-1, n_jobs=1).fit(X, y), list(X.columns))
+    for gains in (gain_xgb, gain_lgb):
+        assert sum(ligne["part_gain"] for ligne in gains) == pytest.approx(1.0, abs=1e-9)
+        assert [ligne["variable"] for ligne in gains if ligne["rang_gain"] == 1] == ["a"]
+    assert [ligne["variable"] for ligne in permutation if ligne["rang_permutation"] == 1] == ["a"]
+    fusion = script.fusionner_importances(gain_xgb + gain_lgb, permutation)
+    assert len(fusion) == 6
+    for ligne in fusion:
+        if ligne["modele"] == "lightgbm_sans_origine":
+            assert np.isnan(ligne["hausse_rmse_permutation"])  # permutation non faite pour LightGBM
+        elif ligne["variable"] == "a":
+            assert ligne["hausse_rmse_permutation"] > 1.0
+
+
+def test_variables_du_dernier_cycle_redonnent_la_prediction_du_produit(modeles_temporaires):
+    """Les variables du dernier cycle donnees au classifieur sont celles dont se sert `predire_sans_origine` (meme prediction du XGBoost)."""
+    modeles = modeles_temporaires["modeles"]
+    mesures = modeles_temporaires["mesures"]
+    variables = script.variables_du_dernier_cycle([mesures, mesures.iloc[:60]], modeles)
+    entree = modeles["modeles"]["xgboost_sans_origine"]
+    assert list(variables.columns) == list(entree["feature_cols"]) and len(variables) == 2
+    for position, extrait in enumerate([mesures, mesures.iloc[:60]]):
+        produit = so.predire_sans_origine(extrait, "FD001", modeles)["predictions"]["xgboost_sans_origine"]
+        direct = float(max(entree["objet"].predict(variables.iloc[[position]])[0], 0.0))
+        assert produit == pytest.approx(direct, abs=TOLERANCE)
+
+
+@pytest.fixture(scope="module")
+def sortie_synthetique():
+    """
+    Etats et test synthetiques (deux sous-jeux) construits avec les VRAIES fonctions d'etape, sur de petits reglages, pour les figures et le rapport.
+
+    Returns
+    -------
+    dict
+        "etats", "test", "contexte" (de quoi appeler `ecrire_figures` et les sections du README).
+    """
+    from sklearn.metrics import roc_auc_score  # noqa: F401 (verifie la presence de scikit-learn pour les courbes)
+    anciennes = (script.HORIZONS_CLASSIFICATION, script.REGLAGES_CLASSIFIEUR, script.REGLAGES_COURBES_VALIDATION, script.HORIZON_FIGURES)
+    reglages = dict(script.REGLAGES_CLASSIFIEUR)
+    reglages["n_estimators"] = 15
+    script.HORIZONS_CLASSIFICATION = (5, 10, 20)
+    script.REGLAGES_CLASSIFIEUR = reglages
+    script.REGLAGES_COURBES_VALIDATION = {"max_depth": (2, 4), "n_estimators": (10, 20)}
+    script.HORIZON_FIGURES = 10
+    try:
+        etats = {}
+        test = {"classification": [], "classifieur": [], "comparaison_classification": [], "scores": {}}
+        comparaison = []
+        petits = {"max_depth": 3, "n_estimators": 20, "learning_rate": 0.2}
+        for numero, sous_jeu in enumerate(["FD001", "FD002"]):
+            X, y, groupes = donnees_synthetiques(graine=numero)
+            plis = script.calculer_plis(X, y, groupes, n_splits=5, random_state=42)
+            fabrique = script.construire_fabrique_depuis_config(so.configuration_sans_origine("xgboost_sans_origine", petits))
+            suivi = script.ajuster_par_pli(fabrique, X, y, groupes, plis, borner_a_zero=True, garder_modeles=True)
+            oof = suivi["predictions_oof"]
+            diagnostic = []
+            for pli in range(5):
+                diagnostic.append({"modele": "xgboost_sans_origine", "rmse_entrainement": suivi["rmse_entrainement"][pli],
+                                   "rmse_validation": suivi["rmse_validation"][pli]})
+            courbe_validation = []
+            for fenetre in (10, 20):
+                courbe_validation.append({"fenetre": fenetre, "rmse_entrainement_moyen": 3.0 - fenetre / 20.0, "rmse_validation_moyen": 9.0 - fenetre / 10.0,
+                                          "rmse_validation_ecart_type": 0.5, "nb_variables": 3, "rapport_validation_sur_entrainement": 2.0})
+            classification = []
+            for horizon in (5, 10, 20):
+                fiche = script.metriques_classification_alerte(y, oof, horizon=horizon)
+                fiche["sous_jeu"] = sous_jeu
+                fiche["modele"] = "xgboost_sans_origine"
+                classification.append(fiche)
+            classifieur = script.etape_classifieur_sans_origine(sous_jeu, X, y, groupes, oof)
+            importance = script.fusionner_importances(
+                script.lignes_gain_natif(sous_jeu, "xgboost_sans_origine", fabrique().fit(X, y), list(X.columns)),
+                script.importance_par_permutation(sous_jeu, "xgboost_sans_origine", X, y, suivi["modeles"], plis))
+            courbe_apprentissage = script.etape_courbe_apprentissage_sans_origine(sous_jeu, "xgboost_sans_origine", X, y, groupes, plis, petits)
+            etats[sous_jeu] = {
+                "y": np.asarray(y, dtype=float), "oof": {"xgboost_sans_origine": oof}, "diagnostic_par_pli": diagnostic,
+                "courbe_validation": courbe_validation,
+                "courbes_reglages": script.etape_courbes_validation_reglages(sous_jeu, X, y, groupes, plis, petits),
+                "courbe_apprentissage": courbe_apprentissage, "courbe_apprentissage_lightgbm": courbe_apprentissage,
+                "classification": classification, "classifieur": classifieur, "importance": importance,
+                "cv": [{"modele": "xgboost_sans_origine", "mape_cv_moyenne": 12.5}],
+            }
+            comparaison = comparaison + classifieur["comparaison"]
+            # un « test » synthetique : 30 moteurs, une ligne chacun
+            generateur = np.random.default_rng(10 + numero)
+            vrais_test = generateur.uniform(0.0, 60.0, size=30)
+            predits_test = np.clip(vrais_test + generateur.normal(scale=5.0, size=30), 0.0, None)
+            variables_test = pd.DataFrame({"a": vrais_test + generateur.normal(scale=2.0, size=30), "b": generateur.normal(size=30), "c": generateur.normal(size=30)})
+            mesure = script.evaluer_classifieur_au_test(sous_jeu, classifieur, variables_test, vrais_test, predits_test)
+            test["classifieur"] = test["classifieur"] + mesure["lignes"]
+            test["comparaison_classification"] = test["comparaison_classification"] + mesure["comparaison"]
+            for horizon in (5, 10, 20):
+                fiche = script.metriques_classification_alerte(vrais_test, predits_test, horizon=horizon)
+                fiche["sous_jeu"] = sous_jeu
+                fiche["modele"] = "xgboost_sans_origine"
+                test["classification"].append(fiche)
+            test["scores"][sous_jeu] = {"vrais": vrais_test, "predits": predits_test, "probabilites": mesure["probabilites"]}
+        comparaison = comparaison + test["comparaison_classification"]
+        contexte = {"etats": etats, "sous_jeux": ["FD001", "FD002"], "test": test, "comparaison_classification": comparaison}
+        yield {"etats": etats, "test": test, "contexte": contexte}
+    finally:
+        (script.HORIZONS_CLASSIFICATION, script.REGLAGES_CLASSIFIEUR, script.REGLAGES_COURBES_VALIDATION, script.HORIZON_FIGURES) = anciennes
+
+
+def test_les_sept_figures_sont_ecrites_et_identiques_d_une_execution_a_l_autre(sortie_synthetique, tmp_path):
+    """Sept PNG non vides ; une seconde ecriture donne les memes octets (pas de date dans l'image) ; sans test, les panneaux de test sont omis sans erreur."""
+    etats, test = sortie_synthetique["etats"], sortie_synthetique["test"]
+    premier = str(tmp_path / "un")
+    second = str(tmp_path / "deux")
+    noms = script.ecrire_figures(etats, test, ["FD001", "FD002"], premier)
+    assert sorted(noms) == sorted([nom for nom, _ in script.DESCRIPTION_FIGURES])
+    assert script.ecrire_figures(etats, test, ["FD001", "FD002"], second) == noms
+    for nom in noms:
+        octets = open(os.path.join(premier, nom), "rb").read()
+        assert len(octets) > 5000 and octets[:4] == b"\x89PNG"
+        assert octets == open(os.path.join(second, nom), "rb").read(), nom
+    sans_test = script.ecrire_figures(etats, None, ["FD001"], str(tmp_path / "sans_test"))
+    assert len(sans_test) == 7
+
+
+def test_les_sections_du_rapport_se_construisent_sans_chemin_absolu(sortie_synthetique):
+    """Classifieur, courbes sur les reglages, importance, figures, metriques gardees ou ecartees : du texte, des chiffres, aucun chemin absolu."""
+    contexte = dict(sortie_synthetique["contexte"])
+    contexte["figures"] = [nom for nom, _ in script.DESCRIPTION_FIGURES]
+    contexte["figures_dans_le_depot"] = False
+    texte = "\n".join(script.lignes_classification_methodes(contexte) + script.lignes_courbes_reglages(contexte) + script.lignes_importance(contexte)
+                      + script.lignes_figures(contexte) + script.lignes_metriques_gardees_ou_ecartees(contexte))
+    for attendu in ["Méthode 1 contre méthode 2", "Courbes de validation selon la complexité", "Importance des variables", "Figures (protocole §9)",
+                    "Métriques gardées ou écartées", "MAPE | **Écartée**", "FD001 12,5", "HORS du dépôt"]:
+        assert attendu in texte, attendu
+    assert RACINE_DEPOT not in texte and "/private" not in texte and "/tmp" not in texte
+    assert "](../../figures/sans_origine/" not in texte  # dossier de travail : aucun lien vers le depot
+
+
+def test_le_tableau_du_protocole_dit_si_les_figures_sont_faites():
+    """Avec des figures le tableau dit « Fait » pour §9 ; sans figures il dit « Non fait dans cette exécution »."""
+    sans = "\n".join(script.lignes_tableau_protocole({"test": None, "nb_essais_optuna": 0}))
+    avec = "\n".join(script.lignes_tableau_protocole({"test": None, "nb_essais_optuna": 0, "figures": ["a.png"]}))
+    assert "§9 Figures (prédite contre vraie, résidus, ROC, matrice de confusion) | **Non fait dans cette exécution**" in sans
+    assert "Sept figures" in avec and "Sept figures" not in sans
+    # sans test lu, la ligne §9 ne pretend pas que le test est lu a K = 0
+    assert "test non lu dans cette exécution" in avec
+    assert "le test est lu à K = 0" not in avec
+    # avec un test lu, le texte d'origine est conserve
+    avec_test = "\n".join(script.lignes_tableau_protocole({"test": {"resume": []}, "nb_essais_optuna": 0, "figures": ["a.png"]}))
+    assert "le test est lu à K = 0" in avec_test
+
+
+def test_les_descriptions_des_figures_sans_test_ne_parlent_pas_du_test():
+    """Sans test lu, aucune description de figure ne mentionne le panneau de test."""
+    for nom, description in script.DESCRIPTION_FIGURES:
+        texte = script.description_figure_sans_test(description)
+        assert "test" not in texte, nom

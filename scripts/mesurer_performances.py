@@ -54,6 +54,12 @@ Option --demonstration : mesure, en sous-processus avec le meme interpreteur, la
 prediction (streamlit AppTest : temps de rendu SANS navigateur). Elle ecrit demonstration_<date>_<HHMM>.json et
 demonstration_<date>_<HHMM>_sortie_brute.txt dans docs/resultats/mesures/ et ajoute une section au README, sans toucher
 aux archives de latence.
+
+Option --api : lance l'API (uvicorn, port libre, un seul processus, reutilise scripts/verifier_api.py), attend /sante (duree du
+demarrage), puis, pour 6 cas (POST /predire origine connue et sans origine en sous-jeu auto, sur le moteur 1 du test de FD001 (le plus
+court) puis sur celui qui a le plus de cycles (cherche par le calcul : l'API est interrogee moteur par moteur) ; POST /predire/fichier ; GET /sante), fait 10 appels de chauffe non comptes puis 240 appels sequentiels chronometres cote client (httpx ; --nb-chauffe
+et --nb-appels pour changer). Ecrit api_<date>_<HHMM>.json et api_<date>_<HHMM>_brut.csv.gz dans docs/resultats/mesures/ et ajoute
+une section au README. L'API est toujours arretee a la fin. Le p95 est compare a l'objectif de 200 ms (EX-23) pour information.
 """
 
 import argparse
@@ -66,6 +72,7 @@ import json
 import os
 import platform
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -78,6 +85,8 @@ DOSSIER_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 RACINE_DEPOT = os.path.dirname(DOSSIER_SCRIPTS)
 if RACINE_DEPOT not in sys.path:
     sys.path.insert(0, RACINE_DEPOT)
+if DOSSIER_SCRIPTS not in sys.path:
+    sys.path.insert(0, DOSSIER_SCRIPTS)  # pour "import verifier_api" (mode --api), quel que soit le dossier de lancement
 
 DOSSIER_MESURES = os.path.join(RACINE_DEPOT, "docs", "resultats", "mesures")
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
@@ -663,6 +672,7 @@ def ecrire_readme(resultat, chemin, nom_json, nom_brut):
         fichier.write("\n".join(lignes))
     # une mesure de demonstration deja archivee dans ce dossier reste dans le README (section ajoutee a la fin)
     completer_readme_demonstration(os.path.dirname(os.path.abspath(chemin)))
+    completer_readme_api(os.path.dirname(os.path.abspath(chemin)))  # (sans effet s'il n'y a pas d'archive de l'API)
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1222,13 +1232,18 @@ def completer_readme_demonstration(dossier):
     nom_brut = nom_json[:-len(".json")] + "_sortie_brute.txt"
     with open(chemin_readme, "r", encoding="utf-8") as fichier:
         texte = fichier.read()
+    # on coupe a partir de la premiere des deux sections (demonstration, puis API) : l'ordre du README est fixe
     position = texte.find(MARQUEUR_SECTION_DEMONSTRATION)
+    position_api = texte.find(MARQUEUR_SECTION_API)
+    if position < 0 or (position_api >= 0 and position_api < position):
+        position = position_api
     if position >= 0:
         texte = texte[:position]
     texte = texte.rstrip("\n") + "\n\n"
     section = "\n".join(lignes_section_demonstration(archive, nom_json, nom_brut))
     with open(chemin_readme, "w", encoding="utf-8") as fichier:
         fichier.write(texte + section)
+    completer_readme_api(dossier)  # la section de l'API vient apres celle de la demonstration
     return True
 
 
@@ -1300,6 +1315,592 @@ def mesurer_la_demonstration(arguments):
 
 
 # ---------------------------------------------------------------------------------------------------
+# Option --api : latence HTTP de l'API (lancee en local, interrogee comme un client)
+# ---------------------------------------------------------------------------------------------------
+
+PREFIXE_API = "api_"
+MARQUEUR_SECTION_API = "<!-- section-api -->"
+NB_APPELS_API_DEFAUT = 240  # appels mesures par cas (comme une serie de latence : 12 moteurs x 20 cycles)
+NB_CHAUFFE_API_DEFAUT = 10  # appels de chauffe par cas, non comptes
+DELAI_CLIENT_S = 120  # delai maximal d'une requete du client (le premier appel charge les modeles)
+COLONNES_BRUT_API = ["cas", "appel", "duree_ms"]
+
+
+def resumer_appels(durees_ms):
+    """
+    Resume les durees des appels HTTP d'un cas : nombre, mediane, 95e centile, maximum et moyenne.
+
+    Parameters
+    ----------
+    durees_ms : list de float
+        Les durees mesurees, en ms.
+
+    Returns
+    -------
+    dict
+        Les cles de `resumer_valeurs` plus "moyenne".
+    """
+    resume = resumer_valeurs(durees_ms)
+    resume["moyenne"] = float(np.mean(np.asarray(durees_ms, dtype=float)))
+    return resume
+
+
+def mesures_en_texte_brut(lignes):
+    """
+    Ecrit des lignes de mesures au format C-MAPSS brut (une ligne par cycle, nombres separes par des espaces).
+
+    Parameters
+    ----------
+    lignes : list de list
+        Les lignes de 26 nombres renvoyees par GET /moteurs-test.
+
+    Returns
+    -------
+    str
+        Le texte envoye comme fichier a POST /predire/fichier.
+    """
+    textes = []
+    for ligne in lignes:
+        cases = []
+        for valeur in ligne:
+            cases.append(repr(float(valeur)))
+        textes.append(" ".join(cases))
+    return "\n".join(textes)
+
+
+def longueurs_des_moteurs_test(client):
+    """
+    Compte les cycles de chaque moteur du jeu de test de FD001 en les demandant a l'API (GET /moteurs-test/FD001/<numero>
+    pour 1, 2, 3... jusqu'au 404) : rien n'est ecrit en dur et aucun fichier de test n'est lu hors des lecteurs du depot.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        Le client (adresse de base deja reglee) ; un faux client de meme interface convient aux tests.
+
+    Returns
+    -------
+    tuple (dict, list, list)
+        Le dict : "nb_moteurs", "cycles_min", "cycles_max", "numero_court" (le premier moteur le plus court) et "numero_long"
+        (le premier moteur le plus long) ; puis les mesures du moteur court et celles du moteur long.
+
+    Raises
+    ------
+    RuntimeError
+        Si l'API ne repond ni 200 ni 404, ou n'a aucun moteur.
+    """
+    nb_moteurs = 0
+    numero_court = None
+    numero_long = None
+    lignes_court = None
+    lignes_long = None
+    numero = 1
+    while True:
+        reponse = client.get("/moteurs-test/FD001/" + str(numero))
+        if reponse.status_code == 404:
+            break
+        if reponse.status_code != 200:
+            raise RuntimeError("GET /moteurs-test/FD001/" + str(numero) + " : HTTP " + str(reponse.status_code))
+        lignes = reponse.json()["mesures"]
+        nb_moteurs = numero
+        if numero_court is None or len(lignes) < len(lignes_court):
+            numero_court = numero
+            lignes_court = lignes
+        if numero_long is None or len(lignes) > len(lignes_long):
+            numero_long = numero
+            lignes_long = lignes
+        numero = numero + 1
+    if nb_moteurs == 0:
+        raise RuntimeError("L'API ne renvoie aucun moteur de test de FD001.")
+    longueurs = {}
+    longueurs["nb_moteurs"] = nb_moteurs
+    longueurs["cycles_min"] = len(lignes_court)
+    longueurs["cycles_max"] = len(lignes_long)
+    longueurs["numero_court"] = numero_court
+    longueurs["numero_long"] = numero_long
+    return longueurs, lignes_court, lignes_long
+
+
+def definir_cas_api(lignes, numero=1, lignes_long=None, numero_long=None):
+    """
+    Liste les cas mesures : chacun est une requete decrite par une methode, un chemin et un corps.
+
+    Parameters
+    ----------
+    lignes : list de list
+        Les mesures du moteur le plus court du jeu de test de FD001 (obtenues par GET /moteurs-test/FD001/<numero>).
+    numero : int
+        Numero de ce moteur (le moteur 1 de FD001 est le plus court).
+    lignes_long, numero_long : list de list, int ou None
+        Les mesures et le numero du moteur qui a le plus de cycles ; s'ils sont donnes, deux cas de /predire s'ajoutent.
+
+    Returns
+    -------
+    list de dict
+        Par cas : "nom", "methode", "chemin", "moteur" et "nb_cycles" (None pour /sante) et, selon le cas, "json" ou
+        "fichier" + "champs".
+    """
+    cas = []
+    cas.append({"nom": "POST /predire, origine connue", "methode": "POST", "chemin": "/predire",
+                "json": {"sous_jeu": "FD001", "origine_connue": True, "mesures": lignes}})
+    cas.append({"nom": "POST /predire, sans origine, sous-jeu auto", "methode": "POST", "chemin": "/predire",
+                "json": {"sous_jeu": "auto", "origine_connue": False, "mesures": lignes}})
+    cas.append({"nom": "POST /predire/fichier, origine connue", "methode": "POST", "chemin": "/predire/fichier",
+                "fichier": mesures_en_texte_brut(lignes), "champs": {"sous_jeu": "FD001", "origine_connue": "true"}})
+    cas.append({"nom": "GET /sante", "methode": "GET", "chemin": "/sante"})
+    for un_cas in cas:
+        if un_cas["chemin"] != "/sante":
+            un_cas["moteur"] = numero
+            un_cas["nb_cycles"] = len(lignes)
+    if lignes_long is not None:
+        cas.append({"nom": "POST /predire, origine connue, moteur long", "methode": "POST", "chemin": "/predire",
+                    "moteur": numero_long, "nb_cycles": len(lignes_long),
+                    "json": {"sous_jeu": "FD001", "origine_connue": True, "mesures": lignes_long}})
+        cas.append({"nom": "POST /predire, sans origine, sous-jeu auto, moteur long", "methode": "POST", "chemin": "/predire",
+                    "moteur": numero_long, "nb_cycles": len(lignes_long),
+                    "json": {"sous_jeu": "auto", "origine_connue": False, "mesures": lignes_long}})
+    return cas
+
+
+def envoyer_cas(client, cas):
+    """
+    Envoie la requete d'un cas, lit toute la reponse et verifie le code 200.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        Le client (adresse de base deja reglee).
+    cas : dict
+        Un element de `definir_cas_api`.
+
+    Returns
+    -------
+    httpx.Response
+        La reponse (le corps n'est decode que si l'appelant le demande).
+
+    Raises
+    ------
+    RuntimeError
+        Si le service ne repond pas 200 (une mesure de latence sur des erreurs n'aurait aucun sens).
+    """
+    if cas["methode"] == "GET":
+        reponse = client.get(cas["chemin"])
+    elif "fichier" in cas:
+        reponse = client.post(cas["chemin"], data=cas["champs"], files={"fichier": ("moteur.txt", cas["fichier"])})
+    else:
+        reponse = client.post(cas["chemin"], json=cas["json"])
+    if reponse.status_code != 200:
+        raise RuntimeError(cas["nom"] + " : HTTP " + str(reponse.status_code) + " : " + reponse.text[:300])
+    return reponse
+
+
+def chronometrer_cas(client, cas, nb_chauffe, nb_appels):
+    """
+    Fait `nb_chauffe` appels de chauffe (non comptes), puis `nb_appels` appels sequentiels chronometres cote client.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        Le client.
+    cas : dict
+        Un element de `definir_cas_api`.
+    nb_chauffe : int
+        Appels de chauffe ; le tout premier est garde a part (« premier appel »), il peut charger des modeles.
+    nb_appels : int
+        Appels mesures.
+
+    Returns
+    -------
+    dict
+        "premier_appel_ms" (None sans chauffe), "durees_ms" (une valeur par appel mesure, dans l'ordre) et, lus dans la
+        reponse du premier appel de chauffe : "statut" pour /sante, "sous_jeu_utilise", "mode" et "modeles" (cles triees)
+        pour les cas de prediction (absents sans chauffe).
+    """
+    resultat = {"premier_appel_ms": None, "durees_ms": []}
+    for rang in range(nb_chauffe):
+        debut = time.perf_counter()
+        reponse = envoyer_cas(client, cas)
+        if rang == 0:
+            resultat["premier_appel_ms"] = round(1000.0 * (time.perf_counter() - debut), 4)
+            # ce qui a repondu (decode apres la mesure du temps, hors chronometre)
+            corps = reponse.json()
+            if cas["chemin"] == "/sante":
+                resultat["statut"] = corps.get("statut")
+            else:
+                resultat["sous_jeu_utilise"] = corps.get("sous_jeu")
+                resultat["mode"] = corps.get("mode")
+                cles = []
+                for cle in corps.get("modeles", {}):
+                    cles.append(cle)
+                resultat["modeles"] = sorted(cles)
+    for _ in range(nb_appels):
+        debut = time.perf_counter()
+        envoyer_cas(client, cas)
+        resultat["durees_ms"].append(round(1000.0 * (time.perf_counter() - debut), 4))
+    return resultat
+
+
+def attendre_premiere_reponse(base, processus, lancement):
+    """
+    Attend la premiere reponse 200 de /sante et renvoie la duree depuis `lancement` (sondage toutes les 50 ms).
+
+    Parameters
+    ----------
+    base : str
+        Adresse de base du service.
+    processus : subprocess.Popen
+        Le serveur lance par ce script (s'il s'arrete avant de repondre, on abandonne).
+    lancement : float
+        Instant (time.perf_counter) du lancement du processus.
+
+    Returns
+    -------
+    float
+        Duree en secondes entre le lancement et la premiere reponse 200 de /sante (/sante lit les modeles : elle est comprise).
+
+    Raises
+    ------
+    RuntimeError
+        Si le serveur s'arrete ou ne repond pas dans le delai de `verifier_api`.
+    """
+    import verifier_api as va
+    while time.perf_counter() - lancement < va.DELAI_DEMARRAGE_S:
+        if processus.poll() is not None:
+            raise RuntimeError("Le serveur s'est arrete avant de repondre (code " + str(processus.returncode) + ").")
+        try:
+            code, _ = va.appeler(base + "/sante")
+            if code == 200:
+                return round(time.perf_counter() - lancement, 3)
+        except OSError:
+            pass  # le serveur n'ecoute pas encore (URLError est une OSError)
+        time.sleep(0.05)
+    raise RuntimeError("Pas de reponse de /sante en " + str(va.DELAI_DEMARRAGE_S) + " s.")
+
+
+def arreter_serveur(processus):
+    """Arrete le serveur lance par ce script : SIGTERM, puis SIGKILL s'il ne s'arrete pas en 15 s."""
+    processus.terminate()
+    try:
+        processus.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        processus.kill()
+        processus.wait()
+
+
+def assembler_archive_api(conditions, charge_debut, charge_fin, heure_fin, demarrage_s, nb_appels, nb_chauffe, nb_cycles, resultats,
+                          longueurs):
+    """
+    Assemble le JSON archive de la mesure de latence HTTP.
+
+    Parameters
+    ----------
+    conditions : dict
+        Resultat de `relever_conditions`, LU AVANT toute ecriture.
+    charge_debut, charge_fin : list de float
+        Charge de la machine avant le lancement de l'API et apres le dernier appel.
+    heure_fin : datetime.datetime
+        Fin de la mesure.
+    demarrage_s : float
+        Duree du lancement a la premiere reponse de /sante.
+    nb_appels, nb_chauffe : int
+        Appels mesures et appels de chauffe par cas.
+    nb_cycles : int
+        Nombre de cycles du moteur envoye (la latence depend de la longueur du suivi).
+    resultats : dict
+        Nom du cas -> resultat de `chronometrer_cas` (plus "moteur" et "nb_cycles" du moteur envoye, poses par `mesurer_l_api`).
+    longueurs : dict
+        Resultat de `longueurs_des_moteurs_test` (nombre de moteurs, cycles min et max, numero du plus long).
+
+    Returns
+    -------
+    dict
+        L'archive (les durees brutes restent dans le fichier brut, pas dans le JSON).
+    """
+    archive = {}
+    archive["type"] = "api"
+    archive["date"] = heure_fin.date().isoformat()
+    archive["heure_fin"] = heure_fin.strftime("%H:%M:%S")
+    archive["script"] = "scripts/mesurer_performances.py --api"
+    archive["objectif"] = OBJECTIF
+    archive["conditions"] = conditions
+    commit = conditions["commit"]
+    if not conditions["arbre_de_travail_propre"]:
+        commit = commit + " + modifications locales"
+    archive["commit_affiche"] = commit
+    archive["charge_systeme"] = {"debut": charge_debut, "fin": charge_fin}
+    protocole = {}
+    protocole["nb_appels"] = nb_appels
+    protocole["nb_chauffe"] = nb_chauffe
+    protocole["moteur"] = ("moteur " + str(longueurs["numero_court"]) + " du jeu de test de FD001 (GET /moteurs-test/FD001/" + str(longueurs["numero_court"])
+                           + ") ; deux cas de /predire sont refaits sur le moteur de FD001 qui a le plus de cycles")
+    protocole["nb_cycles"] = nb_cycles
+    protocole["moteurs_test"] = longueurs
+    protocole["client"] = "httpx " + conditions["paquets"].get("httpx", "version inconnue") + ", une connexion réutilisée, appels séquentiels"
+    protocole["serveur"] = "uvicorn, un seul processus, 127.0.0.1, port libre"
+    archive["protocole"] = protocole
+    archive["demarrage_s"] = demarrage_s
+    archive["cas"] = {}
+    for nom in resultats:
+        resume = resumer_appels(resultats[nom]["durees_ms"])
+        entree = {}
+        entree["nb"] = resume["nb"]
+        entree["mediane_ms"] = round(resume["mediane"], 4)
+        entree["p95_ms"] = round(resume["p95"], 4)
+        entree["max_ms"] = round(resume["max"], 4)
+        entree["moyenne_ms"] = round(resume["moyenne"], 4)
+        entree["premier_appel_ms"] = resultats[nom]["premier_appel_ms"]
+        entree["ecart_p95_objectif_ms"] = round(resume["p95"] - OBJECTIF["valeur_ms"], 4)
+        entree["objectif_tenu"] = bool(resume["p95"] <= OBJECTIF["valeur_ms"])
+        # ce qui a repondu, lu au premier appel de chauffe (les arbres .joblib ne sont pas versionnes : cela depend de la machine)
+        for cle in ["moteur", "nb_cycles", "statut", "sous_jeu_utilise", "mode", "modeles"]:
+            if cle in resultats[nom]:
+                entree[cle] = resultats[nom][cle]
+        archive["cas"][nom] = entree
+    return archive
+
+
+def ecrire_archive_api(archive, resultats, dossier_sortie, horodatage):
+    """
+    Ecrit le JSON archive et le fichier brut (CSV compresse, une ligne par appel mesure).
+
+    Parameters
+    ----------
+    archive : dict
+        Resultat de `assembler_archive_api`.
+    resultats : dict
+        Nom du cas -> resultat de `chronometrer_cas`.
+    dossier_sortie : str
+        Dossier d'ecriture (cree si besoin).
+    horodatage : str
+        "AAAA-MM-JJ_HHMM", partie variable du nom des fichiers.
+
+    Returns
+    -------
+    tuple (str, str) ou None
+        Les noms du JSON et du fichier brut ; None si le JSON existe deja (une archive n'est jamais ecrasee).
+    """
+    os.makedirs(dossier_sortie, exist_ok=True)
+    nom_json = PREFIXE_API + horodatage + ".json"
+    nom_brut = PREFIXE_API + horodatage + "_brut.csv.gz"
+    if os.path.exists(os.path.join(dossier_sortie, nom_json)):
+        return None
+    with open(os.path.join(dossier_sortie, nom_json), "w", encoding="utf-8") as fichier:
+        json.dump(archive, fichier, indent=2, ensure_ascii=False)
+        fichier.write("\n")
+    with gzip.open(os.path.join(dossier_sortie, nom_brut), "wt", newline="", encoding="utf-8") as fichier:
+        ecrivain = csv.writer(fichier)
+        ecrivain.writerow(COLONNES_BRUT_API)
+        for nom in resultats:
+            for rang, duree in enumerate(resultats[nom]["durees_ms"]):
+                ecrivain.writerow([nom, rang + 1, duree])
+    return nom_json, nom_brut
+
+
+def lignes_section_api(archive, nom_json, nom_brut):
+    """
+    Redige la section « Latence HTTP de l'API » du README des mesures.
+
+    Parameters
+    ----------
+    archive : dict
+        Le JSON d'une mesure de latence HTTP.
+    nom_json, nom_brut : str
+        Noms des deux fichiers de cette mesure (cites dans la section).
+
+    Returns
+    -------
+    list de str
+        Les lignes de la section, marqueur compris.
+    """
+    conditions = archive["conditions"]
+    protocole = archive["protocole"]
+    objectif = archive["objectif"]["valeur_ms"]
+    lignes = []
+    lignes.append(MARQUEUR_SECTION_API)
+    lignes.append("## Latence HTTP de l'API")
+    lignes.append("")
+    lignes.append("Mesure du " + archive["date"] + " (fin à " + archive["heure_fin"] + "), faite par `python scripts/mesurer_performances.py --api`. "
+                  "Valeurs : [`" + nom_json + "`](" + nom_json + "). Une ligne par appel : [`" + nom_brut + "`](" + nom_brut + ").")
+    lignes.append("")
+    lignes.append("- Commit du code mesuré : `" + archive["commit_affiche"] + "`")
+    lignes.append("- Plateforme : " + conditions["systeme"] + ", " + str(conditions["processeur"]) + ", Python " + conditions["python"])
+    lignes.append("- Versions : " + json.dumps(conditions["paquets"], ensure_ascii=False))
+    lignes.append("- Charge de la machine (`os.getloadavg`, 1, 5 et 15 minutes) : " + str(archive["charge_systeme"]["debut"])
+                  + " au début, " + str(archive["charge_systeme"]["fin"]) + " à la fin.")
+    if not conditions["arbre_de_travail_propre"]:
+        lignes.append("- ATTENTION : l'arbre de travail contenait des modifications non commitées : mesure NON définitive, à régénérer après le commit.")
+    lignes.append("- Protocole : " + protocole["serveur"] + " ; client " + protocole["client"] + " ; " + str(protocole["nb_chauffe"])
+                  + " appels de chauffe non comptés, puis " + str(protocole["nb_appels"]) + " appels mesurés par cas ; requêtes sur le " + protocole["moteur"] + " ; journal d'accès d'uvicorn désactivé.")
+    lignes.append("- Démarrage : " + str(archive["demarrage_s"]) + " s entre le lancement d'uvicorn et la première réponse 200 de `/sante` "
+                  "(`/sante` lit les modèles au premier appel : leur chargement est compris).")
+    lignes.append("")
+    lignes.append("Durée d'un appel, chronométrée côté client, en ms (écart = p95 − " + str(objectif) + " ms ; négatif = marge) :")
+    lignes.append("")
+    lignes.append("| Cas | Appels | Premier appel (ms) | Médiane (ms) | Moyenne (ms) | p95 (ms) | Max (ms) | Écart du p95 | Pour information | Ce qui a répondu | Moteur envoyé |")
+    lignes.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for nom in archive["cas"]:
+        mesure = archive["cas"][nom]
+        verdict = "au-dessus de " + str(objectif) + " ms"
+        if mesure["objectif_tenu"]:
+            verdict = "sous " + str(objectif) + " ms"
+        reponse = ""
+        if "statut" in mesure:
+            reponse = "statut « " + str(mesure["statut"]) + " »"
+        if "modeles" in mesure:
+            reponse = (str(mesure["sous_jeu_utilise"]) + ", mode " + str(mesure["mode"]) + ", " + str(len(mesure["modeles"]))
+                       + " modèles : " + ", ".join(mesure["modeles"]))
+        moteur = ""
+        if "moteur" in mesure:
+            moteur = "moteur " + str(mesure["moteur"]) + " de FD001, " + str(mesure["nb_cycles"]) + " cycles"
+        lignes.append("| " + nom + " | " + str(mesure["nb"]) + " | " + str(mesure["premier_appel_ms"]) + " | " + str(mesure["mediane_ms"])
+                      + " | " + str(mesure["moyenne_ms"]) + " | " + str(mesure["p95_ms"]) + " | " + str(mesure["max_ms"])
+                      + " | " + format(mesure["ecart_p95_objectif_ms"], "+.4f") + " | " + verdict + " | " + reponse + " | " + moteur + " |")
+    lignes.append("")
+    lignes.append("Comparaison à l'exigence EX-23 (p95 ≤ " + str(objectif) + " ms), donnée pour information seulement : EX-23 vise une prédiction "
+                  "au cycle t par modèle (préparation + modèle, tableaux ci-dessus), pas un appel HTTP complet. Un appel de `/predire` "
+                  "fait prédire tous les modèles du mode choisi et construit la réponse.")
+    lignes.append("")
+    lignes.append("Ce que la mesure inclut : l'envoi de la requête et la réception complète de la réponse sur la boucle locale (127.0.0.1) ; "
+                  "côté client, l'encodage du corps (JSON pour `/predire`, formulaire multipart pour `/predire/fichier`), sans décodage du JSON de la réponse ; "
+                  "côté serveur, pour les cinq cas de prédiction (routes `/predire` et `/predire/fichier`) : la lecture et la validation de la requête, la préparation des mesures, les prédictions "
+                  "de tous les modèles du mode, les intervalles, la construction et la sérialisation JSON de la réponse et l'écriture du journal de l'API "
+                  "(dossier temporaire). `GET /sante` lit l'état des modèles et lance `git rev-parse` à chaque appel.")
+    lignes.append("")
+    lignes.append("Ce qu'elle n'inclut pas :")
+    lignes.append("")
+    lignes.append("- Aucun vrai réseau (pas de latence entre deux machines, pas de TLS, pas de pare-feu ni de répartiteur de charge) : un service en ligne ajouterait ces temps.")
+    lignes.append("- Aucun appel simultané : un seul client, les appels l'un après l'autre ; le serveur calcule sous un verrou, des clients concurrents attendraient leur tour.")
+    lignes.append("- Aucun démarrage à froid par requête : les modèles sont chargés avant la mesure (par `/sante` au démarrage, puis par les appels de chauffe) ; le premier appel de chaque cas est donné à part.")
+    lignes.append("- Une seule connexion réutilisée (keep-alive) : l'ouverture d'une connexion par requête n'est pas dans les durées.")
+    longueurs = protocole["moteurs_test"]
+    lignes.append("- Deux moteurs seulement, de FD001 : le moteur " + str(longueurs["numero_court"]) + " (" + str(protocole["nb_cycles"]) + " cycles, le plus court des "
+                  + str(longueurs["nb_moteurs"]) + " moteurs de test de FD001, qui en ont de " + str(longueurs["cycles_min"]) + " à "
+                  + str(longueurs["cycles_max"]) + ") pour les trois premiers cas de prédiction, et le moteur " + str(longueurs["numero_long"]) + " ("
+                  + str(longueurs["cycles_max"]) + " cycles, le plus long) pour les deux cas « moteur long » de `/predire`. "
+                  "`/predire/fichier` n'est mesuré que sur le moteur court ; aucun moteur de FD002 à FD004 n'est envoyé. En sous-jeu auto, la détection aiguille les moteurs de FD001 (un seul régime) vers "
+                  "les modèles sans origine de FD003 : ce sont eux que mesurent ces deux cas. Les modèles origine connue de FD002 à FD004 et les modèles "
+                  "sans origine de FD002 et FD004 ne sont pas mesurés.")
+    lignes.append("- Une seule machine, une charge non contrôlée (voir ci-dessus) : des ordres de grandeur, pas des garanties. Pas de conteneur Docker.")
+    lignes.append("")
+    return lignes
+
+
+def completer_readme_api(dossier):
+    """
+    Ajoute (ou remplace) la section « Latence HTTP de l'API » a la FIN du README des mesures, si une mesure existe.
+
+    On coupe a partir du marqueur de la section (le reste du README est intact), puis on re-ecrit la section depuis la
+    derniere archive api_*.json du dossier. Sans README ni archive, ne fait rien.
+
+    Parameters
+    ----------
+    dossier : str
+        Le dossier des mesures (celui du README).
+
+    Returns
+    -------
+    bool
+        True si la section a ete ecrite.
+    """
+    chemin_readme = os.path.join(dossier, "README.md")
+    noms = []
+    for nom in os.listdir(dossier):
+        if nom.startswith(PREFIXE_API) and nom.endswith(".json"):
+            noms.append(nom)
+    if len(noms) == 0 or not os.path.exists(chemin_readme):
+        return False
+    nom_json = sorted(noms)[-1]
+    with open(os.path.join(dossier, nom_json), "r", encoding="utf-8") as fichier:
+        archive = json.load(fichier)
+    nom_brut = nom_json[:-len(".json")] + "_brut.csv.gz"
+    with open(chemin_readme, "r", encoding="utf-8") as fichier:
+        texte = fichier.read()
+    position = texte.find(MARQUEUR_SECTION_API)
+    if position >= 0:
+        texte = texte[:position]
+    texte = texte.rstrip("\n") + "\n\n"
+    with open(chemin_readme, "w", encoding="utf-8") as fichier:
+        fichier.write(texte + "\n".join(lignes_section_api(archive, nom_json, nom_brut)))
+    return True
+
+
+def mesurer_l_api(arguments):
+    """
+    Lance l'API (uvicorn, port libre), mesure la latence HTTP de chaque cas, archive le resultat et arrete l'API.
+
+    L'API est toujours arretee a la fin, meme en cas d'erreur. Les conditions (commit, etat git) sont lues AVANT toute ecriture.
+
+    Parameters
+    ----------
+    arguments : argparse.Namespace
+        Les options : nb_appels, nb_chauffe, dossier_sortie.
+
+    Returns
+    -------
+    int
+        0 si la mesure est archivee, 1 sinon.
+    """
+    import httpx
+    import verifier_api as va
+    conditions = relever_conditions()  # etat git lu avant d'ecrire quoi que ce soit
+    # versions des paquets de la chaine HTTP (la validation pydantic des mesures fait partie du temps mesuré)
+    for paquet in ["httpx", "uvicorn", "fastapi", "starlette", "pydantic", "python-multipart"]:
+        try:
+            conditions["paquets"][paquet] = importlib.metadata.version(paquet)
+        except importlib.metadata.PackageNotFoundError:
+            conditions["paquets"][paquet] = "non installe"
+    charge_debut = relever_charge()
+    dossier_journal = os.environ["AERO_PREDICT_DOSSIER_JOURNAL"]  # dossier temporaire deja cree par main()
+    processus = None
+    resultats = {}
+    # pas de ligne de journal d'acces uvicorn par requete (ecrire dans un terminal fausserait la mesure) : variable lue par la
+    # ligne de commande d'uvicorn et copiee dans l'environnement du serveur par verifier_api.lancer_serveur_local
+    ancien_journal_acces = os.environ.get("UVICORN_ACCESS_LOG")
+    os.environ["UVICORN_ACCESS_LOG"] = "false"
+    try:
+        port = va.port_libre()
+        base = "http://127.0.0.1:" + str(port)
+        lancement = time.perf_counter()
+        processus = va.lancer_serveur_local(port, dossier_journal)
+        demarrage_s = attendre_premiere_reponse(base, processus, lancement)
+        print("API demarree en " + str(demarrage_s) + " s", flush=True)
+        with httpx.Client(base_url=base, timeout=DELAI_CLIENT_S) as client:
+            # les 100 moteurs de test sont parcourus pour trouver, par le calcul, le plus court et le plus long
+            longueurs, lignes, lignes_long = longueurs_des_moteurs_test(client)
+            for cas in definir_cas_api(lignes, longueurs["numero_court"], lignes_long, longueurs["numero_long"]):
+                print("Cas : " + cas["nom"] + " ...", flush=True)
+                resultats[cas["nom"]] = chronometrer_cas(client, cas, arguments.nb_chauffe, arguments.nb_appels)
+                if "moteur" in cas:
+                    resultats[cas["nom"]]["moteur"] = cas["moteur"]
+                    resultats[cas["nom"]]["nb_cycles"] = cas["nb_cycles"]
+                resume = resumer_appels(resultats[cas["nom"]]["durees_ms"])
+                print(f"   mediane {resume['mediane']:8.2f} ms   p95 {resume['p95']:8.2f} ms   max {resume['max']:8.2f} ms", flush=True)
+    except (RuntimeError, OSError, ValueError, httpx.HTTPError) as erreur:
+        print("ECHEC : " + str(erreur))
+        return 1
+    finally:
+        if processus is not None:
+            arreter_serveur(processus)
+        # la variable retrouve son etat d'avant (le test appelle main dans le processus de pytest)
+        if ancien_journal_acces is None:
+            os.environ.pop("UVICORN_ACCESS_LOG", None)
+        else:
+            os.environ["UVICORN_ACCESS_LOG"] = ancien_journal_acces
+    charge_fin = relever_charge()
+    heure_fin = datetime.datetime.now()
+    archive = assembler_archive_api(conditions, charge_debut, charge_fin, heure_fin, demarrage_s, arguments.nb_appels,
+                                    arguments.nb_chauffe, len(lignes), resultats, longueurs)
+    dossier_sortie = os.path.abspath(arguments.dossier_sortie)
+    ecrit = ecrire_archive_api(archive, resultats, dossier_sortie, heure_fin.strftime("%Y-%m-%d_%H%M"))
+    if ecrit is None:
+        print("REFUS : une mesure de l'API existe deja pour cette minute (relancer dans une minute)")
+        return 1
+    completer_readme_api(dossier_sortie)
+    print(f"\nFichiers ecrits dans {dossier_sortie} : {ecrit[0]}, {ecrit[1]}")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------------
 # Point d'entree
 # ---------------------------------------------------------------------------------------------------
 
@@ -1361,6 +1962,10 @@ def main(argv=None):
     analyseur.add_argument("--nb-rejeux", type=int, default=NB_REJEUX_DEFAUT, help="avec --demonstration : rejeux complets de FD001 (defaut : 3)")
     analyseur.add_argument("--nb-ouvertures-suivantes", type=int, default=NB_OUVERTURES_SUIVANTES_DEFAUT,
                            help="avec --demonstration : ouvertures de la page apres la premiere (defaut : 2)")
+    analyseur.add_argument("--api", action="store_true",
+                           help="mesure la latence HTTP de l'API (lancee en local, interrogee avec httpx) au lieu de la latence en processus")
+    analyseur.add_argument("--nb-appels", type=int, default=NB_APPELS_API_DEFAUT, help="avec --api : appels mesures par cas (defaut : 240)")
+    analyseur.add_argument("--nb-chauffe", type=int, default=NB_CHAUFFE_API_DEFAUT, help="avec --api : appels de chauffe non comptes par cas (defaut : 10)")
     analyseur.add_argument("--worker-page", action="store_true", help="usage interne : mesure l'ouverture de la page dans ce processus")
     analyseur.add_argument("--worker", choices=SOUS_JEUX, help="usage interne : mesure UN sous-jeu dans ce processus")
     analyseur.add_argument("--sortie", help="usage interne : fichier JSON du sous-processus")
@@ -1379,6 +1984,18 @@ def main(argv=None):
         with open(arguments.sortie, "w", encoding="utf-8") as fichier:
             json.dump(resultat, fichier)
         return 0
+
+    # mode API : latence HTTP de l'API lancee en local
+    if arguments.api:
+        if arguments.nb_appels < 1:
+            analyseur.error("--nb-appels doit etre au moins 1")
+        if arguments.nb_chauffe < 1:
+            analyseur.error("--nb-chauffe doit etre au moins 1")
+        # le journal du serveur (dossier cree plus haut) est supprime a la fin, meme en cas d'erreur ou d'interruption
+        try:
+            return mesurer_l_api(arguments)
+        finally:
+            shutil.rmtree(os.environ["AERO_PREDICT_DOSSIER_JOURNAL"], ignore_errors=True)
 
     # mode demonstration : durees des rejeux du jury et de l'ouverture de la page
     if arguments.demonstration:

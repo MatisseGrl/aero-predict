@@ -113,6 +113,8 @@ RACINES_DE_SELECTION = [
     ("scripts/entrainer_sans_origine.py", "etape_optuna_sans_origine"),  # recherche des reglages (sans origine)
     ("scripts/entrainer_sans_origine.py", "objectif_optuna_sans_origine"),  # fonction minimisee par Optuna (sans origine)
     ("scripts/entrainer_sans_origine.py", "etape_courbe_apprentissage_sans_origine"),  # courbe d'apprentissage
+    ("scripts/entrainer_sans_origine.py", "choisir_seuil_classifieur"),  # seuil de probabilite du classifieur dedie (validation)
+    ("scripts/entrainer_sans_origine.py", "etape_classifieur_sans_origine"),  # classifieur dedie : plis, seuils (sans le test)
     ("scripts/entrainer_sans_origine.py", "etape_suivi_court_validation_sans_origine"),  # seuil de fiabilite (CV)
     ("scripts/entrainer_sans_origine.py", "mesurer_nb_vols_min_global"),  # nombre minimal de vols, tous sous-jeux
     ("scripts/entrainer_sans_origine.py", "traiter_sous_jeu"),  # enchainement des choix d'un sous-jeu (sans le test)

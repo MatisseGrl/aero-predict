@@ -19,6 +19,9 @@ Etapes, dans l'ordre (pour chaque sous-jeu, puis transversales) :
  B. validation croisee finale des deux modeles et des references naives (memes plis), erreur par tranche, alerte,
     seuil d'alerte choisi en validation, erreur d'entrainement contre validation PLI PAR PLI (sur ou
     sous-apprentissage), courbe d'apprentissage (nombre de moteurs d'entrainement), intervalle calibre par tranche ;
+ B+. classifieur dedie (methode 2 du protocole §4, N = 15, 30, 50), courbes de validation selon max_depth et n_estimators (§5),
+    courbe d'apprentissage de LightGBM aussi, importance des variables (gain natif du modele final, permutation hors pli : §7),
+    figures (§9, dossier docs/figures/sans_origine) : tout cela decrit ou compare, rien ne change les modeles ecrits ;
  B'. suivi court : mesure en validation croisee de l'erreur et du rappel des alertes quand on ne garde que les L
     derniers vols observes, et regle (src/sans_origine.choisir_nb_vols_min) qui fixe NB_VOLS_MIN_FIABLE ;
  C. entrainement sur tout le train et ecriture de models/sans_origine/<SOUS_JEU>__<modele>.joblib ;
@@ -48,13 +51,18 @@ import os
 import pickle
 import subprocess
 import sys
+import textwrap
 import time
 
 import numpy as np
 import optuna
 import pandas as pd
 from sklearn.dummy import DummyRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import Ridge
+from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score, roc_curve
+from sklearn.model_selection import StratifiedGroupKFold
+from xgboost import XGBClassifier
 
 # racine du depot = dossier parent de scripts/ ; ajoutee au chemin d'import pour "import src..."
 DOSSIER_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -377,7 +385,9 @@ def verifier_modeles_contre_etats(etats, sous_jeux, dossier_modeles):
                 ecarts.append(f"{sous_jeu} {modele} : W {artefact['fenetre_variables']} dans l'artefact, {etats[sous_jeu]['fenetre']} dans les etats")
             if list(artefact["familles"]) != list(etats[sous_jeu]["familles"]):
                 ecarts.append(f"{sous_jeu} {modele} : familles {list(artefact['familles'])} dans l'artefact, {list(etats[sous_jeu]['familles'])} dans les etats")
-            attendus = etats[sous_jeu]["hyperparametres"].get(modele, {})
+            # reglages adoptes (None si la recherche Optuna n'a pas ete adoptee) : la configuration donne alors ceux du projet
+            adoptes = etats[sous_jeu]["hyperparametres"].get(modele)
+            attendus = so.configuration_sans_origine(modele, adoptes)["hyperparametres"]
             presents = artefact["config"]["hyperparametres"]
             for cle in attendus:
                 if cle not in presents or abs(float(presents[cle]) - float(attendus[cle])) > 1e-12:
@@ -1054,7 +1064,7 @@ def etape_courbe_apprentissage_sans_origine(sous_jeu, modele, X, y, groups, plis
     sous_jeu : str
         Le sous-jeu.
     modele : str
-        Le modele mesure (XGBoost : un seul, pour le cout).
+        Le modele mesure (XGBoost ou LightGBM).
     X, y, groups : pandas.DataFrame, pandas.Series, pandas.Series
         Les variables retenues, la RUL plafonnee, les moteurs.
     plis : list
@@ -1422,7 +1432,8 @@ def etape_modeles(sous_jeu, contexte, tableaux, fenetre, familles, plis, dossier
         "cv" (lignes de synthese, modeles et references), "tranches" (erreur par tranche hors pli), "classification"
         (alerte hors pli), "seuils" (seuil d'alerte choisi en validation), "diagnostic" (entrainement contre validation,
         global), "diagnostic_par_pli", "intervalles", "oof" (modele -> predictions hors pli >= 0), "modeles_par_pli"
-        (modele -> modeles entraines, un par pli), "fichiers" (chemins relatifs et tailles), "duree_s".
+        (modele -> modeles entraines, un par pli), "fichiers" (chemins relatifs et tailles), "importance_gain" (gain natif
+        de chaque variable du modele final), "duree_s".
     """
     debut = time.perf_counter()
     if hyperparametres is None:
@@ -1434,7 +1445,7 @@ def etape_modeles(sous_jeu, contexte, tableaux, fenetre, familles, plis, dossier
     X = tableaux[fenetre][colonnes]
 
     sortie = {"cv": [], "tranches": [], "classification": [], "seuils": [], "diagnostic": [], "diagnostic_par_pli": [],
-              "intervalles": {}, "oof": {}, "modeles_par_pli": {}, "fichiers": []}
+              "intervalles": {}, "oof": {}, "modeles_par_pli": {}, "fichiers": [], "importance_gain": []}
 
     # --- references du protocole (section 2), memes plis ---
     for nom in ["moyenne", "mediane", "plafond", "tirage", "ridge"]:
@@ -1513,6 +1524,10 @@ def etape_modeles(sous_jeu, contexte, tableaux, fenetre, familles, plis, dossier
         diagnostic["r2_validation_moyen"] = ligne["r2_cv_moyenne"]
         diagnostic["rapport_rmse_validation_sur_entrainement"] = ligne["rmse_cv_moyenne"] / metriques_train["rmse"]
         sortie["diagnostic"].append(diagnostic)
+
+        # importance des variables (protocole section 7) : gain natif du modele FINAL (celui qui est ecrit ci-dessous)
+        for fiche_gain in lignes_gain_natif(sous_jeu, modele, estimateur, list(X.columns)):
+            sortie["importance_gain"].append(fiche_gain)
 
         resume_artefact = {}
         resume_artefact["rmse_cv_moyen"] = ligne["rmse_cv_moyenne"]
@@ -1771,7 +1786,9 @@ def etape_test(sous_jeu, dossier_modeles, etat, robustesse_json):
     -------
     dict
         "brut" (lignes par moteur, K et modele), "resume" (lignes par K et modele, face aux modeles actuels),
-        "intervalles", "classification", "tranches", "comparaison_actuels" (test apparie a K = 0), "duree_s".
+        "intervalles", "classification", "tranches", "comparaison_actuels" (test apparie a K = 0), "classifieur" et
+        "comparaison_classification" (methode 2 et methodes 1 et 2, K = 0, seuils de validation), "scores" (RUL vraies et
+        predites, probabilites du classifieur : pour les figures), "duree_s".
     """
     debut = time.perf_counter()
     modeles = so.charger_modeles_sans_origine(sous_jeu, dossier_modeles)
@@ -1780,9 +1797,13 @@ def etape_test(sous_jeu, dossier_modeles, etat, robustesse_json):
     moteurs = inf.lister_moteurs_test(sous_jeu)
 
     lignes_brutes = []
+    mesures_k0 = []  # mesures completes de chaque moteur, pour le classifieur dedie (K = 0)
+    moteurs_k0 = []
     for moteur in moteurs:
         donnees = inf.mesures_moteur_test(sous_jeu, moteur)
         mesures = donnees["mesures"]
+        mesures_k0.append(mesures)
+        moteurs_k0.append(int(moteur))
         for k in TRONCATURES:
             if k > 0 and len(mesures) - k < CYCLES_MIN_TRONCATURE:
                 continue  # trop peu de cycles apres troncature : moteur ecarte
@@ -1925,6 +1946,13 @@ def etape_test(sous_jeu, dossier_modeles, etat, robustesse_json):
             test["mesure"] = "erreur absolue par moteur, dernier cycle, K = 0 (difference = sans origine - actuel)"
             comparaison_actuels.append(test)
 
+    # --- classifieur dedie (methode 2) et methode 1 aux seuils choisis en VALIDATION, K = 0 : rapport, rien n'en est choisi ---
+    xgboost_k0 = brut[(brut["k"] == 0) & (brut["modele"] == "xgboost_sans_origine")]
+    assert list(xgboost_k0["moteur"]) == moteurs_k0, "ordre des moteurs de test different"
+    variables_test = variables_du_dernier_cycle(mesures_k0, modeles)
+    mesure_classifieur = evaluer_classifieur_au_test(sous_jeu, etat["classifieur"], variables_test,
+                                                     xgboost_k0["rul_vraie"].to_numpy(), xgboost_k0["rul_predite"].to_numpy())
+
     resultat = {}
     resultat["brut"] = brut
     resultat["resume"] = resume
@@ -1932,8 +1960,1238 @@ def etape_test(sous_jeu, dossier_modeles, etat, robustesse_json):
     resultat["classification"] = classification
     resultat["tranches"] = tranches
     resultat["comparaison_actuels"] = comparaison_actuels
+    resultat["classifieur"] = mesure_classifieur["lignes"]
+    resultat["comparaison_classification"] = mesure_classifieur["comparaison"]
+    resultat["scores"] = {"vrais": xgboost_k0["rul_vraie"].to_numpy(dtype=float), "predits": xgboost_k0["rul_predite"].to_numpy(dtype=float),
+                          "probabilites": mesure_classifieur["probabilites"]}
     resultat["duree_s"] = float(time.perf_counter() - debut)
     return resultat
+
+
+# ---------------------------------------------------------------------------------------------------
+# Protocole §4 (classifieur dedie), §5 (courbes de validation sur les reglages), §7 (importance des variables)
+# ---------------------------------------------------------------------------------------------------
+
+# --- courbes de validation sur les reglages de complexite (protocole §5), un reglage a la fois ---
+# XGBoost sans origine, W et familles retenus, tous les autres reglages = ceux ADOPTES ; la courbe ne choisit RIEN
+# (elle decrit : les reglages adoptes viennent d'Optuna, pas d'elle).
+REGLAGES_COURBES_VALIDATION = {
+    "max_depth": (2, 4, 6, 8, 10),
+    "n_estimators": (100, 200, 400, 800),
+}
+
+# --- classifieur dedie (protocole §4, methode 2) : reglages FIXES a la main, jamais cherches ---
+# XGBClassifier sur les memes variables (W et familles retenus). Justification des valeurs : arbres peu profonds
+# (profondeur 4, comme les reglages finaux du projet pour XGBoost), pas d'apprentissage 0,05 avec 300 arbres (un
+# compromis classique sur 20 631 (FD001) a 61 249 (FD004) lignes d'entrainement ; le sur-apprentissage du classifieur
+# n'est pas mesure), sous-echantillonnage 0,8 des lignes et
+# des variables et forte regularisation L2 (10) pour limiter la variance, graine 42. Aucune recherche : le but est de
+# comparer une methode « classifieur » a la methode « regression + seuil » avec un reglage raisonnable, pas de gagner.
+REGLAGES_CLASSIFIEUR = {
+    "n_estimators": 300,
+    "max_depth": 4,
+    "learning_rate": 0.05,
+    "subsample": 0.8,
+    "colsample_bytree": 0.8,
+    "min_child_weight": 5.0,
+    "reg_lambda": 10.0,
+    "random_state": 42,
+    "n_jobs": so.NB_COEURS_ENTRAINEMENT,
+    "eval_metric": "logloss",
+}
+REGLE_CLASSIFIEUR = (
+    "Un XGBClassifier par horizon N (15, 30, 50), étiquette 1 si la RUL vraie plafonnée est ≤ N, sur les mêmes variables que la "
+    "régression, réglages fixés dans le code (`REGLAGES_CLASSIFIEUR`), validation par StratifiedGroupKFold (5 plis, mélange, graine 42, "
+    "groupes = moteurs : un moteur n'est jamais des deux côtés). Le seuil de probabilité est choisi sur les probabilités hors pli de la "
+    "validation SEULEMENT : rappel minimal 0,95, précision maximale (même règle que `choisir_seuil_alerte`). Au test, le seuil est celui "
+    "de la validation et le test est un rapport. La méthode 1 (régression, alerte si RUL prédite ≤ seuil) est lue de la même façon, avec "
+    "son seuil choisi par la même règle sur les prédictions hors pli."
+)
+
+# --- importance par permutation (protocole §7) ---
+NB_REPETITIONS_PERMUTATION = 5
+GRAINE_PERMUTATION = 42
+MODELES_PERMUTATION = ("xgboost_sans_origine",)  # XGBoost seulement (cout : une prediction par variable, repetition et pli)
+
+# --- figures (protocole §9) ---
+DOSSIER_FIGURES_DEFAUT = os.path.join(RACINE_DEPOT, "docs", "figures", "sans_origine")
+HORIZON_FIGURES = 30  # N de la matrice de confusion et des courbes ROC et precision-rappel (seuil d'alerte du produit)
+NB_POINTS_MAX_FIGURE = 4000  # un nuage de points ne garde que 4000 lignes (tirage de graine fixe) : lisible et deterministe
+GRAINE_FIGURES = 42
+MODELE_FIGURES = "xgboost_sans_origine"
+
+
+def chercher_ligne(lignes, criteres):
+    """
+    Premiere ligne d'une liste de dictionnaires qui a toutes les valeurs demandees (None si aucune).
+
+    Parameters
+    ----------
+    lignes : list de dict
+        Les lignes a parcourir.
+    criteres : dict
+        cle -> valeur attendue.
+
+    Returns
+    -------
+    dict ou None
+        La ligne trouvee, ou None.
+    """
+    for ligne in lignes:
+        correspond = True
+        for cle in criteres:
+            if cle not in ligne or ligne[cle] != criteres[cle]:
+                correspond = False
+        if correspond:
+            return ligne
+    return None
+
+
+def ligne_courbe_reglage(sous_jeu, reglage, valeur, valeur_adoptee, mesures):
+    """
+    Une ligne de la courbe de validation sur un reglage de complexite : erreurs d'entrainement et de validation moyennes sur les plis.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    reglage : str
+        "max_depth" ou "n_estimators".
+    valeur : int
+        La valeur du reglage de cette ligne.
+    valeur_adoptee : int
+        La valeur adoptee de ce reglage (pour marquer la ligne qui correspond aux reglages du modele final).
+    mesures : dict
+        "rmse_validation", "rmse_entrainement", "mae_validation", "mae_entrainement" : une valeur par pli.
+
+    Returns
+    -------
+    dict
+        La ligne : moyennes, ecarts-types de validation et valeurs par pli.
+    """
+    ligne = {}
+    ligne["sous_jeu"] = sous_jeu
+    ligne["modele"] = "xgboost_sans_origine"
+    ligne["reglage"] = reglage
+    ligne["valeur"] = int(valeur)
+    ligne["valeur_adoptee"] = bool(int(valeur) == int(valeur_adoptee))
+    ligne["rmse_entrainement_moyen"] = float(np.mean(mesures["rmse_entrainement"]))
+    ligne["rmse_validation_moyen"] = float(np.mean(mesures["rmse_validation"]))
+    ligne["rmse_validation_ecart_type"] = float(np.std(mesures["rmse_validation"]))
+    ligne["mae_entrainement_moyen"] = float(np.mean(mesures["mae_entrainement"]))
+    ligne["mae_validation_moyen"] = float(np.mean(mesures["mae_validation"]))
+    ligne["mae_validation_ecart_type"] = float(np.std(mesures["mae_validation"]))
+    for pli in range(len(mesures["rmse_validation"])):
+        ligne[f"rmse_validation_pli{pli}"] = float(mesures["rmse_validation"][pli])
+        ligne[f"rmse_entrainement_pli{pli}"] = float(mesures["rmse_entrainement"][pli])
+        ligne[f"mae_validation_pli{pli}"] = float(mesures["mae_validation"][pli])
+        ligne[f"mae_entrainement_pli{pli}"] = float(mesures["mae_entrainement"][pli])
+    return ligne
+
+
+def ajuster_par_pli_selon_nb_arbres(fabrique, X, y, groups, plis, nombres_arbres):
+    """
+    Un seul entrainement par pli avec le plus grand nombre d'arbres, puis les erreurs de chaque taille plus petite (arbres tronques).
+
+    Avec XGBoost, les n premiers arbres d'un modele de N > n arbres sont exactement ceux d'un modele entraine avec n arbres
+    (meme graine, memes reglages) : `predict(iteration_range=(0, n))` donne donc la meme prediction qu'un entrainement a n
+    arbres, pour le prix d'un seul (prouve par tests/test_sans_origine.py). Les predictions sont ramenees a >= 0.
+
+    Parameters
+    ----------
+    fabrique : callable
+        Fonction sans argument qui renvoie un XGBRegressor neuf avec le PLUS GRAND nombre d'arbres de la liste.
+    X, y, groups : pandas.DataFrame, pandas.Series, pandas.Series
+        Les variables, la RUL plafonnee et le moteur de chaque ligne.
+    plis : list de (numpy.ndarray, numpy.ndarray)
+        Les plis de `calculer_plis`.
+    nombres_arbres : tuple de int
+        Les nombres d'arbres a mesurer (le plus grand est celui de la fabrique).
+
+    Returns
+    -------
+    dict
+        nombre d'arbres -> {"rmse_validation", "rmse_entrainement", "mae_validation", "mae_entrainement"} (une valeur par pli).
+    """
+    vrais = np.asarray(y, dtype=float)
+    groupes = np.asarray(groups)
+    resultat = {}
+    for nombre in nombres_arbres:
+        resultat[nombre] = {"rmse_validation": [], "rmse_entrainement": [], "mae_validation": [], "mae_entrainement": []}
+    for idx_train, idx_val in plis:
+        assert len(set(groupes[idx_train]) & set(groupes[idx_val])) == 0, "moteur(s) des deux cotes d'un pli"
+        X_tr = X.iloc[idx_train]
+        X_val = X.iloc[idx_val]
+        modele = fabrique()
+        modele.fit(X_tr, vrais[idx_train])
+        for nombre in nombres_arbres:
+            predits_val = np.clip(np.asarray(modele.predict(X_val, iteration_range=(0, int(nombre))), dtype=float), 0.0, None)
+            predits_tr = np.clip(np.asarray(modele.predict(X_tr, iteration_range=(0, int(nombre))), dtype=float), 0.0, None)
+            resultat[nombre]["rmse_validation"].append(rmse(vrais[idx_val], predits_val))
+            resultat[nombre]["rmse_entrainement"].append(rmse(vrais[idx_train], predits_tr))
+            resultat[nombre]["mae_validation"].append(mae(vrais[idx_val], predits_val))
+            resultat[nombre]["mae_entrainement"].append(mae(vrais[idx_train], predits_tr))
+    return resultat
+
+
+def etape_courbes_validation_reglages(sous_jeu, X, y, groups, plis, hyperparametres):
+    """
+    Courbes de validation du protocole (section 5) selon max_depth puis n_estimators, un reglage a la fois, XGBoost sans origine.
+
+    Les autres reglages sont ceux ADOPTES (ou ceux du projet si `hyperparametres` est None). Erreur d'entrainement et de
+    validation (RMSE, MAE) sur les memes 5 plis que le reste. Cette mesure decrit, elle ne choisit rien : les modeles
+    finaux ne changent pas.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    X, y, groups : pandas.DataFrame, pandas.Series, pandas.Series
+        Les variables retenues, la RUL plafonnee et le moteur de chaque ligne.
+    plis : list
+        Les plis de validation croisee.
+    hyperparametres : dict ou None
+        Hyperparametres adoptes de XGBoost (None : ceux du projet).
+
+    Returns
+    -------
+    list de dict
+        Une ligne par reglage et par valeur (`ligne_courbe_reglage`).
+    """
+    modele = "xgboost_sans_origine"
+    reglages_base = so.configuration_sans_origine(modele, hyperparametres)["hyperparametres"]
+    lignes = []
+
+    # --- max_depth : un entrainement par pli et par profondeur ---
+    for profondeur in REGLAGES_COURBES_VALIDATION["max_depth"]:
+        variante = {}
+        if hyperparametres is not None:
+            for cle in hyperparametres:
+                variante[cle] = hyperparametres[cle]
+        variante["max_depth"] = int(profondeur)
+        fabrique = construire_fabrique_depuis_config(so.configuration_sans_origine(modele, variante))
+        mesures = ajuster_par_pli(fabrique, X, y, groups, plis, borner_a_zero=True)
+        lignes.append(ligne_courbe_reglage(sous_jeu, "max_depth", profondeur, reglages_base["max_depth"], mesures))
+
+    # --- n_estimators : un entrainement par pli avec le plus grand nombre d'arbres, puis arbres tronques ---
+    nombres = []
+    for nombre in REGLAGES_COURBES_VALIDATION["n_estimators"]:
+        nombres.append(int(nombre))
+    # la valeur adoptee (Optuna : 100 a 800, jamais sur la grille) est ajoutee si elle tient sous le maximum :
+    # un seul entrainement a 800 arbres sert a tous les points tronques, et son RMSE doit egaler celui de cv_resume.csv
+    adoptee = int(reglages_base["n_estimators"])
+    if adoptee not in nombres and adoptee <= max(nombres):
+        nombres.append(adoptee)
+    nombres.sort()
+    variante = {}
+    if hyperparametres is not None:
+        for cle in hyperparametres:
+            variante[cle] = hyperparametres[cle]
+    variante["n_estimators"] = int(max(nombres))
+    fabrique = construire_fabrique_depuis_config(so.configuration_sans_origine(modele, variante))
+    par_nombre = ajuster_par_pli_selon_nb_arbres(fabrique, X, y, groups, plis, nombres)
+    for nombre in nombres:
+        lignes.append(ligne_courbe_reglage(sous_jeu, "n_estimators", nombre, reglages_base["n_estimators"], par_nombre[nombre]))
+    return lignes
+
+
+# ---------------------------------------------------------------------------------------------------
+# Classifieur dedie (methode 2) et lecture de la regression comme classifieur (methode 1)
+# ---------------------------------------------------------------------------------------------------
+
+def fabrique_classifieur():
+    """
+    Un classifieur XGBoost neuf, avec les reglages fixes REGLAGES_CLASSIFIEUR.
+
+    Returns
+    -------
+    xgboost.XGBClassifier
+        Le classifieur, non entraine.
+    """
+    return XGBClassifier(**REGLAGES_CLASSIFIEUR)
+
+
+def metriques_du_classifieur(vrais, probabilites, horizon, seuil_probabilite):
+    """
+    Les metriques de classification d'un classifieur dedie, pour une classe positive « RUL vraie <= horizon » et un seuil de probabilite.
+
+    Reutilise `metriques_classification_alerte` en lui donnant -probabilite comme « RUL predite » : alerte si
+    -p <= -seuil, c'est-a-dire p >= seuil, et le score de classement de la ROC (-RUL predite) devient exactement la
+    probabilite. Aucune approximation.
+
+    Parameters
+    ----------
+    vrais : array-like
+        Les RUL vraies (plafonnees en validation, non plafonnees au test).
+    probabilites : array-like
+        La probabilite d'etre positif donnee par le classifieur, une par ligne.
+    horizon : float
+        N, en cycles.
+    seuil_probabilite : float
+        Alerte si la probabilite est au moins egale a ce seuil.
+
+    Returns
+    -------
+    dict
+        Les cles de `metriques_classification_alerte`, sauf "seuil_alerte" remplace par "seuil_probabilite".
+    """
+    pseudo_rul = -np.asarray(probabilites, dtype=float)
+    fiche = metriques_classification_alerte(vrais, pseudo_rul, horizon, seuil_alerte=-float(seuil_probabilite))
+    sortie = {}
+    for cle in fiche:
+        if cle != "seuil_alerte":
+            sortie[cle] = fiche[cle]
+    sortie["seuil_probabilite"] = float(seuil_probabilite)
+    return sortie
+
+
+def choisir_seuil_classifieur(vrais, probabilites, horizon):
+    """
+    Choisit le seuil de probabilite du classifieur sur des probabilites de VALIDATION (jamais le test) : rappel >= 0,95, precision maximale.
+
+    Meme regle que `choisir_seuil_alerte` (protocole §4), appliquee a la probabilite (score de classement = probabilite).
+
+    Parameters
+    ----------
+    vrais : array-like
+        Les RUL vraies plafonnees de la validation.
+    probabilites : array-like
+        Les probabilites hors pli du classifieur, dans le meme ordre.
+    horizon : float
+        N, en cycles.
+
+    Returns
+    -------
+    dict
+        "horizon", "rappel_min", "seuil_probabilite" (NaN si aucun seuil n'atteint le rappel minimal),
+        "precision_validation", "rappel_validation".
+    """
+    pseudo_rul = -np.asarray(probabilites, dtype=float)
+    choix = choisir_seuil_alerte(vrais, pseudo_rul, horizon, rappel_min=so.RAPPEL_MIN_PROTOCOLE)
+    sortie = {}
+    sortie["horizon"] = float(horizon)
+    sortie["rappel_min"] = float(so.RAPPEL_MIN_PROTOCOLE)
+    sortie["seuil_probabilite"] = float(-choix["seuil_alerte"])
+    sortie["precision_validation"] = choix["precision_validation"]
+    sortie["rappel_validation"] = choix["rappel_validation"]
+    return sortie
+
+
+def ligne_comparaison_methode(sous_jeu, partie, methode, fiche, seuil, unite_seuil):
+    """
+    Une ligne du tableau de comparaison des deux methodes de classification.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    partie : str
+        "validation_hors_pli" ou "test_k0".
+    methode : str
+        "regression_seuil_choisi" (methode 1) ou "classifieur_dedie" (methode 2).
+    fiche : dict
+        Les metriques (`metriques_classification_alerte` ou `metriques_du_classifieur`).
+    seuil : float
+        Le seuil utilise (cycles de RUL predite pour la methode 1, probabilite pour la methode 2).
+    unite_seuil : str
+        "RUL predite (cycles)" ou "probabilite".
+
+    Returns
+    -------
+    dict
+        La ligne.
+    """
+    ligne = {}
+    ligne["sous_jeu"] = sous_jeu
+    ligne["partie"] = partie
+    ligne["horizon"] = float(fiche["horizon"])
+    ligne["methode"] = methode
+    ligne["seuil"] = float(seuil)
+    ligne["unite_seuil"] = unite_seuil
+    for cle in ["n", "nb_positifs", "proportion_positifs", "vn", "fp", "fn", "vp", "accuracy", "precision", "rappel", "f1",
+                "auc_roc", "precision_moyenne"]:
+        ligne[cle] = fiche[cle]
+    return ligne
+
+
+def etape_classifieur_sans_origine(sous_jeu, X, y, groups, oof_regression):
+    """
+    Methode 2 du protocole (section 4) en validation croisee, et sa comparaison a la methode 1, pour N = 15, 30, 50.
+
+    Pour chaque N : un XGBClassifier par pli (StratifiedGroupKFold, moteurs jamais des deux cotes), probabilites hors pli,
+    seuil de probabilite choisi sur ces probabilites (rappel minimal 0,95, precision maximale), metriques au seuil choisi ;
+    meme lecture pour la regression (alerte si RUL predite <= seuil choisi par la meme regle). Puis un classifieur final
+    entraine sur tout le train (gardé en memoire pour le test, qui est lu apres). Rien n'est ecrit sur disque ici et le
+    test n'est pas lu.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    X, y, groups : pandas.DataFrame, pandas.Series, pandas.Series
+        Les variables retenues, la RUL plafonnee et le moteur de chaque ligne.
+    oof_regression : array-like
+        Les predictions hors pli de XGBoost sans origine (>= 0), une par ligne : methode 1.
+
+    Returns
+    -------
+    dict
+        "lignes" (methode 2, hors pli, une par N), "comparaison" (methodes 1 et 2, hors pli), "probabilites_oof" (N -> array),
+        "seuils_probabilite" (N -> float), "seuils_regression" (N -> float), "classifieurs" (N -> XGBClassifier final),
+        "duree_s".
+    """
+    debut = time.perf_counter()
+    vrais = np.asarray(y, dtype=float)
+    groupes = np.asarray(groups)
+    sortie = {"lignes": [], "comparaison": [], "probabilites_oof": {}, "seuils_probabilite": {}, "seuils_regression": {},
+              "classifieurs": {}}
+    for horizon in HORIZONS_CLASSIFICATION:
+        etiquettes = (vrais <= horizon).astype(int)
+        decoupage = StratifiedGroupKFold(n_splits=N_PLIS, shuffle=True, random_state=GRAINE_PLIS)
+        probabilites = np.full(len(vrais), np.nan)
+        for idx_train, idx_val in decoupage.split(X, etiquettes, groups=groupes):
+            assert len(set(groupes[idx_train]) & set(groupes[idx_val])) == 0, "moteur(s) des deux cotes d'un pli"
+            classifieur = fabrique_classifieur()
+            classifieur.fit(X.iloc[idx_train], etiquettes[idx_train])
+            probabilites[idx_val] = classifieur.predict_proba(X.iloc[idx_val])[:, 1]
+        assert int(np.sum(np.isnan(probabilites))) == 0, "lignes sans probabilite hors pli"
+        sortie["probabilites_oof"][horizon] = probabilites
+
+        # methode 2 : seuil de probabilite choisi sur la validation, metriques hors pli au seuil choisi
+        choix = choisir_seuil_classifieur(vrais, probabilites, horizon)
+        seuil_probabilite = choix["seuil_probabilite"]
+        if np.isnan(seuil_probabilite):
+            raise AssertionError("aucun seuil de probabilite n'atteint le rappel minimal")  # inatteignable : le plus petit seuil donne un rappel de 1
+        fiche_2 = metriques_du_classifieur(vrais, probabilites, horizon, seuil_probabilite)
+        fiche_2["sous_jeu"] = sous_jeu
+        fiche_2["rappel_min"] = choix["rappel_min"]
+        sortie["lignes"].append(fiche_2)
+        sortie["seuils_probabilite"][horizon] = float(seuil_probabilite)
+
+        # methode 1 : regression, seuil de RUL predite choisi par la meme regle sur les predictions hors pli
+        choix_1 = choisir_seuil_alerte(vrais, oof_regression, horizon, rappel_min=so.RAPPEL_MIN_PROTOCOLE)
+        seuil_regression = choix_1["seuil_alerte"]
+        if np.isnan(seuil_regression):
+            raise AssertionError("aucun seuil de RUL predite n'atteint le rappel minimal")  # inatteignable : le plus grand seuil donne un rappel de 1
+        fiche_1 = metriques_classification_alerte(vrais, oof_regression, horizon, seuil_alerte=seuil_regression)
+        sortie["seuils_regression"][horizon] = float(seuil_regression)
+        sortie["comparaison"].append(ligne_comparaison_methode(sous_jeu, "validation_hors_pli", "regression_seuil_choisi", fiche_1,
+                                                               seuil_regression, "RUL predite (cycles)"))
+        sortie["comparaison"].append(ligne_comparaison_methode(sous_jeu, "validation_hors_pli", "classifieur_dedie", fiche_2,
+                                                               seuil_probabilite, "probabilite"))
+
+        # classifieur final sur tout le train : sert au test, lu apres (aucun artefact ecrit : les modeles finaux ne changent pas)
+        final = fabrique_classifieur()
+        final.fit(X, etiquettes)
+        sortie["classifieurs"][horizon] = final
+    sortie["duree_s"] = float(time.perf_counter() - debut)
+    return sortie
+
+
+def variables_du_dernier_cycle(liste_mesures, modeles):
+    """
+    Les variables (colonnes du XGBoost sans origine) du DERNIER cycle de chaque moteur, comme le chemin du produit.
+
+    Meme chaine que `so.predire_sans_origine` (verification, preparation apprise sur le train, variables des W derniers cycles
+    lisses), mais renvoie les variables au lieu d'une prediction : sert a donner au classifieur dedie les memes entrees que la
+    regression. Ne lit aucun fichier : les mesures sont deja lues par l'appelant.
+
+    Parameters
+    ----------
+    liste_mesures : list de pandas.DataFrame
+        Les mesures brutes de chaque moteur (format C-MAPSS).
+    modeles : dict
+        Le resultat de `so.charger_modeles_sans_origine` (preparation et colonnes du XGBoost).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Une ligne par moteur, dans l'ordre de `liste_mesures`, colonnes = variables du XGBoost sans origine.
+    """
+    entree = modeles["modeles"]["xgboost_sans_origine"]
+    capteurs = modeles["contexte"]["capteurs"]
+    colonnes = list(entree["feature_cols"])
+    lignes = []
+    for mesures in liste_mesures:
+        propres = so.verifier_mesures_sans_origine(mesures)
+        preparees = appliquer_preparation(modeles["contexte"], propres)
+        variables = so.calculer_variables(preparees, capteurs, entree["fenetre_variables"], derniers_seulement=True)
+        lignes.append(variables[colonnes].iloc[0].to_numpy(dtype=float))
+    return pd.DataFrame(np.asarray(lignes), columns=colonnes)
+
+
+def evaluer_classifieur_au_test(sous_jeu, etat_classifieur, variables, vrais, predits_regression):
+    """
+    Methode 2 et methode 1 au test (K = 0), aux seuils choisis en VALIDATION ; le test est un rapport, rien n'en est choisi.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    etat_classifieur : dict
+        Le resultat de `etape_classifieur_sans_origine` (classifieurs finaux et seuils de validation).
+    variables : pandas.DataFrame
+        Les variables du dernier cycle de chaque moteur de test (`variables_du_dernier_cycle`).
+    vrais : array-like
+        Les RUL vraies (non plafonnees) du test, meme ordre que `variables`.
+    predits_regression : array-like
+        Les RUL predites par XGBoost sans origine au dernier cycle, meme ordre.
+
+    Returns
+    -------
+    dict
+        "lignes" (methode 2, une par N), "comparaison" (methodes 1 et 2), "probabilites" (N -> array).
+    """
+    sortie = {"lignes": [], "comparaison": [], "probabilites": {}}
+    for horizon in HORIZONS_CLASSIFICATION:
+        probabilites = etat_classifieur["classifieurs"][horizon].predict_proba(variables)[:, 1]
+        sortie["probabilites"][horizon] = probabilites
+        seuil_probabilite = etat_classifieur["seuils_probabilite"][horizon]
+        fiche_2 = metriques_du_classifieur(vrais, probabilites, horizon, seuil_probabilite)
+        fiche_2["sous_jeu"] = sous_jeu
+        sortie["lignes"].append(fiche_2)
+        seuil_regression = etat_classifieur["seuils_regression"][horizon]
+        fiche_1 = metriques_classification_alerte(vrais, predits_regression, horizon, seuil_alerte=seuil_regression)
+        sortie["comparaison"].append(ligne_comparaison_methode(sous_jeu, "test_k0", "regression_seuil_choisi", fiche_1,
+                                                               seuil_regression, "RUL predite (cycles)"))
+        sortie["comparaison"].append(ligne_comparaison_methode(sous_jeu, "test_k0", "classifieur_dedie", fiche_2,
+                                                               seuil_probabilite, "probabilite"))
+    return sortie
+
+
+# ---------------------------------------------------------------------------------------------------
+# Importance des variables apres selection (protocole §7) : gain natif du modele final, permutation hors pli
+# ---------------------------------------------------------------------------------------------------
+
+def lignes_gain_natif(sous_jeu, modele, estimateur, colonnes):
+    """
+    Gain total natif de chaque variable dans le modele FINAL (celui qui est ecrit), et sa part du gain total.
+
+    XGBoost : `importance_type="total_gain"` ; LightGBM : `importance_type="gain"` (c'est aussi un total). Une variable jamais
+    utilisee pour une division a un gain nul.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    modele : str
+        "xgboost_sans_origine" ou "lightgbm_sans_origine".
+    estimateur : XGBRegressor ou LGBMRegressor
+        Le modele final entraine sur tout le train.
+    colonnes : list de str
+        Les variables, dans l'ordre des colonnes d'entrainement.
+
+    Returns
+    -------
+    list de dict
+        Une ligne par variable : "sous_jeu", "modele", "variable", "gain_total", "part_gain", "rang_gain" (1 = le plus grand).
+    """
+    gains = np.zeros(len(colonnes))
+    if modele == "xgboost_sans_origine":
+        scores = estimateur.get_booster().get_score(importance_type="total_gain")
+        for position in range(len(colonnes)):
+            if colonnes[position] in scores:
+                gains[position] = float(scores[colonnes[position]])
+    else:
+        valeurs = estimateur.booster_.feature_importance(importance_type="gain")
+        for position in range(len(colonnes)):
+            gains[position] = float(valeurs[position])
+    total = float(np.sum(gains))
+    ordre = np.argsort(-gains, kind="stable")  # plus grand gain d'abord, egalites dans l'ordre des colonnes
+    rangs = np.zeros(len(colonnes), dtype=int)
+    for rang in range(len(ordre)):
+        rangs[ordre[rang]] = rang + 1
+    lignes = []
+    for position in range(len(colonnes)):
+        ligne = {}
+        ligne["sous_jeu"] = sous_jeu
+        ligne["modele"] = modele
+        ligne["variable"] = colonnes[position]
+        ligne["gain_total"] = float(gains[position])
+        ligne["part_gain"] = 0.0
+        if total > 0:
+            ligne["part_gain"] = float(gains[position] / total)
+        ligne["rang_gain"] = int(rangs[position])
+        lignes.append(ligne)
+    return lignes
+
+
+def importance_par_permutation(sous_jeu, modele, X, y, modeles_par_pli, plis):
+    """
+    Importance par permutation HORS PLI : sur chaque pli, la hausse du RMSE de validation quand on melange une variable, avec le modele du pli.
+
+    `sklearn.inspection.permutation_importance` sur les lignes de validation du pli (moteurs que le modele du pli n'a jamais
+    vus), 5 repetitions, graine 42, score = -RMSE : la hausse est donc RMSE apres melange moins RMSE de depart. Moyenne et
+    ecart-type de cette hausse entre les 5 plis. Les predictions ne sont pas ramenees a >= 0 ici (limite : un RMSE legerement
+    different de celui de la validation croisee).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+    modele : str
+        Le nom du modele.
+    X, y : pandas.DataFrame, pandas.Series
+        Les variables retenues et la RUL plafonnee.
+    modeles_par_pli : list
+        Les modeles entraines, un par pli (`ajuster_par_pli(..., garder_modeles=True)`).
+    plis : list
+        Les plis de validation croisee.
+
+    Returns
+    -------
+    list de dict
+        Une ligne par variable : "hausse_rmse_permutation" (moyenne entre plis), "hausse_rmse_ecart_type_plis", "rang_permutation".
+    """
+    vrais = np.asarray(y, dtype=float)
+    colonnes = list(X.columns)
+    par_pli = np.zeros((len(plis), len(colonnes)))
+    for numero in range(len(plis)):
+        idx_val = plis[numero][1]
+        mesure = permutation_importance(modeles_par_pli[numero], X.iloc[idx_val], vrais[idx_val],
+                                        scoring="neg_root_mean_squared_error", n_repeats=NB_REPETITIONS_PERMUTATION,
+                                        random_state=GRAINE_PERMUTATION, n_jobs=1)
+        par_pli[numero, :] = mesure.importances_mean
+    moyennes = np.mean(par_pli, axis=0)
+    ecarts = np.std(par_pli, axis=0)
+    ordre = np.argsort(-moyennes, kind="stable")
+    rangs = np.zeros(len(colonnes), dtype=int)
+    for rang in range(len(ordre)):
+        rangs[ordre[rang]] = rang + 1
+    lignes = []
+    for position in range(len(colonnes)):
+        ligne = {}
+        ligne["sous_jeu"] = sous_jeu
+        ligne["modele"] = modele
+        ligne["variable"] = colonnes[position]
+        ligne["hausse_rmse_permutation"] = float(moyennes[position])
+        ligne["hausse_rmse_ecart_type_plis"] = float(ecarts[position])
+        ligne["rang_permutation"] = int(rangs[position])
+        lignes.append(ligne)
+    return lignes
+
+
+def fusionner_importances(lignes_gain, lignes_permutation):
+    """
+    Un tableau « une ligne par modele et par variable » : gain natif du modele final et, quand elle est faite, permutation hors pli.
+
+    Parameters
+    ----------
+    lignes_gain : list de dict
+        Les lignes de `lignes_gain_natif`.
+    lignes_permutation : list de dict
+        Les lignes de `importance_par_permutation` (peut ne couvrir qu'un des modeles).
+
+    Returns
+    -------
+    list de dict
+        Les lignes de gain, completees par les colonnes de permutation (NaN quand absente).
+    """
+    fusion = []
+    for ligne_gain in lignes_gain:
+        ligne = dict(ligne_gain)
+        ligne["hausse_rmse_permutation"] = np.nan
+        ligne["hausse_rmse_ecart_type_plis"] = np.nan
+        ligne["rang_permutation"] = np.nan
+        for ligne_perm in lignes_permutation:
+            meme = ligne_perm["sous_jeu"] == ligne["sous_jeu"] and ligne_perm["modele"] == ligne["modele"]
+            if meme and ligne_perm["variable"] == ligne["variable"]:
+                ligne["hausse_rmse_permutation"] = ligne_perm["hausse_rmse_permutation"]
+                ligne["hausse_rmse_ecart_type_plis"] = ligne_perm["hausse_rmse_ecart_type_plis"]
+                ligne["rang_permutation"] = ligne_perm["rang_permutation"]
+        fusion.append(ligne)
+    return fusion
+
+
+# ---------------------------------------------------------------------------------------------------
+# Figures (protocole §9) : XGBoost sans origine, un panneau par sous-jeu, titres et axes en francais
+# ---------------------------------------------------------------------------------------------------
+
+COULEUR_VALIDATION = "#1f77b4"
+COULEUR_TEST = "#d62728"
+COULEUR_METHODE_2 = "#ff7f0e"
+COULEUR_ENTRAINEMENT = "#7f7f7f"
+
+
+def ouvrir_matplotlib():
+    """
+    Importe matplotlib avec le moteur sans fenetre (Agg) : les figures sont ecrites dans des fichiers, jamais affichees.
+
+    Returns
+    -------
+    module
+        `matplotlib.pyplot`.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    return plt
+
+
+def nouvelle_grille(plt, nb_lignes, sous_jeux, titre):
+    """
+    Une figure avec une ligne par type de panneau et une colonne par sous-jeu.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    nb_lignes : int
+        Nombre de lignes de panneaux.
+    sous_jeux : list de str
+        Les sous-jeux : une colonne chacun.
+    titre : str
+        Le titre general de la figure.
+
+    Returns
+    -------
+    (Figure, numpy.ndarray)
+        La figure et le tableau d'axes (lignes x colonnes, toujours a deux dimensions).
+    """
+    largeur = max(8.0, 4.6 * len(sous_jeux))  # assez large pour le titre general quand il n'y a qu'un sous-jeu
+    figure, axes = plt.subplots(nb_lignes, len(sous_jeux), figsize=(largeur, 4.0 * nb_lignes), squeeze=False)
+    figure.suptitle(textwrap.fill(titre, width=max(40, int(largeur * 7))), fontsize=13)  # le titre passe a la ligne si la figure est etroite
+    return figure, axes
+
+
+def enregistrer_figure(plt, figure, dossier, nom):
+    """
+    Ecrit la figure en PNG (sans date ni version dans l'image : deterministe) et la ferme.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    figure : matplotlib.figure.Figure
+        La figure.
+    dossier : str
+        Dossier de destination (cree au besoin).
+    nom : str
+        Nom du fichier, extension comprise.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    os.makedirs(dossier, exist_ok=True)
+    figure.tight_layout(rect=[0, 0, 1, 0.92])
+    figure.savefig(os.path.join(dossier, nom), dpi=100, metadata={"Software": None})
+    plt.close(figure)
+    return nom
+
+
+def positions_echantillon(nb_lignes):
+    """
+    Positions des lignes gardees dans un nuage de points : toutes si elles sont peu nombreuses, sinon un tirage de graine fixe.
+
+    Parameters
+    ----------
+    nb_lignes : int
+        Nombre de lignes disponibles.
+
+    Returns
+    -------
+    numpy.ndarray
+        Les positions gardees, en ordre croissant.
+    """
+    positions = np.arange(nb_lignes)
+    if nb_lignes > NB_POINTS_MAX_FIGURE:
+        generateur = np.random.default_rng(GRAINE_FIGURES)
+        positions = np.sort(generateur.choice(nb_lignes, size=NB_POINTS_MAX_FIGURE, replace=False))
+    return positions
+
+
+def donnees_de_panneau(etat, test, sous_jeu, partie):
+    """
+    Les RUL vraies et predites (XGBoost sans origine) d'un panneau : validation hors pli ou test a K = 0.
+
+    Parameters
+    ----------
+    etat : dict
+        L'etat du sous-jeu (`traiter_sous_jeu`).
+    test : dict ou None
+        Les mesures du test (None : test non lu).
+    sous_jeu : str
+        Le sous-jeu.
+    partie : str
+        "validation" ou "test".
+
+    Returns
+    -------
+    (numpy.ndarray, numpy.ndarray) ou None
+        (vrais, predits), ou None si la partie n'est pas disponible.
+    """
+    if partie == "validation":
+        return np.asarray(etat["y"], dtype=float), np.asarray(etat["oof"][MODELE_FIGURES], dtype=float)
+    if test is None or sous_jeu not in test["scores"]:
+        return None
+    return test["scores"][sous_jeu]["vrais"], test["scores"][sous_jeu]["predits"]
+
+
+def figure_predite_contre_vraie(plt, etats, test, sous_jeux, dossier):
+    """
+    RUL predite contre RUL vraie, avec la diagonale ideale : validation hors pli (ligne 1) et test a K = 0 (ligne 2).
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    test : dict ou None
+        Les mesures du test.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    parties = ["validation"]
+    if test is not None:
+        parties.append("test")
+    figure, axes = nouvelle_grille(plt, len(parties), sous_jeux, "XGBoost sans origine : RUL prédite contre RUL vraie")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        for ligne in range(len(parties)):
+            axe = axes[ligne][colonne]
+            donnees = donnees_de_panneau(etats[sous_jeu], test, sous_jeu, parties[ligne])
+            if donnees is None:
+                axe.set_visible(False)
+                continue
+            vrais, predits = donnees
+            positions = positions_echantillon(len(vrais))
+            couleur = COULEUR_VALIDATION
+            legende = "validation hors pli"
+            if parties[ligne] == "test":
+                couleur = COULEUR_TEST
+                legende = "test, K = 0 (un point par moteur)"
+            axe.scatter(vrais[positions], predits[positions], s=6, alpha=0.3, color=couleur, label=legende)
+            maximum = float(max(np.max(vrais), np.max(predits)))
+            axe.plot([0, maximum], [0, maximum], color="black", linewidth=1.0, label="idéal : prédite = vraie")
+            axe.set_title(f"{sous_jeu} : {legende}\nRMSE toutes lignes réunies = {virgule(rmse(vrais, predits))} cycles", fontsize=10)
+            axe.set_xlabel("RUL vraie (cycles)")
+            axe.set_ylabel("RUL prédite (cycles)")
+            axe.legend(fontsize=7, loc="upper left")
+    return enregistrer_figure(plt, figure, dossier, "rul_predite_contre_vraie.png")
+
+
+def figure_residus(plt, etats, test, sous_jeux, dossier):
+    """
+    Residus (predite moins vraie) selon la RUL vraie : validation hors pli (ligne 1) et test a K = 0 (ligne 2), avec la moyenne par tranche de 10 cycles.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    test : dict ou None
+        Les mesures du test.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    parties = ["validation"]
+    if test is not None:
+        parties.append("test")
+    figure, axes = nouvelle_grille(plt, len(parties), sous_jeux, "XGBoost sans origine : résidus (prédite moins vraie) selon la RUL vraie")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        for ligne in range(len(parties)):
+            axe = axes[ligne][colonne]
+            donnees = donnees_de_panneau(etats[sous_jeu], test, sous_jeu, parties[ligne])
+            if donnees is None:
+                axe.set_visible(False)
+                continue
+            vrais, predits = donnees
+            residus = predits - vrais
+            positions = positions_echantillon(len(vrais))
+            couleur = COULEUR_VALIDATION
+            legende = "validation hors pli"
+            if parties[ligne] == "test":
+                couleur = COULEUR_TEST
+                legende = "test, K = 0"
+            axe.scatter(vrais[positions], residus[positions], s=6, alpha=0.3, color=couleur, label=legende)
+            axe.axhline(0.0, color="black", linewidth=1.0)
+            # moyenne des residus par tranche de 10 cycles de RUL vraie (les tranches vides sont sautees)
+            centres = []
+            moyennes = []
+            borne = 0.0
+            while borne <= float(np.max(vrais)):
+                masque = (vrais >= borne) & (vrais < borne + 10.0)
+                if int(np.sum(masque)) > 0:
+                    centres.append(borne + 5.0)
+                    moyennes.append(float(np.mean(residus[masque])))
+                borne = borne + 10.0
+            axe.plot(centres, moyennes, color="black", linewidth=1.6, marker="o", markersize=3, label="moyenne par tranche de 10 cycles")
+            axe.set_title(f"{sous_jeu} : {legende}\nbiais moyen toutes lignes = {virgule_signee(float(np.mean(residus)))} cycles", fontsize=10)
+            axe.set_xlabel("RUL vraie (cycles)")
+            axe.set_ylabel("résidu : prédite moins vraie (cycles)")
+            axe.legend(fontsize=7, loc="best")
+    return enregistrer_figure(plt, figure, dossier, "residus_selon_rul_vraie.png")
+
+
+def figure_entrainement_contre_validation(plt, etats, sous_jeux, dossier):
+    """
+    Erreur d'entrainement contre erreur de validation, pli par pli (RMSE), XGBoost sans origine.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    figure, axes = nouvelle_grille(plt, 1, sous_jeux, "XGBoost sans origine : erreur d'entraînement contre erreur de validation, pli par pli")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        axe = axes[0][colonne]
+        entrainement = []
+        validation = []
+        for fiche in etats[sous_jeu]["diagnostic_par_pli"]:
+            if fiche["modele"] == MODELE_FIGURES:
+                entrainement.append(fiche["rmse_entrainement"])
+                validation.append(fiche["rmse_validation"])
+        positions = np.arange(len(entrainement))
+        axe.bar(positions - 0.2, entrainement, width=0.4, color=COULEUR_ENTRAINEMENT, label="entraînement")
+        axe.bar(positions + 0.2, validation, width=0.4, color=COULEUR_VALIDATION, label="validation")
+        axe.set_xticks(positions)
+        axe.set_xticklabels(positions + 1)
+        axe.set_title(sous_jeu, fontsize=10)
+        axe.set_xlabel("pli de validation croisée")
+        axe.set_ylabel("RMSE (cycles)")
+        axe.legend(fontsize=8)
+    return enregistrer_figure(plt, figure, dossier, "entrainement_contre_validation_par_pli.png")
+
+
+def tracer_courbe_validation(axe, abscisses, entrainement, validation, ecart_type, titre, etiquette_x):
+    """
+    Trace une courbe de validation : RMSE d'entrainement (pointille) et de validation (trait plein, bande = ecart-type entre plis).
+
+    Parameters
+    ----------
+    axe : matplotlib.axes.Axes
+        Le panneau.
+    abscisses : list
+        Valeurs du reglage.
+    entrainement, validation, ecart_type : list de float
+        RMSE d'entrainement, RMSE de validation et son ecart-type entre plis, pour chaque valeur.
+    titre : str
+        Titre du panneau.
+    etiquette_x : str
+        Libelle de l'axe horizontal.
+    """
+    validation = np.asarray(validation, dtype=float)
+    ecart_type = np.asarray(ecart_type, dtype=float)
+    axe.plot(abscisses, entrainement, color=COULEUR_ENTRAINEMENT, linestyle="--", marker="o", markersize=4, label="entraînement")
+    axe.plot(abscisses, validation, color=COULEUR_VALIDATION, marker="o", markersize=4, label="validation")
+    axe.fill_between(abscisses, validation - ecart_type, validation + ecart_type, color=COULEUR_VALIDATION, alpha=0.2)
+    axe.set_title(titre, fontsize=10)
+    axe.set_xlabel(etiquette_x)
+    axe.set_ylabel("RMSE (cycles)")
+    axe.legend(fontsize=8)
+
+
+LIBELLES_REGLAGES_FIGURE = {
+    "max_depth": "profondeur maximale des arbres (max_depth)",
+    "n_estimators": "nombre d'arbres (n_estimators)",
+}
+
+
+def figure_courbes_validation(plt, etats, sous_jeux, dossier):
+    """
+    Courbes de validation : selon W (ligne 1), la profondeur max_depth (ligne 2) et le nombre d'arbres n_estimators (ligne 3), XGBoost sans origine.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    figure, axes = nouvelle_grille(plt, 3, sous_jeux, "XGBoost sans origine : courbes de validation (entraînement et validation)")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        # ligne 1 : W (les quatre familles de variables, reglages finaux du projet)
+        fenetres = []
+        entrainement = []
+        validation = []
+        ecarts = []
+        for fiche in etats[sous_jeu]["courbe_validation"]:
+            fenetres.append(fiche["fenetre"])
+            entrainement.append(fiche["rmse_entrainement_moyen"])
+            validation.append(fiche["rmse_validation_moyen"])
+            ecarts.append(fiche["rmse_validation_ecart_type"])
+        tracer_courbe_validation(axes[0][colonne], fenetres, entrainement, validation, ecarts,
+                                 f"{sous_jeu} : taille de la fenêtre W (quatre familles, réglages du projet)", "W (cycles)")
+        # lignes 2 et 3 : max_depth, n_estimators (autres reglages = reglages adoptes)
+        rang = 1
+        for reglage in ["max_depth", "n_estimators"]:
+            valeurs = []
+            entrainement = []
+            validation = []
+            ecarts = []
+            for fiche in etats[sous_jeu]["courbes_reglages"]:
+                if fiche["reglage"] == reglage:
+                    valeurs.append(fiche["valeur"])
+                    entrainement.append(fiche["rmse_entrainement_moyen"])
+                    validation.append(fiche["rmse_validation_moyen"])
+                    ecarts.append(fiche["rmse_validation_ecart_type"])
+            tracer_courbe_validation(axes[rang][colonne], valeurs, entrainement, validation, ecarts,
+                                     f"{sous_jeu} : {LIBELLES_REGLAGES_FIGURE[reglage]} (variables retenues, réglages adoptés)", LIBELLES_REGLAGES_FIGURE[reglage])
+            rang = rang + 1
+    return enregistrer_figure(plt, figure, dossier, "courbes_de_validation.png")
+
+
+def figure_courbe_apprentissage(plt, etats, sous_jeux, dossier):
+    """
+    Courbe d'apprentissage : RMSE selon le nombre de moteurs d'entrainement, XGBoost sans origine et LightGBM sans origine.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    figure, axes = nouvelle_grille(plt, 1, sous_jeux, "Courbe d'apprentissage (selon le nombre de moteurs d'entraînement), XGBoost et LightGBM sans origine")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        axe = axes[0][colonne]
+        courbes = [("courbe_apprentissage", "XGBoost", COULEUR_VALIDATION), ("courbe_apprentissage_lightgbm", "LightGBM", "#2ca02c")]
+        for cle, nom, couleur in courbes:
+            resume = etats[sous_jeu][cle]["resume"]
+            moteurs = []
+            entrainement = []
+            validation = []
+            for fiche in resume:
+                moteurs.append(fiche["nb_moteurs_entrainement_moyen"])
+                entrainement.append(fiche["rmse_entrainement_moyen"])
+                validation.append(fiche["rmse_validation_moyen"])
+            axe.plot(moteurs, entrainement, color=couleur, linestyle="--", marker="o", markersize=4, alpha=0.6, label=f"{nom} : entraînement")
+            axe.plot(moteurs, validation, color=couleur, marker="o", markersize=4, label=f"{nom} : validation")
+        axe.set_title(sous_jeu, fontsize=10)
+        axe.set_xlabel("moteurs d'entraînement (moyenne sur les plis)")
+        axe.set_ylabel("RMSE (cycles)")
+        axe.legend(fontsize=7)
+    return enregistrer_figure(plt, figure, dossier, "courbe_d_apprentissage.png")
+
+
+def figure_matrice_confusion(plt, etats, test, sous_jeux, dossier):
+    """
+    Matrice de confusion de l'alerte « RUL <= 30 » (seuil = N = 30) : validation hors pli (ligne 1) et test a K = 0 (ligne 2), XGBoost sans origine.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    test : dict ou None
+        Les mesures du test.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    parties = ["validation"]
+    if test is not None:
+        parties.append("test")
+    figure, axes = nouvelle_grille(plt, len(parties), sous_jeux,
+                                   f"XGBoost sans origine : matrice de confusion de l'alerte (RUL prédite ≤ {HORIZON_FIGURES}, panne dans {HORIZON_FIGURES} cycles ou moins)")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        for ligne in range(len(parties)):
+            axe = axes[ligne][colonne]
+            if parties[ligne] == "validation":
+                fiche = chercher_ligne(etats[sous_jeu]["classification"], {"modele": MODELE_FIGURES, "horizon": float(HORIZON_FIGURES)})
+                legende = "validation hors pli"
+            else:
+                fiche = chercher_ligne(test["classification"], {"sous_jeu": sous_jeu, "modele": MODELE_FIGURES, "horizon": float(HORIZON_FIGURES)})
+                legende = "test, K = 0"
+            if fiche is None:
+                axe.set_visible(False)
+                continue
+            matrice = np.array([[fiche["vn"], fiche["fp"]], [fiche["fn"], fiche["vp"]]], dtype=float)
+            axe.imshow(matrice, cmap="Blues")
+            for i in range(2):
+                for j in range(2):
+                    couleur_texte = "black"
+                    if matrice[i][j] > 0.5 * np.max(matrice):
+                        couleur_texte = "white"
+                    axe.text(j, i, f"{int(matrice[i][j])}", ha="center", va="center", color=couleur_texte, fontsize=12)
+            axe.set_xticks([0, 1])
+            axe.set_yticks([0, 1])
+            axe.set_xticklabels([f"pas d'alerte\n(prédite > {HORIZON_FIGURES})", f"alerte\n(prédite ≤ {HORIZON_FIGURES})"], fontsize=8)
+            axe.set_yticklabels([f"sain\n(vraie > {HORIZON_FIGURES})", f"à retirer\n(vraie ≤ {HORIZON_FIGURES})"], fontsize=8)
+            axe.set_xlabel("décision du modèle")
+            axe.set_ylabel("réalité")
+            axe.set_title(f"{sous_jeu} : {legende}\nrappel {pourcentage(fiche['rappel'])}, précision {pourcentage(fiche['precision'])}", fontsize=10)
+    return enregistrer_figure(plt, figure, dossier, "matrice_de_confusion_N30.png")
+
+
+def tracer_roc_et_precision_rappel(axe_roc, axe_pr, vrais, scores, couleur, style, etiquette):
+    """
+    Ajoute une courbe ROC et une courbe precision-rappel (score : plus il est haut, plus le moteur est jugé urgent) a deux panneaux.
+
+    Parameters
+    ----------
+    axe_roc, axe_pr : matplotlib.axes.Axes
+        Les deux panneaux.
+    vrais : array-like
+        Les etiquettes 0 / 1 (1 = RUL vraie <= N).
+    scores : array-like
+        Le score de classement (probabilite, ou -RUL predite).
+    couleur : str
+        Couleur de la courbe.
+    style : str
+        Style de ligne matplotlib.
+    etiquette : str
+        Libelle de la courbe.
+    """
+    if len(np.unique(vrais)) < 2:
+        return  # une seule classe : ni ROC ni precision-rappel
+    taux_fp, taux_vp, _ = roc_curve(vrais, scores)
+    precisions, rappels, _ = precision_recall_curve(vrais, scores)
+    auc = roc_auc_score(vrais, scores)
+    precision_moyenne = average_precision_score(vrais, scores)
+    axe_roc.plot(taux_fp, taux_vp, color=couleur, linestyle=style, label=f"{etiquette} (AUC {virgule(auc, 3)})")
+    axe_pr.plot(rappels, precisions, color=couleur, linestyle=style, label=f"{etiquette} (PM {virgule(precision_moyenne, 3)})")
+
+
+def figure_roc_precision_rappel(plt, etats, test, sous_jeux, dossier):
+    """
+    Courbes ROC (ligne 1) et precision-rappel (ligne 2) de l'alerte « RUL <= 30 », methode 1 et methode 2, validation et test, avec la reference aleatoire.
+
+    Parameters
+    ----------
+    plt : module
+        `matplotlib.pyplot`.
+    etats : dict
+        sous-jeu -> etat.
+    test : dict ou None
+        Les mesures du test.
+    sous_jeux : list de str
+        Les sous-jeux.
+    dossier : str
+        Dossier des figures.
+
+    Returns
+    -------
+    str
+        Le nom du fichier ecrit.
+    """
+    figure, axes = nouvelle_grille(plt, 2, sous_jeux,
+                                   f"Alerte « RUL ≤ {HORIZON_FIGURES} » : courbes ROC (haut) et précision-rappel (bas), XGBoost sans origine")
+    for colonne in range(len(sous_jeux)):
+        sous_jeu = sous_jeux[colonne]
+        etat = etats[sous_jeu]
+        axe_roc = axes[0][colonne]
+        axe_pr = axes[1][colonne]
+        etiquettes = (np.asarray(etat["y"], dtype=float) <= HORIZON_FIGURES).astype(int)
+        tracer_roc_et_precision_rappel(axe_roc, axe_pr, etiquettes, -np.asarray(etat["oof"][MODELE_FIGURES], dtype=float),
+                                       COULEUR_VALIDATION, "-", "méthode 1, validation")
+        tracer_roc_et_precision_rappel(axe_roc, axe_pr, etiquettes, etat["classifieur"]["probabilites_oof"][HORIZON_FIGURES],
+                                       COULEUR_METHODE_2, "-", "méthode 2, validation")
+        if test is not None and sous_jeu in test["scores"]:
+            donnees = test["scores"][sous_jeu]
+            etiquettes_test = (donnees["vrais"] <= HORIZON_FIGURES).astype(int)
+            tracer_roc_et_precision_rappel(axe_roc, axe_pr, etiquettes_test, -donnees["predits"], COULEUR_VALIDATION, "--", "méthode 1, test")
+            tracer_roc_et_precision_rappel(axe_roc, axe_pr, etiquettes_test, donnees["probabilites"][HORIZON_FIGURES],
+                                           COULEUR_METHODE_2, "--", "méthode 2, test")
+        axe_roc.plot([0, 1], [0, 1], color="black", linewidth=1.0, linestyle=":", label="hasard (AUC 0,5)")
+        proportion = float(np.mean(etiquettes))
+        axe_pr.plot([0, 1], [proportion, proportion], color="black", linewidth=1.0, linestyle=":",
+                    label=f"hasard, validation ({pourcentage(proportion)})")
+        if test is not None and sous_jeu in test["scores"]:
+            proportion_test = float(np.mean(etiquettes_test))
+            axe_pr.plot([0, 1], [proportion_test, proportion_test], color="black", linewidth=1.0, linestyle="--",
+                        label=f"hasard, test ({pourcentage(proportion_test)})")
+        axe_roc.set_title(f"{sous_jeu} : courbe ROC", fontsize=10)
+        axe_roc.set_xlabel("taux de fausses alertes")
+        axe_roc.set_ylabel("rappel (taux de pannes détectées)")
+        axe_roc.legend(fontsize=6, loc="lower right")
+        axe_pr.set_title(f"{sous_jeu} : courbe précision-rappel", fontsize=10)
+        axe_pr.set_xlabel("rappel")
+        axe_pr.set_ylabel("précision")
+        axe_pr.set_ylim(0.0, 1.02)
+        axe_pr.legend(fontsize=6, loc="lower left")
+    return enregistrer_figure(plt, figure, dossier, "courbes_roc_et_precision_rappel_N30.png")
+
+
+def ecrire_figures(etats, test, sous_jeux, dossier):
+    """
+    Ecrit les figures du protocole (section 9) pour XGBoost sans origine : une figure par type, un panneau par sous-jeu traite.
+
+    Parameters
+    ----------
+    etats : dict
+        sous-jeu -> etat (`traiter_sous_jeu`).
+    test : dict ou None
+        Les mesures du test (None : les panneaux de test sont omis).
+    sous_jeux : list de str
+        Les sous-jeux traites.
+    dossier : str
+        Dossier des figures (cree au besoin).
+
+    Returns
+    -------
+    list de str
+        Les noms des fichiers ecrits, dans l'ordre du protocole.
+    """
+    plt = ouvrir_matplotlib()
+    noms = []
+    noms.append(figure_predite_contre_vraie(plt, etats, test, sous_jeux, dossier))
+    noms.append(figure_residus(plt, etats, test, sous_jeux, dossier))
+    noms.append(figure_entrainement_contre_validation(plt, etats, sous_jeux, dossier))
+    noms.append(figure_courbes_validation(plt, etats, sous_jeux, dossier))
+    noms.append(figure_courbe_apprentissage(plt, etats, sous_jeux, dossier))
+    noms.append(figure_matrice_confusion(plt, etats, test, sous_jeux, dossier))
+    noms.append(figure_roc_precision_rappel(plt, etats, test, sous_jeux, dossier))
+    return noms
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1995,10 +3253,39 @@ def traiter_sous_jeu(sous_jeu, dossier_modeles, nb_essais_optuna):
     afficher("  B et C. validation croisee finale, references, entrainement, ecriture")
     etat = etape_modeles(sous_jeu, contexte, tableaux, fenetre, familles, plis, dossier_modeles, hyperparametres)
 
-    afficher("  B. courbe d'apprentissage (XGBoost)")
+    # --- nouvelles etapes du protocole (7, 5, 4) : elles ne touchent ni aux modeles ecrits ni aux choix ; XGBoost garde ses reglages ---
+    afficher("  B. importance des variables : permutation hors pli (XGBoost)")
+    debut_etape = time.perf_counter()
+    lignes_permutation = []
+    for modele in MODELES_PERMUTATION:
+        lignes_permutation = lignes_permutation + importance_par_permutation(
+            sous_jeu, modele, X, y, etat["modeles_par_pli"][modele], plis)
+    etat["importance"] = fusionner_importances(etat["importance_gain"], lignes_permutation)
+    duree_importance = time.perf_counter() - debut_etape
+    afficher(f"    {duree_importance:.0f} s")
+
+    afficher("  B. courbes de validation sur max_depth et n_estimators (XGBoost)")
+    debut_etape = time.perf_counter()
+    etat["courbes_reglages"] = etape_courbes_validation_reglages(sous_jeu, X, y, groups, plis, hyperparametres.get("xgboost_sans_origine"))
+    duree_courbes = time.perf_counter() - debut_etape
+    afficher(f"    {duree_courbes:.0f} s")
+
+    afficher("  B. classifieur dedie (methode 2) pour N = 15, 30, 50")
+    etat["classifieur"] = etape_classifieur_sans_origine(sous_jeu, X, y, groups, etat["oof"]["xgboost_sans_origine"])
+    afficher(f"    {etat['classifieur']['duree_s']:.0f} s")
+
+    afficher("  B. courbe d'apprentissage (XGBoost et LightGBM)")
+    debut_etape = time.perf_counter()
     courbe_apprentissage = etape_courbe_apprentissage_sans_origine(
         sous_jeu, "xgboost_sans_origine", X, y, groups, plis, hyperparametres.get("xgboost_sans_origine"))
     afficher(f"    baisse du RMSE de validation entre 3/4 et tous les moteurs : {courbe_apprentissage['baisse_derniere_etape']:+.3f}")
+    etat["courbe_apprentissage_lightgbm"] = etape_courbe_apprentissage_sans_origine(
+        sous_jeu, "lightgbm_sans_origine", X, y, groups, plis, hyperparametres.get("lightgbm_sans_origine"))
+    duree_apprentissage = time.perf_counter() - debut_etape
+    afficher(f"    LightGBM : baisse {etat['courbe_apprentissage_lightgbm']['baisse_derniere_etape']:+.3f} ; {duree_apprentissage:.0f} s au total")
+    etat["durees_nouvelles_etapes_s"] = {"importance": float(duree_importance), "courbes_reglages": float(duree_courbes),
+                                         "classifieur": float(etat["classifieur"]["duree_s"]),
+                                         "courbe_apprentissage": float(duree_apprentissage)}
 
     afficher("  B'. suivi court en validation croisee (les L derniers vols)")
     suivi_court = etape_suivi_court_validation_sans_origine(
@@ -2249,21 +3536,32 @@ def lignes_tableau_protocole(contexte):
         lignes.append("| §2 Références | Fait (validation croisée) ; test : non mesuré dans cette exécution | Moyenne, médiane, constante 125, tirage uniforme (graine 42), Ridge sur les mêmes variables. |")
     lignes.append("| §3 Métriques de régression | Partiel | Validation croisée (`cv_resume.csv`, moyenne ± écart-type entre plis) : RMSE, MAE, R², erreur absolue médiane, erreur max, biais, score NASA (somme et moyenne), surestimés de plus de 20 cycles, MAPE (publiée mais peu informative : la RUL vraie vaut 0 au dernier cycle d'un moteur d'entraînement). Entraînement (`diagnostic_sur_sous_apprentissage.csv`, `diagnostic_par_pli.csv`) : RMSE, MAE, R² seulement. Test (`test_resume.csv`, si lu) : RMSE, MAE, MSE, R², erreur absolue médiane, erreur max, score NASA (somme et moyenne), surestimés, alertes manquées, fausses alertes, biais ; **pas de MAPE au test**. |")
     lignes.append("| §3 Erreur par tranche de RUL | Fait | Hors pli (`cv_tranches.csv`) et au test à K = 0 (`test_tranches.csv`). |")
-    lignes.append("| §4 Classification « panne dans N cycles » | Partiel | Méthode 1 (alerte si RUL prédite ≤ N) pour N = 15, 30, 50, hors pli et au test (`cv_classification.csv`, `test_classification.csv`). Seuil choisi sur la validation (rappel minimal 0,95, précision maximale, `choisir_seuil_alerte`) : **calculé et publié** (`cv_seuil_alerte.csv`), **non adopté** : le seuil d'alerte du produit reste 30 cycles (`SEUIL_ALERTE_DEFAUT`, hors du périmètre de ce lot). **Non fait** : classifieur dédié (méthode 2) ; raison : hors du périmètre demandé pour ce lot, pas une impossibilité technique. |")
+    if test_fait:
+        lignes.append("| §4 Classification « panne dans N cycles » | Fait | N = 15, 30, 50. Méthode 1 (alerte si RUL prédite ≤ N) hors pli et au test à K = 0 : matrice de confusion, accuracy avec la proportion de positifs, précision, rappel, F1, AUC ROC, précision moyenne (`cv_classification.csv`, `test_classification.csv`). Méthode 2 : classifieur XGBoost dédié, réglages fixés dans le code (aucune recherche), StratifiedGroupKFold par moteur, seuil de probabilité choisi en validation (rappel minimal 0,95, précision maximale), test en rapport seulement (`cv_classifieur.csv`, `test_classifieur.csv`). Comparaison des deux méthodes : `comparaison_methodes_classification.csv`. Seuil choisi sur la validation **calculé et publié** (`cv_seuil_alerte.csv`), **non adopté** : le seuil d'alerte du produit reste 30 cycles (`SEUIL_ALERTE_DEFAUT`). **Limites** : plis du classifieur différents de ceux de la régression ; pas de test de significativité entre les deux méthodes ; classifieur non écrit sur disque (reconstruit à chaque exécution). |")
+    else:
+        lignes.append("| §4 Classification « panne dans N cycles » | Partiel (test non lu dans cette exécution) | Validation croisée seulement : méthode 1 (`cv_classification.csv`) et méthode 2, classifieur XGBoost dédié à réglages fixes (`cv_classifieur.csv`, `comparaison_methodes_classification.csv`). Option `--sans-test` : rien au test. |")
     lignes.append("| §5 Erreur d'entraînement contre validation | Fait, pli par pli | RMSE, MAE et R² d'entraînement et de validation de chacun des 5 plis, et diagnostic par une règle écrite avant la mesure (`diagnostic_par_pli.csv`) ; ainsi que le diagnostic global sur tout le train (`diagnostic_sur_sous_apprentissage.csv`). |")
-    lignes.append("| §5 Courbe de validation | Fait pour W seulement | Erreur d'entraînement et de validation selon W ∈ {10, 20, 30, 40, 50}, XGBoost, les quatre familles de variables (`courbe_validation_W.csv`). **Non fait** : courbe selon la profondeur ou le nombre d'arbres ; raison : hors du périmètre demandé pour ce lot (la recherche Optuna explore ces réglages, mais ne produit pas la courbe). |")
-    lignes.append("| §5 Courbe d'apprentissage | Fait (XGBoost seulement) | Erreur selon la part des moteurs d'entraînement (1/8, 1/4, 1/2, 3/4, tous ; 3 tirages), validation sur les mêmes moteurs de chaque pli (`courbe_apprentissage.csv`). LightGBM n'est pas mesuré (coût). |")
+    lignes.append("| §5 Courbe de validation | Fait (XGBoost) | Erreur d'entraînement et de validation (RMSE, MAE) selon W ∈ {10, 20, 30, 40, 50} (`courbe_validation_W.csv`), selon `max_depth` ∈ {2, 4, 6, 8, 10} puis `n_estimators` ∈ {100, 200, 400, 800} plus la valeur adoptée, un réglage à la fois, les autres réglages étant ceux adoptés (`courbes_validation_reglages.csv`). **Non fait** : courbes de validation de LightGBM ; raison : non demandé pour ce lot (coût : 5 plis × 9 valeurs d'entraînement par sous-jeu en plus). |")
+    lignes.append("| §5 Courbe d'apprentissage | Fait (XGBoost et LightGBM) | Erreur selon la part des moteurs d'entraînement (1/8, 1/4, 1/2, 3/4, tous ; 3 tirages), validation sur les mêmes moteurs de chaque pli (`courbe_apprentissage.csv`, colonne `modele`). |")
     if optuna_fait:
         lignes.append(f"| §6 Optimisation des hyperparamètres | Fait (Optuna seulement) | Recherche TPE, graine {GRAINE_OPTUNA}, {contexte['nb_essais_optuna']} essais par modèle et par sous-jeu, validation croisée seulement, réglages finaux du projet en essai 0 ; adoption par une règle écrite avant la mesure (voir « Optimisation des hyperparamètres »). **Non fait** : comparaison à une recherche aléatoire ou en grille au même budget ; validation croisée imbriquée (le gain du meilleur essai est donc optimiste) ; raison : coût de calcul, non demandé pour ce lot. |")
     else:
         lignes.append("| §6 Optimisation des hyperparamètres | **Non fait dans cette exécution** | Option `--essais-optuna 0` : réglages finaux du projet repris tels quels. |")
     lignes.append("| §7 Choix de variables par ablation | Fait | W ∈ {10, 20, 30, 40, 50} puis familles, en validation croisée (`ablation_choix.csv`). **Non essayé** : EWMA, autres lissages que 5 cycles. |")
-    lignes.append("| §7 Importance des variables après sélection (gain, permutation) | **Non fait** | Seule l'ablation par famille et par W est faite ; aucune importance par variable n'est calculée. Raison : hors du périmètre demandé pour ce lot (pas une impossibilité technique : les arbres exposent leurs gains par variable). |")
+    lignes.append("| §7 Importance des variables après sélection (gain, permutation) | Fait, permutation pour XGBoost seulement | Gain total natif du modèle final (XGBoost et LightGBM) et importance par permutation hors pli (XGBoost : un `permutation_importance` par pli de validation, modèle du pli, 5 répétitions, graine 42, score RMSE) dans `importance_variables.csv`. **Non fait** : permutation de LightGBM (coût) ; valeurs de Shapley (Phase 5). |")
     if test_fait:
         lignes.append("| §8 Comparaison significative | Fait, avec correction de Holm au test | Wilcoxon apparié par moteur en validation croisée pour chaque choix ; au test, test apparié (erreur absolue par moteur, K = 0) contre XGBoost et LSTM actuels si leurs prédictions sont présentes (`test_compare_actuels.csv`), avec la p-valeur corrigée de Holm sur toute la famille de comparaisons (`p_wilcoxon_holm`). |")
     else:
         lignes.append("| §8 Comparaison significative | Fait en validation croisée ; test non lu | Wilcoxon apparié par moteur en validation croisée pour chaque choix. |")
-    lignes.append("| §9 Figures (prédite contre vraie, résidus, ROC, matrice de confusion) | **Non fait** | Aucune figure n'est produite par ce script ; seuls des tableaux (CSV, README). Raison : hors du périmètre demandé pour ce lot ; la présentation graphique relève d'un autre travail. |")
+    if contexte.get("figures"):
+        lignes.append("| §9 Figures (prédite contre vraie, résidus, entraînement contre validation, courbes de validation et d'apprentissage, matrice de confusion, ROC, précision-rappel) | Fait | Sept figures, XGBoost sans origine, un panneau par sous-jeu traité (section « Figures »). La validation est « hors pli » ; le test est lu à K = 0. |")
+        if not test_fait:
+            lignes[-1] = ("| §9 Figures (prédite contre vraie, résidus, entraînement contre validation, courbes de validation et d'apprentissage, matrice de confusion, ROC, précision-rappel) | "
+                          "Fait (validation seulement ; test non lu dans cette exécution) | Sept figures, XGBoost sans origine, un panneau par sous-jeu traité, sans panneau de test (section « Figures »). La validation est « hors pli ». |")
+        lignes.append("| §9 Chaque métrique gardée ou écartée | Fait | Section « Métriques gardées ou écartées » : verdict et raison pour chaque métrique ; chiffre de cette exécution pour celles qui sont écartées (MAPE, accuracy comme critère de choix). |")
+    else:
+        lignes.append("| §9 Figures (prédite contre vraie, résidus, ROC, matrice de confusion) | **Non fait dans cette exécution** | Aucune figure écrite. |")
+        lignes.append("| §9 Chaque métrique gardée ou écartée | **Non fait dans cette exécution** | Section absente de ce rapport. |")
     lignes.append("| Réseau sans origine (LSTM, CNN 1D) | **Non fait** | Raison : coût d'entraînement, limite assumée. Seuls les arbres sont « sans origine ». |")
     lignes.append("| Suivi court (hors protocole : mesure demandée par le second jeu blanc) | Fait | Erreur et rappel des alertes quand on ne garde que les L derniers vols, en validation croisée ; règle écrite avant la mesure ; balayage du test archivé tel quel si le test est lu (voir « Suivi court »). |")
     return lignes
@@ -2390,23 +3688,28 @@ def lignes_choix_et_courbes(contexte):
     texte.append("")
 
     # --- courbe d'apprentissage ---
-    texte.append("## Courbe d'apprentissage (XGBoost)")
+    texte.append("## Courbe d'apprentissage (XGBoost et LightGBM)")
     texte.append("")
     texte.append("**Règle de lecture (écrite avant la mesure).** " + REGLE_COURBE_APPRENTISSAGE)
     texte.append("")
-    texte.append("| Sous-jeu | Part des moteurs | Moteurs d'entraînement (moyenne) | RMSE entraînement | RMSE validation |")
-    texte.append("|---|---|---|---|---|")
+    texte.append("| Sous-jeu | Modèle | Part des moteurs | Moteurs d'entraînement (moyenne) | RMSE entraînement | RMSE validation |")
+    texte.append("|---|---|---|---|---|---|")
+    courbes_modeles = [("courbe_apprentissage", "XGBoost"), ("courbe_apprentissage_lightgbm", "LightGBM")]
     for sous_jeu in sous_jeux:
-        for ligne in etats[sous_jeu]["courbe_apprentissage"]["resume"]:
-            texte.append(f"| {sous_jeu} | {virgule(ligne['fraction'], 3)} | {virgule(ligne['nb_moteurs_entrainement_moyen'], 1)} | "
-                         f"{virgule(ligne['rmse_entrainement_moyen'])} | {virgule(ligne['rmse_validation_moyen'])} |")
+        for cle_courbe, nom_courbe in courbes_modeles:
+            for ligne in etats[sous_jeu][cle_courbe]["resume"]:
+                texte.append(f"| {sous_jeu} | {nom_courbe} | {virgule(ligne['fraction'], 3)} | {virgule(ligne['nb_moteurs_entrainement_moyen'], 1)} | "
+                             f"{virgule(ligne['rmse_entrainement_moyen'])} | {virgule(ligne['rmse_validation_moyen'])} |")
     texte.append("")
     for sous_jeu in sous_jeux:
-        courbe = etats[sous_jeu]["courbe_apprentissage"]
-        verdict = "plus de moteurs n'aideraient pas (courbe plate au sens de la règle)"
-        if courbe["plus_de_moteurs_aideraient"]:
-            verdict = "plus de moteurs aideraient"
-        texte.append(f"- {sous_jeu} : baisse du RMSE de validation entre 3/4 et tous les moteurs = {virgule_signee(courbe['baisse_derniere_etape'], 2)} cycle : {verdict}.")
+        for cle_courbe, nom_courbe in courbes_modeles:
+            courbe = etats[sous_jeu][cle_courbe]
+            verdict = "plus de moteurs n'aideraient pas (courbe plate au sens de la règle)"
+            if courbe["plus_de_moteurs_aideraient"]:
+                verdict = "plus de moteurs aideraient"
+            texte.append(f"- {sous_jeu}, {nom_courbe} : baisse du RMSE de validation entre 3/4 et tous les moteurs = {virgule_signee(courbe['baisse_derniere_etape'], 2)} cycle : {verdict}.")
+    texte.append("")
+    texte.append("Contrairement à l'ablation, la courbe d'apprentissage compare des tailles d'entraînement : elle ne choisit rien. Elle est dans `courbe_apprentissage.csv` (une ligne par pli, taille et tirage) et `courbe_apprentissage_resume.csv`.")
     texte.append("")
 
     # --- seuil d'alerte choisi en validation ---
@@ -2874,6 +4177,415 @@ def lignes_fichiers_modeles(contexte):
     return texte
 
 
+# ---------------------------------------------------------------------------------------------------
+# README : sections ajoutees (classifieur, courbes sur les reglages, importance, figures, metriques gardees ou ecartees)
+# ---------------------------------------------------------------------------------------------------
+
+DESCRIPTION_FIGURES = (
+    ("rul_predite_contre_vraie.png", "RUL prédite contre RUL vraie, diagonale idéale : validation hors pli (ligne 1) et test à K = 0 (ligne 2)"),
+    ("residus_selon_rul_vraie.png", "résidus (prédite moins vraie) selon la RUL vraie : validation hors pli et test à K = 0, avec la moyenne par tranche de 10 cycles"),
+    ("entrainement_contre_validation_par_pli.png", "RMSE d'entraînement contre RMSE de validation, pli par pli"),
+    ("courbes_de_validation.png", "courbes de validation : selon W, selon max_depth, selon n_estimators"),
+    ("courbe_d_apprentissage.png", "courbe d'apprentissage (nombre de moteurs d'entraînement), XGBoost et LightGBM"),
+    ("matrice_de_confusion_N30.png", "matrice de confusion de l'alerte « RUL ≤ 30 » (seuil = 30) : validation hors pli et test à K = 0"),
+    ("courbes_roc_et_precision_rappel_N30.png", "courbes ROC et précision-rappel de l'alerte « RUL ≤ 30 », méthodes 1 et 2, validation et test, avec la référence aléatoire"),
+)
+
+
+def lignes_classification_methodes(contexte):
+    """
+    Les sections du README sur la classification « panne dans N cycles » : methode 1 (regression + seuil), methode 2 (classifieur dedie) et leur comparaison.
+
+    Parameters
+    ----------
+    contexte : dict
+        Tout ce que le script a mesure (voir `main`).
+
+    Returns
+    -------
+    list de str
+        Les lignes Markdown.
+    """
+    etats = contexte["etats"]
+    sous_jeux = contexte["sous_jeux"]
+    test = contexte["test"]
+    texte = []
+    texte.append("## Classification « panne dans N cycles » (protocole §4)")
+    texte.append("")
+    texte.append("Classe positive : RUL vraie ≤ N (validation : RUL plafonnée à 125 ; test : RUL vraie non plafonnée). N = 15, 30, 50. "
+                 "Matrices de confusion (lignes = vrai, colonnes = prédit : vn, fp, fn, vp), accuracy avec la proportion de positifs, "
+                 "précision, rappel, F1, AUC ROC et précision moyenne sont dans `cv_classification.csv` et `test_classification.csv` (méthode 1, "
+                 "seuil = N), `cv_classifieur.csv` et `test_classifieur.csv` (méthode 2). La comparaison des deux méthodes est dans "
+                 "`comparaison_methodes_classification.csv`.")
+    texte.append("")
+    texte.append("**Méthode 2 (classifieur dédié).** " + REGLE_CLASSIFIEUR)
+    texte.append("")
+    texte.append("Réglages du classifieur (fixés dans le code, aucune recherche) : " + json.dumps(REGLAGES_CLASSIFIEUR, sort_keys=True) + ".")
+    texte.append("")
+    texte.append("Limites. (1) Les plis du classifieur (StratifiedGroupKFold) ne sont pas ceux de la régression (GroupKFold) : les deux méthodes sont "
+                 "comparées sur les mêmes lignes d'entraînement, mais pas avec le même découpage. (2) En validation, le seuil est choisi et les métriques "
+                 "sont calculées sur les mêmes prédictions hors pli : précision et rappel au seuil choisi sont légèrement optimistes ; seul le test est "
+                 "indépendant du choix. (3) Le seuil d'alerte du produit reste 30 cycles : le seuil choisi est publié, pas adopté.")
+    texte.append("")
+
+    texte.append("### Méthode 1 (alerte si RUL prédite ≤ N), XGBoost sans origine")
+    texte.append("")
+    texte.append("| Sous-jeu | Partie | N | Positifs | vn | fp | fn | vp | Accuracy | Précision | Rappel | F1 | AUC ROC | Précision moyenne |")
+    texte.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for sous_jeu in sous_jeux:
+        parties = [("validation", etats[sous_jeu]["classification"])]
+        if test is not None:
+            parties.append(("test K = 0", test["classification"]))
+        for nom_partie, lignes in parties:
+            for horizon in HORIZONS_CLASSIFICATION:
+                fiche = chercher_ligne(lignes, {"sous_jeu": sous_jeu, "modele": MODELE_FIGURES, "horizon": float(horizon)})
+                if fiche is None:
+                    fiche = chercher_ligne(lignes, {"modele": MODELE_FIGURES, "horizon": float(horizon)})
+                if fiche is None:
+                    continue
+                texte.append(f"| {sous_jeu} | {nom_partie} | {horizon} | {pourcentage(fiche['proportion_positifs'])} | {fiche['vn']} | {fiche['fp']} | "
+                             f"{fiche['fn']} | {fiche['vp']} | {pourcentage(fiche['accuracy'])} | {pourcentage(fiche['precision'])} | "
+                             f"{pourcentage(fiche['rappel'])} | {virgule(fiche['f1'], 3)} | {virgule(fiche['auc_roc'], 3)} | "
+                             f"{virgule(fiche['precision_moyenne'], 3)} |")
+    texte.append("")
+
+    texte.append("### Méthode 2 (classifieur dédié), seuil de probabilité choisi en validation")
+    texte.append("")
+    texte.append("| Sous-jeu | Partie | N | Seuil de probabilité | Positifs | vn | fp | fn | vp | Accuracy | Précision | Rappel | F1 | AUC ROC | Précision moyenne |")
+    texte.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for sous_jeu in sous_jeux:
+        parties = [("validation", etats[sous_jeu]["classifieur"]["lignes"])]
+        if test is not None:
+            parties.append(("test K = 0", test["classifieur"]))
+        for nom_partie, lignes in parties:
+            for fiche in lignes:
+                if fiche["sous_jeu"] != sous_jeu:
+                    continue
+                texte.append(f"| {sous_jeu} | {nom_partie} | {int(fiche['horizon'])} | {virgule(fiche['seuil_probabilite'], 3)} | "
+                             f"{pourcentage(fiche['proportion_positifs'])} | {fiche['vn']} | {fiche['fp']} | {fiche['fn']} | {fiche['vp']} | "
+                             f"{pourcentage(fiche['accuracy'])} | {pourcentage(fiche['precision'])} | {pourcentage(fiche['rappel'])} | "
+                             f"{virgule(fiche['f1'], 3)} | {virgule(fiche['auc_roc'], 3)} | {virgule(fiche['precision_moyenne'], 3)} |")
+    texte.append("")
+
+    texte.append("### Méthode 1 contre méthode 2 (seuils choisis en validation : rappel minimal 0,95, précision maximale)")
+    texte.append("")
+    texte.append("| Sous-jeu | Partie | N | AUC (1 / 2) | Précision moyenne (1 / 2) | Rappel au seuil (1 / 2) | Précision au seuil (1 / 2) | Seuil (1, cycles / 2, probabilité) |")
+    texte.append("|---|---|---|---|---|---|---|---|")
+    nb_comparaisons = 0
+    auc_meilleur = 0
+    ap_meilleur = 0
+    for sous_jeu in sous_jeux:
+        for nom_partie, cle_partie in [("validation", "validation_hors_pli"), ("test K = 0", "test_k0")]:
+            if cle_partie == "test_k0" and test is None:
+                continue
+            for horizon in HORIZONS_CLASSIFICATION:
+                criteres = {"sous_jeu": sous_jeu, "partie": cle_partie, "horizon": float(horizon)}
+                criteres["methode"] = "regression_seuil_choisi"
+                un = chercher_ligne(contexte["comparaison_classification"], criteres)
+                criteres["methode"] = "classifieur_dedie"
+                deux = chercher_ligne(contexte["comparaison_classification"], criteres)
+                if un is None or deux is None:
+                    continue
+                nb_comparaisons = nb_comparaisons + 1
+                if deux["auc_roc"] > un["auc_roc"]:
+                    auc_meilleur = auc_meilleur + 1
+                if deux["precision_moyenne"] > un["precision_moyenne"]:
+                    ap_meilleur = ap_meilleur + 1
+                texte.append(f"| {sous_jeu} | {nom_partie} | {horizon} | {virgule(un['auc_roc'], 3)} / {virgule(deux['auc_roc'], 3)} | "
+                             f"{virgule(un['precision_moyenne'], 3)} / {virgule(deux['precision_moyenne'], 3)} | "
+                             f"{pourcentage(un['rappel'])} / {pourcentage(deux['rappel'])} | "
+                             f"{pourcentage(un['precision'])} / {pourcentage(deux['precision'])} | "
+                             f"{virgule(un['seuil'], 1)} / {virgule(deux['seuil'], 3)} |")
+    texte.append("")
+    texte.append(f"Lecture, sur {nb_comparaisons} comparaisons (sous-jeu, partie, N) : l'AUC de la méthode 2 est strictement supérieure à celle de la méthode 1 "
+                 f"dans {auc_meilleur} cas, la précision moyenne dans {ap_meilleur} cas. Aucun test de significativité n'est fait entre les deux méthodes "
+                 "(les plis ne sont pas les mêmes) : ces comptes décrivent, ils ne concluent pas.")
+    texte.append("")
+    return texte
+
+
+def lignes_courbes_reglages(contexte):
+    """
+    La section du README sur les courbes de validation selon max_depth et n_estimators (XGBoost sans origine).
+
+    Parameters
+    ----------
+    contexte : dict
+        Tout ce que le script a mesure (voir `main`).
+
+    Returns
+    -------
+    list de str
+        Les lignes Markdown.
+    """
+    etats = contexte["etats"]
+    texte = []
+    texte.append("## Courbes de validation selon la complexité (protocole §5)")
+    texte.append("")
+    texte.append("XGBoost sans origine, W et familles retenus, réglages adoptés pour tout le reste ; un seul réglage varie à la fois (`max_depth` ∈ {2, 4, 6, 8, 10}, "
+                 "puis `n_estimators` ∈ {100, 200, 400, 800} plus la valeur adoptée). Mêmes 5 plis que le reste ; erreur d'entraînement et de validation (RMSE, MAE), moyennes entre plis. "
+                 "Pour `n_estimators`, un seul entraînement à 800 arbres par pli, puis arbres tronqués (`iteration_range`) : les n premiers arbres sont ceux d'un modèle "
+                 "à n arbres (vérifié par `tests/test_sans_origine.py`). Cette courbe décrit, elle ne choisit rien : les réglages viennent d'Optuna. Détail par pli : "
+                 "`courbes_validation_reglages.csv`. Marque ★ : valeur des réglages adoptés.")
+    texte.append("")
+    texte.append("| Sous-jeu | Réglage | Valeur | RMSE entraînement | RMSE validation ± écart-type | MAE entraînement | MAE validation |")
+    texte.append("|---|---|---|---|---|---|---|")
+    for sous_jeu in contexte["sous_jeux"]:
+        for fiche in etats[sous_jeu]["courbes_reglages"]:
+            marque = ""
+            if fiche["valeur_adoptee"]:
+                marque = " ★"
+            texte.append(f"| {sous_jeu} | {fiche['reglage']} | {fiche['valeur']}{marque} | {virgule(fiche['rmse_entrainement_moyen'])} | "
+                         f"{virgule(fiche['rmse_validation_moyen'])} ± {virgule(fiche['rmse_validation_ecart_type'])} | "
+                         f"{virgule(fiche['mae_entrainement_moyen'])} | {virgule(fiche['mae_validation_moyen'])} |")
+    texte.append("")
+    for sous_jeu in contexte["sous_jeux"]:
+        for reglage in ["max_depth", "n_estimators"]:
+            meilleur = None
+            adopte = None
+            for fiche in etats[sous_jeu]["courbes_reglages"]:
+                if fiche["reglage"] != reglage:
+                    continue
+                if meilleur is None or fiche["rmse_validation_moyen"] < meilleur["rmse_validation_moyen"]:
+                    meilleur = fiche
+                if fiche["valeur_adoptee"]:
+                    adopte = fiche
+            phrase = f"- {sous_jeu}, {reglage} : RMSE de validation le plus bas à {meilleur['valeur']} ({virgule(meilleur['rmse_validation_moyen'])})"
+            if adopte is None:
+                phrase = phrase + " ; la valeur adoptée n'est pas dans la grille."
+            else:
+                phrase = phrase + f" ; valeur adoptée {adopte['valeur']} ({virgule(adopte['rmse_validation_moyen'])})."
+            texte.append(phrase)
+    texte.append("")
+    return texte
+
+
+def lignes_importance(contexte):
+    """
+    La section du README sur l'importance des variables (gain natif du modele final, permutation hors pli).
+
+    Parameters
+    ----------
+    contexte : dict
+        Tout ce que le script a mesure (voir `main`).
+
+    Returns
+    -------
+    list de str
+        Les lignes Markdown.
+    """
+    etats = contexte["etats"]
+    texte = []
+    texte.append("## Importance des variables après sélection (protocole §7)")
+    texte.append("")
+    texte.append(f"Deux mesures, dans `importance_variables.csv` (toutes les variables). **Gain natif** du modèle final (celui qui est écrit) : gain total de "
+                 f"chaque variable (XGBoost `total_gain`, LightGBM `gain`), en part du gain total. **Permutation hors pli** (XGBoost seulement) : sur chaque pli, "
+                 f"`sklearn.inspection.permutation_importance` sur les moteurs de validation avec le modèle du pli, {NB_REPETITIONS_PERMUTATION} répétitions, "
+                 f"graine {GRAINE_PERMUTATION}, score RMSE ; valeur = hausse du RMSE (cycles) quand la variable est mélangée, moyenne entre les 5 plis. "
+                 "Des variables corrélées (une même grandeur peut apparaître par plusieurs capteurs et par deux familles) se partagent l'information : mélanger l'une "
+                 "laisse les autres la porter, donc la permutation peut sous-estimer des variables redondantes. **Non fait** : permutation pour LightGBM (coût : une prédiction par "
+                 "variable, répétition et pli) ; valeurs de Shapley (Phase 5).")
+    texte.append("")
+    texte.append("Dix premières variables de XGBoost sans origine, classées par permutation :")
+    texte.append("")
+    texte.append("| Sous-jeu | Rang | Variable | Hausse du RMSE par permutation ± écart-type entre plis | Part du gain total | Rang par gain |")
+    texte.append("|---|---|---|---|---|---|")
+    for sous_jeu in contexte["sous_jeux"]:
+        lignes = []
+        for fiche in etats[sous_jeu]["importance"]:
+            if fiche["modele"] == "xgboost_sans_origine":
+                lignes.append(fiche)
+        classees = sorted(lignes, key=cle_rang_permutation)
+        for fiche in classees[:10]:
+            texte.append(f"| {sous_jeu} | {int(fiche['rang_permutation'])} | `{fiche['variable']}` | "
+                         f"{virgule(fiche['hausse_rmse_permutation'], 3)} ± {virgule(fiche['hausse_rmse_ecart_type_plis'], 3)} | "
+                         f"{pourcentage(fiche['part_gain'])} | {fiche['rang_gain']} |")
+    texte.append("")
+    texte.append("Cinq premières variables par gain natif de LightGBM sans origine :")
+    texte.append("")
+    texte.append("| Sous-jeu | Rang | Variable | Part du gain total |")
+    texte.append("|---|---|---|---|")
+    for sous_jeu in contexte["sous_jeux"]:
+        lignes = []
+        for fiche in etats[sous_jeu]["importance"]:
+            if fiche["modele"] == "lightgbm_sans_origine":
+                lignes.append(fiche)
+        classees = sorted(lignes, key=cle_rang_gain)
+        for fiche in classees[:5]:
+            texte.append(f"| {sous_jeu} | {fiche['rang_gain']} | `{fiche['variable']}` | {pourcentage(fiche['part_gain'])} |")
+    texte.append("")
+    texte.append("Variable en tête de XGBoost, par permutation puis par gain :")
+    texte.append("")
+    for sous_jeu in contexte["sous_jeux"]:
+        tete_permutation = ""
+        tete_gain = ""
+        for fiche in etats[sous_jeu]["importance"]:
+            if fiche["modele"] != "xgboost_sans_origine":
+                continue
+            if int(fiche["rang_permutation"]) == 1:
+                tete_permutation = fiche["variable"]
+            if int(fiche["rang_gain"]) == 1:
+                tete_gain = fiche["variable"]
+        accord = "les deux mesures désignent la même variable"
+        if tete_permutation != tete_gain:
+            accord = "les deux mesures désignent des variables différentes"
+        texte.append(f"- {sous_jeu} : permutation `{tete_permutation}`, gain `{tete_gain}` : {accord}.")
+    texte.append("")
+    return texte
+
+
+def cle_rang_permutation(fiche):
+    """
+    Cle de tri d'une ligne d'importance : son rang par permutation.
+
+    Parameters
+    ----------
+    fiche : dict
+        Une ligne de `fusionner_importances`.
+
+    Returns
+    -------
+    int
+        Le rang par permutation.
+    """
+    return int(fiche["rang_permutation"])
+
+
+def cle_rang_gain(fiche):
+    """
+    Cle de tri d'une ligne d'importance : son rang par gain natif.
+
+    Parameters
+    ----------
+    fiche : dict
+        Une ligne de `fusionner_importances`.
+
+    Returns
+    -------
+    int
+        Le rang par gain.
+    """
+    return int(fiche["rang_gain"])
+
+
+def description_figure_sans_test(description):
+    """
+    La description d'une figure quand le test n'a pas ete lu : les mentions du panneau de test sont retirees.
+
+    Parameters
+    ----------
+    description : str
+        Description de `DESCRIPTION_FIGURES`.
+
+    Returns
+    -------
+    str
+        La description sans « test à K = 0 » ; « validation et test » devient « validation ».
+    """
+    texte = description.replace(" (ligne 1) et test à K = 0 (ligne 2)", "")
+    texte = texte.replace(" et test à K = 0", "")
+    texte = texte.replace("validation et test", "validation")
+    return texte
+
+
+def lignes_figures(contexte):
+    """
+    La section du README sur les figures : liens vers les fichiers ecrits (ou mention d'un dossier de travail hors du depot).
+
+    Parameters
+    ----------
+    contexte : dict
+        Tout ce que le script a mesure (voir `main`) ; "figures" (noms ecrits) et "figures_dans_le_depot" (bool).
+
+    Returns
+    -------
+    list de str
+        Les lignes Markdown.
+    """
+    texte = []
+    texte.append("## Figures (protocole §9)")
+    texte.append("")
+    figures = contexte.get("figures")
+    if not figures:
+        texte.append("**Non faites dans cette exécution.**")
+        texte.append("")
+        return texte
+    texte.append("XGBoost sans origine, titres et axes en français, un panneau par sous-jeu traité, sans date dans l'image (le script les réécrit à l'identique à données égales).")
+    texte.append("")
+    test_lu = contexte.get("test") is not None
+    if contexte.get("figures_dans_le_depot"):
+        for nom, description in DESCRIPTION_FIGURES:
+            if not test_lu:
+                description = description_figure_sans_test(description)
+            if nom in figures:
+                texte.append(f"- [`{nom}`](../../figures/sans_origine/{nom}) : {description}.")
+    else:
+        texte.append("Cette exécution a écrit ses figures dans un dossier de travail HORS du dépôt (non cité) ; fichiers écrits :")
+        texte.append("")
+        for nom, description in DESCRIPTION_FIGURES:
+            if not test_lu:
+                description = description_figure_sans_test(description)
+            if nom in figures:
+                texte.append(f"- `{nom}` : {description}.")
+    texte.append("")
+    return texte
+
+
+def lignes_metriques_gardees_ou_ecartees(contexte):
+    """
+    La section « Metriques gardees ou ecartees » (derniere phrase du §9) : chaque metrique, son verdict et le chiffre qui le justifie.
+
+    Les chiffres sont lus dans les mesures de cette execution, pas ecrits a la main.
+
+    Parameters
+    ----------
+    contexte : dict
+        Tout ce que le script a mesure (voir `main`).
+
+    Returns
+    -------
+    list de str
+        Les lignes Markdown.
+    """
+    etats = contexte["etats"]
+    sous_jeux = contexte["sous_jeux"]
+    # MAPE de XGBoost sans origine en validation croisee, par sous-jeu
+    mape = []
+    for sous_jeu in sous_jeux:
+        for ligne in etats[sous_jeu]["cv"]:
+            if ligne["modele"] == MODELE_FIGURES:
+                mape.append(f"{sous_jeu} " + f"{float(ligne['mape_cv_moyenne']):.3g}".replace(".", ","))
+    # accuracy contre la regle « ne jamais alerter » (N = 30), validation
+    accuracy = []
+    for sous_jeu in sous_jeux:
+        fiche = chercher_ligne(etats[sous_jeu]["classification"], {"modele": MODELE_FIGURES, "horizon": float(HORIZON_FIGURES)})
+        if fiche is not None:
+            accuracy.append(f"{sous_jeu} {pourcentage(fiche['accuracy'])} contre {pourcentage(1.0 - fiche['proportion_positifs'])}")
+    texte = []
+    texte.append("## Métriques gardées ou écartées (protocole §9)")
+    texte.append("")
+    texte.append("Toutes les métriques ci-dessous ont été calculées avant d'être gardées ou écartées. Les chiffres cités viennent de cette exécution.")
+    texte.append("")
+    texte.append("| Métrique | Verdict | Pourquoi |")
+    texte.append("|---|---|---|")
+    texte.append("| RMSE | Gardée | Standard de la littérature C-MAPSS, critère de choix de toutes les règles de ce dossier. |")
+    texte.append("| MAE | Gardée | Erreur moyenne en cycles, lisible : « on se trompe de N vols en moyenne ». |")
+    texte.append("| MSE | Gardée comme étape du RMSE | Publiée au test (`test_resume.csv`), non publiée pli par pli en validation croisée : redondante avec le RMSE. |")
+    texte.append("| R² | Gardée | Part de variation expliquée ; 0 = aussi bon que prédire la moyenne (`cv_resume.csv`). |")
+    texte.append("| Erreur absolue médiane, erreur maximale | Gardées | La médiane montre l'erreur typique, le maximum le pire moteur (`cv_resume.csv`, `test_resume.csv`). |")
+    texte.append("| Biais moyen | Gardé | Positif = surestimation moyenne, le sens dangereux ; figure des résidus. |")
+    texte.append("| Score NASA | Gardé, en somme ET en moyenne par prédiction | La somme ne se compare pas entre validation (milliers de lignes) et test (un moteur par ligne) ; la moyenne par prédiction, oui. |")
+    texte.append("| Surestimations de plus de 20 cycles | Gardées | Nombre de cas dangereux, lisible par un non-spécialiste. |")
+    texte.append("| MAPE | **Écartée** | Divise par la RUL vraie, qui vaut 0 au dernier cycle d'un moteur d'entraînement : la valeur explose. MAPE de XGBoost sans origine en validation croisée (fraction, 1 = 100 %) : " + ", ".join(mape) + ". |")
+    texte.append("| Accuracy | Gardée à titre d'information, **écartée comme critère de choix** | Les positifs sont minoritaires : une règle qui ne déclenche jamais d'alerte aurait une accuracy de 1 moins la proportion de positifs. Validation, N = 30, XGBoost sans origine contre « jamais d'alerte » : " + ", ".join(accuracy) + ". La proportion de positifs est affichée à côté dans les tableaux. |")
+    texte.append("| Précision, rappel, F1 | Gardés ; le **rappel** est prioritaire | Le faux négatif (moteur laissé en vol alors qu'il allait tomber en panne) est le cas grave ; le seuil se choisit sous contrainte de rappel. |")
+    texte.append("| AUC ROC | Gardée | Classe les moteurs du plus au moins urgent, indépendamment du seuil ; avec des positifs rares, elle peut rester élevée alors que la précision est faible : à lire avec la précision moyenne. |")
+    texte.append("| Précision moyenne et courbe précision-rappel | Gardées | Plus informatives que la ROC quand les positifs sont rares ; la référence aléatoire est la proportion de positifs. |")
+    texte.append("| Matrice de confusion | Gardée | Donne les quatre cas, dont le faux négatif. |")
+    texte.append("")
+    return texte
+
+
 def ecrire_readme(chemin, contexte):
     """
     Ecrit le README genere : etape par etape du protocole, ce qui est fait et ce qui ne l'est pas, avec les chiffres.
@@ -2937,6 +4649,12 @@ def ecrire_readme(chemin, contexte):
 
     # --- choix, courbes, Optuna, diagnostic, seuil ---
     for ligne in lignes_choix_et_courbes(contexte):
+        texte.append(ligne)
+    for ligne in lignes_courbes_reglages(contexte):
+        texte.append(ligne)
+    for ligne in lignes_classification_methodes(contexte):
+        texte.append(ligne)
+    for ligne in lignes_importance(contexte):
         texte.append(ligne)
 
     # --- validation croisee ---
@@ -3098,6 +4816,12 @@ def ecrire_readme(chemin, contexte):
                  "(6) La comparaison n'est pas tout à fait équitable : le modèle de FD003 (ou de FD004) est entraîné sur tous les moteurs de son train (100 pour FD003), alors que la référence « modèle du sous-jeu hors pli » l'est sur environ 80 % des moteurs du sien : le coût du choix automatique est donc légèrement SOUS-estimé.")
     texte.append("")
 
+    # --- figures, metriques gardees ou ecartees ---
+    for ligne in lignes_figures(contexte):
+        texte.append(ligne)
+    for ligne in lignes_metriques_gardees_ou_ecartees(contexte):
+        texte.append(ligne)
+
     # --- fichiers ---
     for ligne in lignes_fichiers_modeles(contexte):
         texte.append(ligne)
@@ -3107,8 +4831,8 @@ def ecrire_readme(chemin, contexte):
     for ligne in lignes_robustesse_suivi_tardif(contexte):
         texte.append(ligne)
     texte.append("- Le test à K > 0 ne couvre que les suivis d'au moins 30 cycles ; le suivi plus court est couvert par le balayage « suivi court » (si le test a été lu).")
-    texte.append("- Aucun réseau (LSTM, CNN 1D) sans origine ; pas de comparaison de l'optimisation à une recherche aléatoire ou en grille ; pas de validation croisée imbriquée ; pas de courbe de validation selon la profondeur ou le nombre d'arbres ; pas de classifieur d'alerte dédié ; pas de figure ; pas d'importance des variables.")
-    texte.append("- La courbe d'apprentissage ne porte que sur XGBoost. Le seuil d'alerte choisi en validation est calculé mais non adopté (le produit garde 30 cycles).")
+    texte.append("- Aucun réseau (LSTM, CNN 1D) sans origine ; pas de comparaison de l'optimisation à une recherche aléatoire ou en grille ; pas de validation croisée imbriquée ; pas de courbes de validation de LightGBM ; pas de permutation pour LightGBM ; pas de test de significativité entre la méthode 1 et la méthode 2 de classification.")
+    texte.append("- Le seuil d'alerte choisi en validation (régression comme classifieur) est calculé mais non adopté (le produit garde 30 cycles). Le classifieur dédié n'est pas écrit sur disque : il est entraîné à chaque exécution, avec des réglages fixés sans recherche.")
     texte.append("- Le choix de W et des familles est fait avec XGBoost seul puis appliqué à LightGBM ; il est fait sous-jeu par sous-jeu, une seule fois, W avant les familles. L'optimisation des hyperparamètres vient après ce choix (variables d'abord, réglages ensuite).")
     texte.append("- À K = 0 le sans origine perd face aux modèles actuels (voir le tableau « Ce que le sans origine perd ») : c'est le prix de ne pas connaître l'état neuf. La couverture de l'intervalle au test est inférieure à 90 % dans plusieurs sous-jeux (surtout quand la vraie RUL dépasse 125).")
     texte.append("- Les modèles XGBoost peuvent donner des chiffres légèrement différents selon la machine et le nombre de coeurs (sous-échantillonnage ; voir le commentaire de `configuration_version_retenue` dans `scripts/generer_predictions_arbres.py`).")
@@ -3138,6 +4862,8 @@ def main(argv=None):
     parseur.add_argument("--sous-jeux", nargs="+", default=list(SOUS_JEUX), choices=list(SOUS_JEUX), help="sous-jeux a traiter (defaut : les quatre)")
     parseur.add_argument("--dossier-sortie", default=DOSSIER_SORTIE_DEFAUT, help="dossier des resultats (JSON, CSV, README)")
     parseur.add_argument("--dossier-modeles", default=DOSSIER_MODELES_DEFAUT, help="dossier des artefacts .joblib")
+    parseur.add_argument("--dossier-figures", default=None,
+                         help="dossier des figures PNG (defaut : docs/figures/sans_origine si --dossier-sortie est le defaut, sinon <dossier-sortie>/figures)")
     parseur.add_argument("--sans-test", action="store_true", help="s'arrete avant le test officiel")
     parseur.add_argument("--sauver-etats", default=None, help="fichier (hors depot) ou ecrire les mesures des etapes A a B' ; permet de relancer sans les refaire")
     parseur.add_argument("--reprendre-etats", default=None, help="fichier ecrit par --sauver-etats : saute les etapes A a B' et passe a D et E")
@@ -3158,6 +4884,15 @@ def main(argv=None):
     if arguments.reprendre_etats is not None:
         etats, provenance_etats = lire_fichier_etats(arguments.reprendre_etats)
         sous_jeux = sorted(etats)
+        manquantes = []
+        for sous_jeu in sous_jeux:
+            for cle in ["importance", "courbes_reglages", "classifieur", "courbe_apprentissage_lightgbm"]:
+                if cle not in etats[sous_jeu]:
+                    manquantes.append(f"{sous_jeu}:{cle}")
+        if len(manquantes) > 0:
+            afficher(f"ERREUR reprise : ces mesures (classifieur, courbes de validation, importance) manquent dans le fichier d'etats : {manquantes}. "
+                     "Relancer sans --reprendre-etats.")
+            return 2
         ecarts_reprise = verifier_modeles_contre_etats(etats, sous_jeux, arguments.dossier_modeles)
         if len(ecarts_reprise) > 0:
             for ecart in ecarts_reprise:
@@ -3195,7 +4930,7 @@ def main(argv=None):
         if robustesse_json is None:
             afficher("  robustesse.json absent : la comparaison aux modeles actuels sera sautee")
         test = {"resume": [], "intervalles": [], "classification": [], "tranches": [], "comparaison_actuels": [], "brut": [],
-                "suivi_court": [], "suivi_court_brut": []}
+                "suivi_court": [], "suivi_court_brut": [], "classifieur": [], "comparaison_classification": [], "scores": {}}
         for sous_jeu in sous_jeux:
             afficher(f"  {sous_jeu}")
             mesure = etape_test(sous_jeu, arguments.dossier_modeles, etats[sous_jeu], robustesse_json)
@@ -3204,6 +4939,9 @@ def main(argv=None):
             test["classification"] = test["classification"] + mesure["classification"]
             test["tranches"] = test["tranches"] + mesure["tranches"]
             test["comparaison_actuels"] = test["comparaison_actuels"] + mesure["comparaison_actuels"]
+            test["classifieur"] = test["classifieur"] + mesure["classifieur"]
+            test["comparaison_classification"] = test["comparaison_classification"] + mesure["comparaison_classification"]
+            test["scores"][sous_jeu] = mesure["scores"]
             test["brut"].append(mesure["brut"])
             court = etape_suivi_court_test_sans_origine(sous_jeu, arguments.dossier_modeles)
             test["suivi_court"] = test["suivi_court"] + court["resume"]
@@ -3237,6 +4975,10 @@ def main(argv=None):
     courbe_apprentissage = []
     courbe_apprentissage_resume = []
     suivi_court_cv = []
+    courbes_reglages = []
+    importance = []
+    classifieur_cv = []
+    comparaison_classification = []
     for sous_jeu in sous_jeux:
         ablation = ablation + etats[sous_jeu]["ablation"]
         cv = cv + etats[sous_jeu]["cv"]
@@ -3259,6 +5001,14 @@ def main(argv=None):
         courbe_apprentissage = courbe_apprentissage + etats[sous_jeu]["courbe_apprentissage"]["lignes"]
         courbe_apprentissage_resume = courbe_apprentissage_resume + etats[sous_jeu]["courbe_apprentissage"]["resume"]
         suivi_court_cv = suivi_court_cv + etats[sous_jeu]["suivi_court"]["lignes"]
+        courbe_apprentissage = courbe_apprentissage + etats[sous_jeu]["courbe_apprentissage_lightgbm"]["lignes"]
+        courbe_apprentissage_resume = courbe_apprentissage_resume + etats[sous_jeu]["courbe_apprentissage_lightgbm"]["resume"]
+        courbes_reglages = courbes_reglages + etats[sous_jeu]["courbes_reglages"]
+        importance = importance + etats[sous_jeu]["importance"]
+        classifieur_cv = classifieur_cv + etats[sous_jeu]["classifieur"]["lignes"]
+        comparaison_classification = comparaison_classification + etats[sous_jeu]["classifieur"]["comparaison"]
+    if test is not None:
+        comparaison_classification = comparaison_classification + test["comparaison_classification"]
     empreintes = lignes_empreintes_modeles(sous_jeux, arguments.dossier_modeles)
     ecrire_csv(ablation, os.path.join(sortie, "ablation_choix.csv"))
     ecrire_csv(courbe_validation, os.path.join(sortie, "courbe_validation_W.csv"))
@@ -3267,6 +5017,10 @@ def main(argv=None):
     ecrire_csv(courbe_apprentissage, os.path.join(sortie, "courbe_apprentissage.csv"))
     ecrire_csv(courbe_apprentissage_resume, os.path.join(sortie, "courbe_apprentissage_resume.csv"))
     ecrire_csv(suivi_court_cv, os.path.join(sortie, "cv_suivi_court.csv"))
+    ecrire_csv(courbes_reglages, os.path.join(sortie, "courbes_validation_reglages.csv"))
+    ecrire_csv(importance, os.path.join(sortie, "importance_variables.csv"))
+    ecrire_csv(classifieur_cv, os.path.join(sortie, "cv_classifieur.csv"))
+    ecrire_csv(comparaison_classification, os.path.join(sortie, "comparaison_methodes_classification.csv"))
     ecrire_csv(empreintes, os.path.join(sortie, "empreintes_modeles.csv"))
     if len(optuna_resume) > 0:
         ecrire_csv(optuna_resume, os.path.join(sortie, "optuna_resume.csv"))
@@ -3283,9 +5037,23 @@ def main(argv=None):
         ecrire_csv(test["classification"], os.path.join(sortie, "test_classification.csv"))
         ecrire_csv(test["tranches"], os.path.join(sortie, "test_tranches.csv"))
         ecrire_csv(test["comparaison_actuels"], os.path.join(sortie, "test_compare_actuels.csv"))
+        ecrire_csv(test["classifieur"], os.path.join(sortie, "test_classifieur.csv"))
         pd.concat(test["brut"], ignore_index=True).to_csv(os.path.join(sortie, "test_brut.csv.gz"), index=False)
         ecrire_csv(test["suivi_court"], os.path.join(sortie, "test_suivi_court.csv"))
         pd.concat(test["suivi_court_brut"], ignore_index=True).to_csv(os.path.join(sortie, "test_suivi_court_brut.csv.gz"), index=False)
+
+    # --- figures (protocole section 9) ---
+    afficher("=== figures ===")
+    # un essai avec un dossier de sortie de travail ne doit pas ecraser les figures versionnees du depot
+    dossier_figures = arguments.dossier_figures
+    if dossier_figures is None:
+        if os.path.realpath(arguments.dossier_sortie) == os.path.realpath(DOSSIER_SORTIE_DEFAUT):
+            dossier_figures = DOSSIER_FIGURES_DEFAUT
+        else:
+            dossier_figures = os.path.join(arguments.dossier_sortie, "figures")
+    figures = ecrire_figures(etats, test, sous_jeux, dossier_figures)
+    figures_dans_le_depot = bool(os.path.realpath(dossier_figures) == os.path.realpath(DOSSIER_FIGURES_DEFAUT))
+    afficher(f"  {len(figures)} figures ecrites")
 
     modifications = bool(arbre_non_propre is not None and len(arbre_non_propre) > 0)
     contexte = {}
@@ -3306,6 +5074,9 @@ def main(argv=None):
     contexte["test"] = test
     contexte["verification"] = verification
     contexte["detection"] = detection
+    contexte["figures"] = figures
+    contexte["figures_dans_le_depot"] = figures_dans_le_depot
+    contexte["comparaison_classification"] = comparaison_classification
 
     resume_json = {}
     resume_json["date"] = contexte["date"]
@@ -3322,6 +5093,10 @@ def main(argv=None):
     resume_json["espace_optuna"] = ESPACE_OPTUNA
     resume_json["regle_courbe_apprentissage"] = REGLE_COURBE_APPRENTISSAGE
     resume_json["regle_diagnostic"] = REGLE_DIAGNOSTIC
+    resume_json["regle_classifieur"] = REGLE_CLASSIFIEUR
+    resume_json["reglages_classifieur"] = REGLAGES_CLASSIFIEUR
+    resume_json["reglages_courbes_validation"] = REGLAGES_COURBES_VALIDATION
+    resume_json["figures"] = figures
     resume_json["versions"] = contexte["versions"]
     resume_json["duree_s"] = duree
     resume_json["regle_de_decision"] = REGLE_DE_DECISION
@@ -3345,6 +5120,7 @@ def main(argv=None):
         fiche["plus_de_moteurs_aideraient"] = etats[sous_jeu]["courbe_apprentissage"]["plus_de_moteurs_aideraient"]
         fiche["duree_choix_s"] = etats[sous_jeu]["duree_choix_s"]
         fiche["duree_totale_s"] = etats[sous_jeu]["duree_totale_s"]
+        fiche["durees_nouvelles_etapes_s"] = etats[sous_jeu].get("durees_nouvelles_etapes_s")
         par_sous_jeu[sous_jeu] = fiche
     resume_json["par_sous_jeu"] = par_sous_jeu
     resume_json["cv"] = cv
@@ -3354,6 +5130,10 @@ def main(argv=None):
     resume_json["seuils_alerte_validation"] = seuils
     resume_json["optuna"] = optuna_resume
     resume_json["courbe_apprentissage_resume"] = courbe_apprentissage_resume
+    resume_json["courbes_validation_reglages"] = courbes_reglages
+    resume_json["importance_variables"] = importance
+    resume_json["classifieur_validation"] = classifieur_cv
+    resume_json["comparaison_methodes_classification"] = comparaison_classification
     resume_json["suivi_court_validation_croisee"] = suivi_court_cv
     resume_json["verification_choix_sous_jeu"] = verification
     resume_json["detection_sous_jeu"] = detection
@@ -3361,7 +5141,7 @@ def main(argv=None):
     if test is not None:
         resume_json["test"] = {"resume": test["resume"], "intervalles": test["intervalles"], "classification": test["classification"],
                                "tranches": test["tranches"], "comparaison_actuels": test["comparaison_actuels"],
-                               "suivi_court": test["suivi_court"]}
+                               "suivi_court": test["suivi_court"], "classifieur": test["classifieur"]}
     with open(os.path.join(sortie, "sans_origine.json"), "w", encoding="utf-8") as fichier:
         json.dump(convertir_en_types_python(resume_json), fichier, ensure_ascii=False, indent=1)
     ecrire_readme(os.path.join(sortie, "README.md"), contexte)
