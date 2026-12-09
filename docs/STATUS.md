@@ -14,6 +14,16 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-12-09
+- **Quoi** : la [PR 16](https://github.com/MatisseGrl/aero-predict/pull/16) (`docs/05_explicabilite_dashboard.md`) est fusionnée par Matisse dans la branche de la PR 15 (commit `d122972`). Mises à jour qui en découlent :
+  - `README.md` : ligne Phase 5 du tableau « Project status » et liste « Documentation » pointent vers le document, marqué « in progress ».
+  - `AGENTS.md` : état de la Phase 5 (section « État actuel du projet ») et règle 4, à laquelle s'ajoute l'exception décidée le 2026-12-09, limitée à ce document. La règle elle-même n'est pas modifiée.
+- **Pourquoi** : que les documents d'entrée (README, AGENTS) disent qu'un document de Phase 5 existe et qu'il décrit une phase non terminée.
+- **Impact** : aucun changement de code. La Phase 5 reste non validée ; les 7 manques de la section 4 du document restent ouverts.
+
+### 2026-12-09 — Document de la Phase 5, rédigé avant la fin de la phase
+
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-09
 - **Quoi** : première version de [`docs/05_explicabilite_dashboard.md`](05_explicabilite_dashboard.md), document de la Phase 5, **rédigé avant la fin de la phase**, statut « en cours, non validée ».
   - Contenu : méthode et vérifications de l'explicabilité (contributions natives de XGBoost et LightGBM, `src/explicabilite.py`), les 5 pages de l'application, l'intervalle et sa couverture mesurée, la règle d'alerte et le journal ; chiffres repris des sources versionnées citées (lot 3 du 2026-12-08, `resultats/intervalles/README.md`), aucun recalcul.
   - Section 4 : 7 manques pour terminer la phase, dont l'absence d'explicabilité pour l'ensemble de 5 LSTM retenu, le paquet `shap` non utilisé (PA-02 partielle, ADR-0010 « Proposée »), le classement global des capteurs archivé dans aucun fichier versionné, l'enveloppe LSTM non calibrée (couverture de 19 à 48 %), le seuil d'alerte de 30 cycles non choisi.
