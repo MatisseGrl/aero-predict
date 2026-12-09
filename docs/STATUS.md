@@ -6,11 +6,27 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Phase actuelle
 
-**Phases 1 à 4 terminées** (Phase 4 validée par Matisse le 2026-11-07, voir l'entrée « Phase 4 marquée terminée »). Le tableau de bord Streamlit (`app/`) existe depuis le 2026-11-05. L'influence des capteurs et l'intervalle autour de la RUL (Phase 5) sont livrés depuis le 2026-12-08, avec des limites écrites, et pas encore validés par l'équipe. La plateforme (API, base de données, Docker : Phase 6, bonus) n'est pas réalisée.
+**Phases 1 à 4 terminées** (Phase 4 validée par Matisse le 2026-11-07, voir l'entrée « Phase 4 marquée terminée »). Le tableau de bord Streamlit (`app/`) existe depuis le 2026-11-05. L'influence des capteurs et l'intervalle autour de la RUL (Phase 5) sont livrés depuis le 2026-12-08, avec des limites écrites, et pas encore validés par l'équipe. Phase 6 (bonus), en partie depuis le 2026-12-09 : une API FastAPI (`api/`), une image Docker construite et interrogée par l'intégration continue, et un modèle « sans origine » pour un moteur dont on ne connaît pas le premier vol ([ADR-0012](decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md), proposée). Rien n'est en ligne : l'hébergement est à décider. Base de données, authentification et MLflow ne sont pas réalisés.
 
-**En cours : préparation de la soutenance finale du 2026-12-17** (démonstration, qualification, transmission), sur la branche `claude/aero-predict-review-docs-8e04a7`, non fusionnée à ce jour.
+**En cours : préparation de la soutenance finale du 2026-12-17** (démonstration, qualification, transmission), sur la branche `claude/aero-predict-review-docs-8e04a7` ([PR 15](https://github.com/MatisseGrl/aero-predict/pull/15)), non relue et non fusionnée dans `main` à ce jour : la branche `main` du dépôt montre encore l'état du 2026-11-08.
 
 ## Dernière modification
+
+- **Qui** : Benjamin (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : dixième lot (commits `c20998b` à `935de3b`) : corrections de code relevées par un second jury blanc simulé par des agents (indépendant du premier, aucun critère au vert, détail hors dépôt).
+  - Modèle sans origine, protocole complet ([résultats](resultats/sans_origine/README.md)) : courbe d'apprentissage, courbe de validation sur la fenêtre W (grille étendue de 10 à 50), diagnostic pli par pli, recherche Optuna en validation croisée (30 essais par modèle et par sous-jeu). Les règles, écrites avant les mesures, retiennent W = 50 (40 pour FD003) et les réglages Optuna pour les 8 modèles (gains de RMSE en validation croisée de 0,34 à 0,46 cycle) : les 8 modèles sont réentraînés. Test officiel, premier vol connu : RMSE de XGBoost sans origine 13,73 (FD001), 24,34 (FD002), 14,82 (FD003), 25,99 (FD004), contre 13,82, 25,88, 15,90 et 27,23 au lot 8. Diagnostic pli par pli : sur-apprentissage (rapport validation sur entraînement de 2,8 à 3,5 sur FD001), que le diagnostic global du lot 8 sous-estimait.
+  - Coût de ce choix, mesuré : la fenêtre plus longue rend le modèle moins robuste à un suivi tardif. Écart de RMSE à moteurs constants entre K = 0 et K = 100 cycles retirés : au plus 1,884 cycle, contre 0,116 au lot 8 (et 21,63 pour les modèles actuels). La règle de choix de W ne visait que le RMSE ; l'arbitrage entre précision et suivi court est soumis à l'équipe (ADR-0012), il n'a pas été tranché après coup.
+  - Suivi court, mesuré pour la première fois : en validation croisée sur FD001, avec les 10 derniers vols seulement, le rappel des alertes tombe à 19,8 % (88,5 % avec tout le suivi) et le RMSE à 26,8. Seuil de fiabilité choisi en validation croisée par une règle écrite avant la mesure : `NB_VOLS_MIN_FIABLE` = 54 vols (W + 4 pour FD002 et FD004 : au-delà, la prédiction ne dépend plus de la longueur du suivi). Sous ce seuil, l'API et la page « Estimer » marquent l'estimation « peu fiable ». Le balayage du test officiel est archivé (`test_suivi_court.csv`).
+  - API et page « Estimer » : un avertissement par modèle indisponible (raison sans chemin de fichier), `/sante` « degrade » si un modèle présent est illisible, chargement journalisé en mode sans origine, champ « fiabilite » dans la réponse ; la page efface son résultat dès qu'un réglage change.
+  - Rejeu pour le jury : échantillon de latence aligné sur l'archive (240 appels), plage de cohérence direct sur archive déclarée dans le code, charge de la machine affichée ; [durées](resultats/mesures/README.md) : 8,2 à 8,4 s sur FD001. Rapports générés sans chemin absolu, avec l'empreinte de chaque modèle.
+  - SE-03 passe de satisfaite à partiellement satisfaite : deux sous-jeux à un régime de vol sont indiscernables, et sous 10 cycles le nombre de régimes n'est pas fiable. [Matrice](recette/matrice_conformite.md) au commit `935de3b` : 495 tests réussis ; 56 satisfaites, 17 partiellement, 6 non satisfaites, 1 non testée ; 70 % en strict sur le périmètre initial, 74 % hors bonus.
+  - Tests : 495 réussis avec les modèles ; 391 réussis et 103 sautés sur une copie sans artefact. Intégration continue verte sur `c20998b`.
+  - Le paragraphe « Phase actuelle » ci-dessus est mis à jour (API, image, modèle sans origine ; rien en ligne).
+- **Pourquoi** : second jury blanc ; règle 11 d'AGENTS.md (protocole complet avant de dire un modèle « évalué ») ; cas le plus risqué du mode sans origine non mesuré.
+- **Impact** : les documents de `docs/livrables/` citent encore les chiffres du lot 8 (W = 30) : à mettre à jour. Le mode sans origine reste proposé par défaut pour un fichier inconnu ; la décision appartient à l'équipe. Aucune relecture humaine ; ADR-0009 à 0012 « Proposée ».
+
+### 2026-12-09 — Finale, lots 7 et 8 : essai de remplacement, API, modèle sans origine, conteneur
 
 - **Qui** : Benjamin (avec Claude Code)
 - **Date** : 2026-12-09

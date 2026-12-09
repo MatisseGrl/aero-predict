@@ -2,13 +2,13 @@
 
 Fichier **généré** par `scripts/generer_matrice_conformite.py` : ne pas le modifier à la main. Source des exigences : [`docs/exigences/exigences.csv`](../exigences/exigences.csv).
 
-- Date de génération : 2026-12-09 02:02 CET
-- Commit testé : a90d41f
+- Date de génération : 2026-12-09 05:46 CET
+- Commit testé : 935de3b
 - Environnement : Python 3.13.9, pandas 3.0.6, numpy 2.5.3, scikit-learn 1.9.1, xgboost 3.4.1, lightgbm 4.7.0, torch 2.15.0, streamlit 1.66.1, optuna 5.0.0, pytest 9.2.0
 - Pour la régénérer (lance pytest sur `tests/`, de 3 à 8 minutes selon la machine) : `python scripts/generer_matrice_conformite.py`
 - Sans relancer pytest : `python scripts/generer_matrice_conformite.py rapport.xml`, avec un rapport produit par `pytest tests --junitxml=rapport.xml`
-- Durée de pytest : 220 s
-- Bilan du run : 430 réussis, 0 échoués, 0 sautés, 0 échecs attendus (xfail), sur 430 tests collectés
+- Durée de pytest : 228 s
+- Bilan du run : 495 réussis, 0 échoués, 0 sautés, 0 échecs attendus (xfail), sur 495 tests collectés
 
 Statuts : « satisfaite » = tous les tests liés réussissent ; « partiellement satisfaite », « non satisfaite » et « non testée » viennent soit du CSV (statut déclaré, avec écart et action), soit du run (test en échec : non satisfaite ; test sauté faute d'artefacts : non testée). Un test sauté ne prouve rien.
 
@@ -16,16 +16,16 @@ Statuts : « satisfaite » = tous les tests liés réussissent ; « partiellemen
 
 | Statut | Périmètre initial (toutes les lignes) | Périmètre hors bonus |
 |---|---|---|
-| satisfaite | 57 | 55 |
-| partiellement satisfaite | 16 | 14 |
+| satisfaite | 56 | 54 |
+| partiellement satisfaite | 17 | 15 |
 | non satisfaite | 6 | 3 |
 | non testée | 1 | 1 |
 | **Total** | 80 | 73 |
 
 | Taux | Périmètre initial | Périmètre hors bonus |
 |---|---|---|
-| Strict (seules les « satisfaites » comptent) | 57 / 80 = 71 % | 55 / 73 = 75 % |
-| Indicatif (les « partiellement satisfaites » comptent 0,5) | 65 / 80 = 81 % | 62 / 73 = 85 % |
+| Strict (seules les « satisfaites » comptent) | 56 / 80 = 70 % | 54 / 73 = 74 % |
+| Indicatif (les « partiellement satisfaites » comptent 0,5) | 64,5 / 80 = 81 % | 61,5 / 73 = 84 % |
 
 Le périmètre initial est l'engagement de la soutenance 1 (54 services) et du rapport de prototypage (EX-01 à EX-24), plus deux critères de réussite de la slide 1 (SC-01, SC-02). Les lignes « bonus » sont la Phase 6 (plateforme) et le Transformer, optionnels dans le cahier des charges.
 
@@ -47,7 +47,7 @@ Le périmètre initial est l'engagement de la soutenance 1 (54 services) et du r
 | PA-03 | Recevoir les alertes (GMAO simulée) | Chaque alerte est transmise à une GMAO simulée (fichier ou boîte de réception) et retrouvable | test automatique | [tests/test_journal.py](../../tests/test_journal.py) : test_alerte_declenchee_va_dans_la_boite_gmao_pas_l_autre, test_alerte_de_la_page_arrive_dans_la_boite_gmao<br>[src/journal.py](../../src/journal.py) ([sorties/journal/alertes_gmao.jsonl](../../sorties/journal/alertes_gmao.jsonl), boîte de réception de la GMAO simulée) | satisfaite |
 | SE-01 | Authentifier les utilisateurs | Un utilisateur non authentifié n'accède pas à l'application | demonstration | Aucune (aucun code d'authentification) | non satisfaite |
 | SE-02 | Contrôler les accès par rôle | Deux rôles au moins (consultation, supervision) ont des droits différents | demonstration | Aucune | non satisfaite |
-| SE-03 | Valider les données d'entrée | Toute entrée invalide (capteur manquant, valeur vide, deux moteurs, texte quelconque, valeur hors plage ou non finie, fichier d'un autre sous-jeu, fichier de prédictions invalide) est refusée avec un message qui dit quoi corriger, sans exception ni prédiction absurde | test automatique | [tests/test_entrees_invalides.py](../../tests/test_entrees_invalides.py) : test_capteur_manquant_refuse, test_valeur_vide_refusee, test_deux_moteurs_refuses, test_texte_quelconque_refuse, test_valeur_hors_plage_refusee, test_valeur_non_finie_refusee, test_reglages_d_un_autre_sous_jeu_refuses, test_predictions_colonne_manquante, test_predictions_valeur_invalide, test_prediction_non_finie_ou_negative_refusee, test_virgule_decimale_d_excel_francais_dit_quoi_faire, test_en_tete_non_reconnu_donne_les_noms_attendus, test_colonne_constante_aberrante_avertit_sans_refuser, test_fichier_fd001_refuse_sous_fd002_et_fd004, test_aucun_faux_avertissement_ni_faux_rejet_sur_les_707_moteurs_de_test<br>[tests/test_application.py](../../tests/test_application.py) : test_fichier_invalide_donne_un_message, test_un_fichier_importe_avec_une_colonne_constante_aberrante_affiche_un_avertissement<br>[src/inference.py](../../src/inference.py) (lire_fichier_mesures) et [src/contrat_predictions.py](../../src/contrat_predictions.py) (valider_predictions) ; une colonne constante à l'entraînement et aberrante donne un avertissement, pas un refus (les modèles ne la lisent pas) ; un fichier d'un sous-jeu à un régime de moins de 10 cycles n'est pas détecté sous un sous-jeu à six régimes (limite testée) | satisfaite |
+| SE-03 | Valider les données d'entrée | Toute entrée invalide (capteur manquant, valeur vide, deux moteurs, texte quelconque, valeur hors plage ou non finie, fichier d'un autre sous-jeu, fichier de prédictions invalide) est refusée avec un message qui dit quoi corriger, sans exception ni prédiction absurde | test automatique | [tests/test_entrees_invalides.py](../../tests/test_entrees_invalides.py) : test_capteur_manquant_refuse, test_valeur_vide_refusee, test_deux_moteurs_refuses, test_texte_quelconque_refuse, test_valeur_hors_plage_refusee, test_valeur_non_finie_refusee, test_reglages_d_un_autre_sous_jeu_refuses, test_predictions_colonne_manquante, test_predictions_valeur_invalide, test_prediction_non_finie_ou_negative_refusee, test_virgule_decimale_d_excel_francais_dit_quoi_faire, test_en_tete_non_reconnu_donne_les_noms_attendus, test_colonne_constante_aberrante_avertit_sans_refuser, test_fichier_fd001_refuse_sous_fd002_et_fd004, test_aucun_faux_avertissement_ni_faux_rejet_sur_les_707_moteurs_de_test<br>[tests/test_application.py](../../tests/test_application.py) : test_fichier_invalide_donne_un_message, test_un_fichier_importe_avec_une_colonne_constante_aberrante_affiche_un_avertissement<br>[src/inference.py](../../src/inference.py) (lire_fichier_mesures) et [src/contrat_predictions.py](../../src/contrat_predictions.py) (valider_predictions) ; une colonne constante à l'entraînement et aberrante donne un avertissement, pas un refus (les modèles ne la lisent pas) ; un fichier d'un sous-jeu à un régime de moins de 10 cycles n'est pas détecté sous un sous-jeu à six régimes (limite testée) | partiellement satisfaite |
 | SE-04 | Tracer les prédictions et alertes | Chaque prédiction et chaque alerte de la démo est écrite dans un journal consultable, avec la date, le moteur, le cycle et le modèle | test automatique | [tests/test_journal.py](../../tests/test_journal.py) : test_chaque_type_d_evenement_porte_ses_champs, test_encadre_journal_apres_une_prediction_sans_doublon, test_alerte_de_la_page_arrive_dans_la_boite_gmao, test_fichier_refuse_est_journalise<br>[src/journal.py](../../src/journal.py) ([sorties/journal/evenements.jsonl](../../sorties/journal/evenements.jsonl)) et encadré « Journal en direct » de la page « Tester un moteur » | satisfaite |
 | SE-05 | Protéger les secrets de configuration | Aucun secret n'est versionné : .env et .streamlit/secrets.toml sont exclus par git | test automatique | [tests/test_exigences.py](../../tests/test_exigences.py) : test_gitignore_exclut_les_fichiers_de_secrets<br>.gitignore | partiellement satisfaite |
 | DO-01 | Stocker les données brutes C-MAPSS | Les fichiers bruts des 4 sous-jeux sont versionnés dans data/ et se relisent sans erreur | test automatique | [tests/test_exigences.py](../../tests/test_exigences.py) : test_quatre_sous_jeux_sans_valeur_manquante_et_aux_bonnes_dimensions<br>[data/](../../data/) | satisfaite |
@@ -126,6 +126,7 @@ Le périmètre initial est l'engagement de la soutenance 1 (54 services) et du r
 | PA-02 | partiellement satisfaite | Cause : le paquet shap n'est ni listé ni importé, les valeurs de Shapley des arbres sont calculées nativement par XGBoost et LightGBM, déjà dans requirements.txt (ADR-0010, proposée). Conséquence : le critère écrit (SHAP listé et importé) n'est pas tenu à la lettre, l'explicabilité existe pour les modèles à arbres seulement | Faire valider l'ADR-0010 par l'équipe, ou ajouter shap si elle le préfère |
 | SE-01 | non satisfaite | Cause : démonstration locale mono-utilisateur, aucune décision écrite de sortir le service du périmètre. Conséquence : toute personne qui atteint l'adresse a tous les droits | Avenant daté qui sort l'authentification du périmètre avec cette justification, ou st.login avec deux rôles |
 | SE-02 | non satisfaite | Cause : dépend de SE-01, non développé. Conséquence : tous les utilisateurs voient et font la même chose | Même avenant que SE-01, ou rôles après authentification |
+| SE-03 | partiellement satisfaite | Cause : deux sous-jeux à un régime de vol (FD001 et FD003) ont les mêmes réglages et ne se distinguent pas par les mesures, et sous 10 cycles le nombre de régimes n'est pas fiable : un fichier de FD001 est accepté sous FD003, et un fichier de moins de 10 cycles d'un sous-jeu à un régime est accepté sous un sous-jeu à six (tests/test_entrees_invalides.py::test_limite_fichier_court_d_un_autre_sous_jeu_non_detecte). Conséquence : le critère « fichier d'un autre sous-jeu refusé » n'est tenu que pour un régime sous six, à partir de 10 cycles | Restreindre le critère par une décision écrite (les sous-jeux à un régime sont indiscernables par construction), ou demander le sous-jeu à l'utilisateur et le dire à l'écran |
 | SE-05 | partiellement satisfaite | Cause : aucun secret n'est manipulé (ni API, ni base, ni authentification), donc seule l'exclusion par git existe, sans mécanisme de lecture de secrets. Conséquence : service sans objet tant que SE-01 et la plateforme (Phase 6) n'existent pas | Ajouter la lecture des secrets (st.secrets ou variables d'environnement) avec l'authentification ou l'API |
 | DO-02 | partiellement satisfaite | Cause : la préparation est recalculée à chaque chargement (quelques secondes), jamais stockée. Conséquence : le résultat est reproductible et testé, mais aucune donnée prétraitée n'est conservée | Écrire le résultat de preparer_sous_jeu dans un fichier versionné ou déclarer le recalcul comme choix de conception |
 | DO-03 | non satisfaite | Cause : les fenêtres sont construites à la volée pour économiser la mémoire, par choix de conception (FenetresParesseuses). Conséquence : aucune séquence n'est conservée, le service est remplacé par le recalcul | Déclarer le choix par un avenant (recalcul à la place de la conservation) |
