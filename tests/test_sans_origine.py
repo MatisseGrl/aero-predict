@@ -1112,3 +1112,16 @@ def test_la_constante_est_comparee_a_la_mesure_avant_toute_lecture_du_test(monke
     code = script.main(["--reprendre-etats", "etats_factices.pkl", "--dossier-sortie", str(tmp_path), "--dossier-modeles", str(tmp_path)])
     assert code == 2
     assert appels == []
+
+
+def test_le_nom_dit_si_les_reglages_viennent_d_optuna():
+    """Des reglages adoptes changent le nom de la configuration ; sans eux, le nom du projet reste."""
+    # sans reglages adoptes : le nom des reglages finaux du projet
+    config_projet = so.configuration_sans_origine("xgboost_sans_origine")
+    assert "reglages finaux" in config_projet["nom"]
+    # avec des reglages adoptes : le nom ne doit plus pretendre que ce sont les reglages finaux
+    config_optuna = so.configuration_sans_origine("xgboost_sans_origine", {"max_depth": 3})
+    assert "Optuna" in config_optuna["nom"]
+    assert "reglages finaux" not in config_optuna["nom"]
+    # la configuration d'origine n'est pas modifiee par l'appel precedent
+    assert "reglages finaux" in so.configuration_sans_origine("xgboost_sans_origine")["nom"]

@@ -2859,7 +2859,7 @@ def lignes_fichiers_modeles(contexte):
     if differences > 0:
         texte.append(f"{differences} fichier(s) écrit(s) par cette exécution diffèrent du fichier versionné (octets différents : date et durée d'entraînement sont dans l'artefact, même quand les prédictions sont identiques).")
         texte.append("")
-    texte.append("État de l'arbre git à la génération (`git status --porcelain`) :")
+    texte.append("État de l'arbre git au lancement du script, avant toute écriture (`git status --porcelain`) :")
     texte.append("")
     if contexte["arbre_non_propre"] is None:
         texte.append("état de l'arbre git inconnu (git indisponible ou hors dépôt) : la liste des fichiers modifiés n'a pas pu être établie.")
@@ -3146,6 +3146,9 @@ def main(argv=None):
     arguments = parseur.parse_args(argv)
 
     debut = time.perf_counter()
+    # etat de git lu AVANT toute ecriture : sinon les sorties de ce script passent pour des modifications du code
+    commit = lire_git(["rev-parse", "--short", "HEAD"])
+    arbre_non_propre = lister_arbre_non_propre()
     os.makedirs(arguments.dossier_sortie, exist_ok=True)
     sous_jeux = list(arguments.sous_jeux)
 
@@ -3284,8 +3287,6 @@ def main(argv=None):
         ecrire_csv(test["suivi_court"], os.path.join(sortie, "test_suivi_court.csv"))
         pd.concat(test["suivi_court_brut"], ignore_index=True).to_csv(os.path.join(sortie, "test_suivi_court_brut.csv.gz"), index=False)
 
-    commit = lire_git(["rev-parse", "--short", "HEAD"])
-    arbre_non_propre = lister_arbre_non_propre()
     modifications = bool(arbre_non_propre is not None and len(arbre_non_propre) > 0)
     contexte = {}
     contexte["date"] = datetime.date.today().isoformat()

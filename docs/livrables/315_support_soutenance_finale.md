@@ -29,18 +29,18 @@ orientation: paysage
 
 <div class="diapo grand">
 
-## 1. Satisfaites : 57 exigences sur 80 ; 16 partielles, 6 non satisfaites, 1 non testée
+## 1. Satisfaites : 56 exigences sur 80 ; 17 partielles, 6 non satisfaites, 1 non testée
 
 **Problème.** Estimer la durée de vie restante (RUL, en cycles) d'un moteur d'avion à partir de ses capteurs ; surestimer est plus grave, le score NASA le pénalise davantage. Données NASA C-MAPSS **simulées** : aucun résultat ne vaut pour de vrais moteurs.
 
 | Conformité aux 80 exigences | Strict | Indicatif (partielle = 0,5) |
 |---|---|---|
-| Périmètre initial | **57 / 80 = 71 %** | 81 % |
-| Hors bonus (Phase 6, Transformer) | **55 / 73 = 75 %** | 85 % |
+| Périmètre initial | **56 / 80 = 70 %** | 81 % |
+| Hors bonus (Phase 6, Transformer) | **54 / 73 = 74 %** | 84 % |
 
-**Livré le 2026-12-09** : une API (EX-20 et CO-31 satisfaites). **Partiel** : image Docker construite en intégration continue, `docker compose up` jamais lancé (EX-24) ; rejeu sans appel de l'API ni base (EX-22). **Non livré** : mise en ligne de l'API (Space refusé, hébergeur à décider), MLflow, authentification et rôles, base SQL, Transformer, données préparées conservées (écartées sans décision écrite). **Non satisfaites** : SE-01, SE-02, DO-03, CO-19, EX-19, EX-21.
+**Livré le 2026-12-09** : une API (EX-20 et CO-31 satisfaites). **Partiel** : image Docker construite en intégration continue, `docker compose up` jamais lancé (EX-24) ; rejeu sans appel de l'API ni base (EX-22) ; validation des entrées (SE-03), passée de satisfaite à partielle le 2026-12-09 : deux sous-jeux à un régime de vol sont indiscernables, et sous 10 cycles le nombre de régimes n'est pas fiable. **Non livré** : mise en ligne de l'API (Space refusé, hébergeur à décider), MLflow, authentification et rôles, base SQL, Transformer, séquences conservées (DO-03, écartées sans décision écrite ; les données prétraitées, DO-02, sont partielles). **Non satisfaites** : SE-01, SE-02, DO-03, CO-19, EX-19, EX-21.
 
-<p class="petit">80 exigences = 54 services (soutenance 1, 2026-10-01) + 24 exigences (rapport de prototypage, 2026-11-08) + 2 critères de réussite. Périmètre des autres lignes : ADR-0010, statut « Proposée », non validée par l'équipe. Sources : [matrice de conformité](../recette/matrice_conformite.md) (commit a90d41f, 430 tests réussis), [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée).</p>
+<p class="petit">80 exigences = 54 services (soutenance 1, 2026-10-01) + 24 exigences (rapport de prototypage, 2026-11-08) + 2 critères de réussite. Périmètre des autres lignes : ADR-0010, statut « Proposée », non validée par l'équipe. Sources : [matrice de conformité](../recette/matrice_conformite.md) (commit 935de3b, 495 tests réussis), [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée).</p>
 
 </div>
 <div class="diapo">
@@ -74,11 +74,11 @@ orientation: paysage
 
 | Élément | État au 2026-12-09 | Preuve |
 |---|---|---|
-| API FastAPI : `/sante`, `/modeles`, `POST /predire` (alias `/predict`), `/predire/fichier`, `/docs` | **livrée** ; mêmes refus que l'application, chaque appel journalisé | [tests/test_api.py](../../tests/test_api.py) |
-| Page « Estimer un nouveau moteur » | **livrée** ; mode « sans origine » par défaut, son coût affiché à l'écran | [tests/test_page_estimer.py](../../tests/test_page_estimer.py) |
-| Image Docker | **construite et interrogée** sous Linux, dans les 3 modes, par l'intégration continue (3 jobs verts, run 48201405097, commit 10ea5fc) | [tests.yml](../../.github/workflows/tests.yml) |
+| API FastAPI : `/sante`, `/modeles`, `POST /predire` (alias `/predict`), `/predire/fichier`, `/docs` | **livrée** ; mêmes refus que l'application, chaque appel journalisé ; un avertissement par modèle indisponible, `/sante` « degrade » si un modèle présent est illisible, champ « fiabilité » (mode sans origine) | [tests/test_api.py](../../tests/test_api.py) |
+| Page « Estimer un nouveau moteur » | **livrée** ; mode « sans origine » par défaut, son coût affiché à l'écran, estimation « peu fiable » sous 54 vols observés | [tests/test_page_estimer.py](../../tests/test_page_estimer.py) |
+| Image Docker | **construite et interrogée** sous Linux, dans les 3 modes, par l'intégration continue (3 jobs verts, dernier run 48231082961, tête 72c0f27) | [tests.yml](../../.github/workflows/tests.yml) |
 | `docker compose up` | **jamais lancé** : le moteur Docker est arrêté sur la machine de l'équipe | [déploiement](../deploiement.md) |
-| Mise en ligne | **non faite** : le Space Hugging Face prévu a été refusé à la création le 2026-12-09 (les Spaces Docker demandent un abonnement PRO) ; hébergeur à décider | [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) |
+| Mise en ligne | **non faite** : le Space Hugging Face prévu a été refusé à la création le 2026-12-09 (les Spaces Docker demandent un abonnement PRO) ; **non mise en ligne, hébergement à décider** par l'équipe | [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) |
 
 **Sécurité** : ni authentification ni limitation de débit ; corps de requête borné : refus 413 avant lecture quand sa taille est annoncée, 422 sinon ; aucune exception ni aucun chemin montré au client. À traiter avant d'ouvrir l'API à un public.
 
@@ -87,53 +87,53 @@ orientation: paysage
 </div>
 <div class="diapo grand">
 
-## 4. Huit scénarios de démonstration, 33 minutes sur 45
+## 4. Neuf scénarios de démonstration, 36 minutes sur 45
 
-Scénarios 1 à 6 observés le 2026-12-08, 7 et 8 le 2026-12-09, **sans navigateur** (`streamlit.testing`, API interrogée par un script) : aucun n'a été joué dans un navigateur par un membre, aucune capture de plan B n'est versionnée.
+Scénarios 1 à 3 et 6 observés le 2026-12-08, 7 à 9 le 2026-12-09 (durées des scénarios 4 à 6 mesurées le 2026-12-09), par un agent, sans navigateur sauf le scénario 1 (navigateur de l'outil de l'agent) : aucun n'a été joué dans un navigateur par un membre, aucune capture de plan B n'est versionnée.
 
 | Scénario | Ce que le jury voit |
 |---|---|
 | 1. Nominal | FD001, moteur 34 : prédictions vol par vol, alerte au seuil de 30 cycles, journal |
 | 2. Valeur ajoutée | 7 modèles comparés, intervalle et sa couverture, influence des capteurs |
 | 3. Entrées refusées, sabotage, panne | fichier refusé, moteur très court, vols futurs sabotés sans effet, poids illisible |
-| 4. Mesure en direct | `rejouer_pour_le_jury.py` : 100 moteurs de FD001 recalculés en 6,49 à 6,83 s (3 passages) |
+| 4. Mesure en direct | `rejouer_pour_le_jury.py` : 100 moteurs de FD001 recalculés en 8,22 à 8,38 s (3 passages) |
 | 5. À la demande | le jury choisit sous-jeu, moteur, seuil ou fichier |
 | 6. Cas limite | FD004, moteur 25 : XGBoost surestime de 26 cycles, dit et non caché |
 | 7. Moteur suivi en cours de vie | page « Estimer » : mêmes valeurs avec ou sans les premiers cycles en mode sans origine ; le mode « premier vol connu » refuse le fichier |
 | 8. L'API | `uvicorn`, `/docs`, `POST /predire` : même réponse que la page ; calcul local, **non en ligne** |
+| 9. Manipulations imprévues | réglage changé : résultat effacé ; bruit plausible accepté sans avertissement ; « Tester un moteur » refuse un suivi en cours de vie ; modèle illisible : réponse avec l'autre modèle, `/sante` « dégradé » |
 
-<p class="petit">Durées de la fiche 314 : 5, 5, 6, 2, 5, 4, 3 et 3 minutes. Préenregistrés : vraie RUL, tableau « Comparer », couvertures, chiffres publiés ; simulés : flux de vols, boîte GMAO ; non montrés : image Docker (vérifiée en intégration continue seulement), base, authentification, MLflow, Transformer. Plan B : `notebooks/resultats/FD001.ipynb`. Résultats chiffrés, statuts et durées : [314 scénarios](314_scenarios_de_demonstration.md), [durées mesurées](../resultats/mesures/README.md).</p>
+<p class="petit">Durées de la fiche 314 : 5, 5, 6, 2, 5, 4, 3, 3 et 3 minutes. Préenregistrés : vraie RUL, tableau « Comparer », couvertures, chiffres publiés ; simulés : flux de vols, boîte GMAO ; non montrés : image Docker (vérifiée en intégration continue seulement), base, authentification, MLflow, Transformer. Plan B : `notebooks/resultats/FD001.ipynb`. Résultats chiffrés, statuts et durées : [314 scénarios](314_scenarios_de_demonstration.md), [durées mesurées](../resultats/mesures/README.md).</p>
 
 </div>
 <div class="diapo">
 
-## 5. Moteur suivi en cours de vie : le modèle « sans origine » ne bouge pas, au prix de 1 à 4 cycles de RMSE
+## 5. Moteur suivi en cours de vie : « sans origine » varie d'au plus 1,88 de RMSE, au prix de 0,75 à 3,04 cycles et de 54 vols de suivi
 
 <div class="deux">
-<div style="flex: 1.45 1 0">
+<div style="flex: 1.3 1 0">
 
 <img src="figures/fig_f_suivi_tardif_sans_origine.png" alt="Écart de RMSE à moteurs constants selon les cycles retirés au début, modèle sans origine et modèles actuels" style="width:100%">
 
 </div>
 <div>
 
-- **Problème** : les modèles actuels lisent le numéro de cycle et l'état initial, donc supposent d'avoir vu le moteur neuf. Dans l'usage visé (demande du 2026-12-09), on ne connaît sûrement pas le premier vol ; aucun utilisateur ne l'a confirmé.
-- **Solution** : XGBoost et LightGBM dont les seules variables sont la dernière valeur lissée et la pente de chaque capteur sur les 30 derniers vols ; l'invariance est prouvée à 1e-9 près ([tests](../../tests/test_sans_origine.py)).
-- **Coût et gain** (RMSE de test, XGBoost) : K = 0, premier vol connu ; K = 100, suivi commencé 100 cycles en retard :
+- **Problème** : les modèles actuels supposent d'avoir vu le moteur neuf. Dans l'usage visé (demande du 2026-12-09), on ne connaît sûrement pas le premier vol ; aucun utilisateur ne l'a confirmé.
+- **Solution** : dernière valeur lissée et pente de chaque capteur sur les W derniers vols : W = 50 (40 pour FD003), réglages Optuna en validation croisée. Invariance prouvée à 1e-9 près ([tests](../../tests/test_sans_origine.py)).
+- **Ce que l'extension du protocole (lot 10, partiel) a changé** : le RMSE baisse (13,82 à 13,73 sur FD001) mais l'écart au suivi tardif passe de 0,116 à 1,884 cycle (21,63 pour les modèles actuels) ; diagnostic pli par pli : sur-apprentissage dans 17 plis sur 20 pour XGBoost (erreur de validation de 1,5 à 3,5 fois celle d'entraînement dans ces plis) ; avec les 10 derniers vols seulement, le rappel des alertes tombe à 19,8 % en validation croisée sur FD001 (88,5 % avec tout le suivi).
+- **Arbitrage, décision de l'équipe, non tranchée** : précision avec un suivi long (W = 50) ou suivi plus court (W plus petit, moins précis) ; sous 54 vols, l'API et la page marquent l'estimation « peu fiable ».
 
-| Sous-jeu | K = 0, sans origine | K = 0, actuel | K = 100, sans origine | K = 100, actuel |
+| RMSE de test, XGBoost | K = 0, sans origine | K = 0, actuel | K = 100, sans origine | K = 100, actuel |
 |---|---|---|---|---|
-| FD001 | 13,82 | 12,78 | 12,01 | 19,98 |
-| FD002 | 25,88 | 23,60 | 11,33 | 21,58 |
-| FD003 | 15,90 | 11,78 | 13,13 | 19,75 |
-| FD004 | 27,23 | 24,67 | 20,80 | 25,94 |
-
-- **Limites** : pas un meilleur modèle quand le premier vol est connu ; pas de réseau sans origine ; aucune recherche d'hyperparamètres ; fenêtre de 30 vols au bord de la grille essayée.
+| FD001 | 13,73 | 12,78 | 13,08 | 19,98 |
+| FD002 | 24,34 | 23,60 | 12,51 | 21,58 |
+| FD003 | 14,82 | 11,78 | 11,11 | 19,75 |
+| FD004 | 25,99 | 24,67 | 19,67 | 25,94 |
 
 </div>
 </div>
 
-<p class="petit">K = cycles retirés au début ; pour K = 100 il reste moins de moteurs, les plus longs : seule la figure compare à moteurs constants. Sous-jeu d'un fichier inconnu choisi par le nombre de régimes (FD003 ou FD004) : un fichier de FD001 est lu par le modèle de FD003 (RMSE de validation 12,63 contre 12,54, moteurs d'entraînement). Source : [résultats sans origine](../resultats/sans_origine/README.md) (commit 3623b40 et modifications locales non commitées), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée).</p>
+<p class="petit">K = cycles retirés au début (K = 0 : premier vol connu) ; pour K = 100 il reste moins de moteurs, les plus longs : seule la figure compare à moteurs constants. Limites : pas de réseau sans origine ; protocole partiel (ni importance par variable, ni figures) ; la limite de 54 vols découle de W (W + 4), pas d'une mesure ; pas de classifieur d'alerte dédié. Fichier inconnu : FD001 lu par le modèle de FD003, RMSE 11,10 contre 10,55 hors pli avec le modèle de FD001. Source : [résultats sans origine](../resultats/sans_origine/README.md) (commit c20998b et modifications locales non commitées), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée, complément du 2026-12-09).</p>
 
 </div>
 <div class="diapo grand">
@@ -142,16 +142,16 @@ Scénarios 1 à 6 observés le 2026-12-08, 7 et 8 le 2026-12-09, **sans navigate
 
 | Preuve | Résultat |
 |---|---|
-| Avec les modèles (Mac arm64) | **430 réussis**, 0 échec, 0 sauté |
-| Copie sans artefact | **327 réussis, 102 sautés** (429 tests, commit `3623b40`) |
-| Intégration continue (Linux x86_64) | **3 jobs verts** : tests, rejeu de FD001, image (run 48201405097, commit 10ea5fc) |
+| Avec les modèles (Mac arm64) | **495 réussis**, 0 échec, 0 sauté (commit `935de3b`) |
+| Copie sans artefact | **391 réussis, 103 sautés**, 1 échec attendu, sur 495 (commit `c20998b`, [STATUS](../STATUS.md)) |
+| Intégration continue (Linux x86_64) | **3 jobs verts** : tests (403 réussis, 92 sautés), rejeu de FD001, image (dernier run 48231082961, tête 72c0f27) |
 | XGBoost final de FD001, RMSE (score NASA) | Machine de Matisse **12,73** (223,5) ; Mac arm64 **12,78** (232,5) ; Linux **12,44** (210,1) |
 
 - **XGBoost dépend de la plateforme** : cause non établie ; la tolérance de 0,10 (ADR-0009) est **infirmée** ; [ADR-0011](../decisions/0011-reference-xgboost-par-plateforme.md), proposée. Rejoués à l'identique sous Linux : référence naïve, Random Forest, LightGBM, ensemble de 5 LSTM.
-- **Remplacer un composant** : XGBoost par LightGBM, essayé dans une copie ; 2 lignes changées, l'entraînement s'arrête sur un chiffre figé, 11 tests échouent ([rapport](../resultats/remplacement/README.md)). Un défaut de forme de sortie, corrigé au même commit (464fd11, [test](../../tests/test_remplacement.py)), n'apparaît pas dans le rapport.
+- **Remplacer un composant** : XGBoost par LightGBM, essayé dans une copie ; 2 lignes changées, l'entraînement s'arrête sur un chiffre figé, 12 tests échouent sur 495 ([rapport](../resultats/remplacement/README.md)). Un défaut de forme de sortie, corrigé au même commit (464fd11, [test](../../tests/test_remplacement.py)), n'apparaît pas dans le rapport.
 - **Non détecté** : corruption silencieuse d'un `.pt`. **Non essayé** : Windows, une personne extérieure à l'équipe, `docker compose up`, la recette complète sur l'état final du code.
 
-<p class="petit">Sources : [matrice](../recette/matrice_conformite.md) (a90d41f), [STATUS](../STATUS.md), [tests.yml](../../.github/workflows/tests.yml), [tests/test_pannes.py](../../tests/test_pannes.py), [312](312_qualite_technique_et_integration.md) §4.</p>
+<p class="petit">Sources : [matrice](../recette/matrice_conformite.md) (935de3b), [STATUS](../STATUS.md), [tests.yml](../../.github/workflows/tests.yml), [tests/test_pannes.py](../../tests/test_pannes.py), [312](312_qualite_technique_et_integration.md) §4.</p>
 
 </div>
 <div class="diapo">
@@ -167,7 +167,7 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 | Latence p95 (ms) | ≤ 200 : commit `0bf69cd`, 2026-11-04, écrit pour un autre geste, appliqué tel quel | pire p95 **27,2** (CNN 1D, FD003) | [mesures](../resultats/mesures/README.md) |
 | Couverture de l'intervalle | 90 % : fixé le 2026-12-08, avec la mesure | arbres **66,5 à 84 %** sur les 4 sous-jeux | [intervalles](../resultats/intervalles/README.md) |
 | Surestimés de plus de 20 cycles, alertes manquées | aucun objectif antérieur ; 20 et 30 cycles sont des hypothèses de travail | FD001, ensemble LSTM : 4 surestimés sur 100 moteurs ; 0 alerte manquée sur 25 moteurs à vraie RUL au plus 30 | incertitude |
-| Exigences satisfaites | aucun objectif antérieur | **71 %** strict (57 sur 80) | [matrice](../recette/matrice_conformite.md) |
+| Exigences satisfaites | aucun objectif antérieur | **70 %** strict (56 sur 80) | [matrice](../recette/matrice_conformite.md) |
 
 <img src="figures/fig_a_score_nasa_references.png" alt="RMSE et score NASA de FD001 pour chaque modèle, face à une prédiction constante et à une prédiction au hasard" style="width:60%">
 
@@ -200,11 +200,12 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 </div>
 <div>
 
-- **Suivi commencé en retard** : les modèles « premier vol connu » perdent en précision (ensemble LSTM de 6,09 à 18,04 de RMSE sur les mêmes 56 moteurs de FD001 avec 100 cycles retirés). Le mode sans origine lève cette limite, au prix de la diapositive 5.
+- **Suivi commencé en retard** : les modèles « premier vol connu » perdent en précision (ensemble LSTM de 6,09 à 18,04 de RMSE sur les mêmes 56 moteurs de FD001 avec 100 cycles retirés). Le mode sans origine la réduit à 1,88 au plus, au prix de la diapositive 5.
 - **Capteur figé** (`sensor_11`, 30 derniers cycles), ensemble LSTM : +3,1 de RMSE sur FD001 ; de 22,38 à 74,86 sur FD002 (82 % des cycles figés tombent dans un autre régime de vol).
 - **Bruit d'un écart-type** sur `sensor_11` de FD002 : 120 moteurs sur 259 refusés à l'import.
 - **Intervalle** : sous la cible de 90 % au total (66,5 à 84 %) ; au-dessus de 125, les arbres ne couvrent que 12 à 33 % des moteurs, l'enveloppe LSTM 0 à 1 %.
 - **Sous-jeu détecté** : un fichier de FD001 est lu comme FD003 ; sous 10 cycles, le nombre de régimes n'est pas fiable.
+- **Suivi court** (sans origine, FD001) : 10 vols, rappel des alertes 19,8 % en validation croisée (16 % au test, 25 moteurs à alerter) ; « peu fiable » sous 54 vols.
 - **Données simulées** ; XGBoost dépend de la plateforme.
 
 </div>
@@ -219,10 +220,11 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 ## 10. Transmission essayée par des machines seulement ; aucun document de la finale relu par un membre
 
 - **Essayée par un agent** (Claude Code) dans une copie propre, plus l'intégration continue sous Linux. Aucun membre ni tiers ne l'a suivie ; ni Windows, ni navigateur réel.
-- **Aucun document de la finale (101 à 315) n'a été relu par un membre.** Écrit avec Claude Code, dirigé par des membres ; un jury blanc d'agents a relevé 77 corrections, aucun niveau vert.
+- **Aucun document de la finale (101 à 315) n'a été relu par un membre.** Écrit avec Claude Code, dirigé par des membres ; deux jurys blancs d'agents : 77 corrections au premier, aucun critère au vert au second.
 - **Qui a fait quoi** : chaque membre présente sa part à l'oral ; ce support n'attribue aucune contribution.
-- **Hypothèses infirmées** : « un réseau entraîné une fois représente le modèle » (CNN 1D : 17,3 à 21,3 selon la graine) ; « XGBoost redonne les mêmes arbres sur toute machine » (12,44 à 12,78) ; « le premier vol du moteur est connu » (infirmée par l'usage visé, non par un essai : demande de Benjamin du 2026-12-09, « on ne sait sûrement pas quand commence le premier vol » ; mesure : jusqu'à +21,63 de RMSE à moteurs constants).
-- **Erreur et imprévu** : protection de `main` affirmée, non appliquée ; hébergement prévu refusé le 2026-12-09 (Space Docker payant), API non mise en ligne.
+- **Hypothèses infirmées** : « un réseau entraîné une fois représente le modèle » (CNN 1D du 03b : 17,3 à 21,3 selon la graine ; CNN 1D retenu, test FD001 : 11,68 à 15,78) ; « XGBoost redonne les mêmes arbres sur toute machine » (12,44 à 12,78) ; « le premier vol du moteur est connu » (infirmée par l'usage visé, non par un essai : demande de Benjamin du 2026-12-09, « on ne sait sûrement pas quand commence le premier vol » ; mesure : jusqu'à +21,63 de RMSE à moteurs constants).
+- **Erreur et imprévu** : protection de `main` affirmée, non appliquée ; hébergement prévu refusé le 2026-12-09 (Space Docker payant) : API non mise en ligne, hébergement à décider.
+- **Enseignement** : finir le protocole avant de proposer un modèle par défaut. Le protocole étendu au lot 10, encore partiel, a changé la fenêtre (W de 30 à 50, 40 pour FD003), révélé un sur-apprentissage et un coût sur le suivi court (écart 0,116 puis 1,884).
 
 <p class="petit">À faire différemment (à confirmer par l'équipe) : tester sur une machine extérieure dès les premiers modèles ; ne déclarer une exigence vérifiée qu'avec une preuve versionnée (EX-10). 3 membres sans commit ; référents et testeurs non confirmés ; ADR-0009 à 0012 « Proposée ». Retour d'expérience proposé, à valider par l'équipe : [texte complet](../retour_experience.md). Sources : [kit 313](313_kit_de_transmission.md), [312](312_qualite_technique_et_integration.md), [STATUS](../STATUS.md).</p>
 

@@ -1,12 +1,14 @@
 # Déploiement de l'API Aero Predict
 
 Ce document explique comment lancer le produit en une commande, puis comment le mettre en ligne sur un Space
-Hugging Face (Docker). **Rien n'est en ligne à la date de rédaction (2026-12-09).** La création du Space sur le compte
+Hugging Face (Docker), puis ce qui reste possible sans ce Space (section « Hébergement sans Space Hugging Face »).
+**Rien n'est en ligne à la date de rédaction (2026-12-09) : non mise en ligne, hébergement à décider.** La création du Space sur le compte
 de Benjamin a été refusée le 2026-12-09 : les Spaces Docker demandent un abonnement PRO ([STATUS](STATUS.md), entrée du
 2026-12-09). L'hébergeur reste à décider. L'image n'a jamais été construite sur la machine de l'équipe (le moteur Docker
-n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github/workflows/tests.yml`, vert aux runs
-48198673518 (commit 3623b40) et 48201405097 (commit 10ea5fc) : `scripts/verifier_api.py` l'interroge dans les trois modes.
-`docker compose up` n'a jamais été lancé.
+n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github/workflows/tests.yml` : `scripts/verifier_api.py`
+l'interroge dans les trois modes. Dernier run vert : 48231082961 (tête 72c0f27, 2026-12-09), 3 jobs verts ; job « tests » :
+403 réussis, 92 sautés, aucun échec attendu. Les runs antérieurs (48198673518 sur 3623b40, 48201405097 sur 10ea5fc,
+48224302337 sur c20998b) sont des étapes datées. `docker compose up` n'a jamais été lancé.
 
 ## Ce que contient l'image
 
@@ -14,13 +16,19 @@ n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github
 |---|---|---|
 | Code (`api/`, `src/`, `app/`), données C-MAPSS (`data/`), chiffres de test (`docs/resultats/`) | oui | |
 | Poids des réseaux (`models/04h/*.pt`, versionnés) | oui | mode « origine connue » : LSTM (ensemble de 5) et CNN 1D |
-| Modèles sans origine (`models/sans_origine/*.joblib`, 8 fichiers, 1,5 Mo, versionnés depuis le commit 3623b40) | oui | mode « sans origine » : XGBoost et LightGBM. Sans eux, le job « image » échouerait (`/sante` « degrade », 503) |
+| Modèles sans origine (`models/sans_origine/*.joblib`, 8 fichiers, 12,8 Mo au total, de 0,55 Mo (FD004, LightGBM) à 2,97 Mo (FD002, XGBoost), versionnés ; réentraînés au lot 10) | oui | mode « sans origine » : XGBoost et LightGBM. Sans eux, le job « image » échouerait (`/sante` « degrade », 503) |
 | Modèles à arbres « origine connue » (`models/*.joblib`, 231 Mo, non versionnés) | **non** | Random Forest, XGBoost, LightGBM et référence naïve de ce mode sont absents |
 | `sorties/` (prédictions préparées, journal) | non (le journal est recréé vide) | les pages de l'interface qui lisent `sorties/` disent ce qui manque |
 
 `GET /sante` liste les modèles réellement présents, par mode et par sous-jeu : dans l'image, la liste « origine_connue »
 ne contient que `lstm` et `cnn1d`. Le mode par défaut de l'API est « sans origine » (le premier vol du moteur n'est pas
 connu) ; il n'a besoin d'aucun fichier hors dépôt.
+
+**Ce que l'API dit d'un modèle indisponible (lot 10).** Un modèle illisible ou manquant est retiré de la réponse, et un
+avertissement le nomme (sans chemin). `/sante` renvoie les champs « remarques » et « illisibles ». Il passe à « degrade »
+si un modèle présent est illisible ou si un modèle sans origine manque. L'absence des arbres « origine connue » ne le fait
+pas passer à « degrade » : le statut reste « ok » et une remarque dit « modèles à arbres « origine connue » absents de ce
+déploiement ». Les réponses du mode sans origine portent un champ « fiabilite » : « peu fiable » sous 54 vols observés.
 
 ## Lancer en local
 
@@ -83,6 +91,13 @@ passe du `git push`, donner le jeton d'accès en écriture, pas le mot de passe 
 La fiche du Space est contrôlée par `python scripts/verifier_api.py` : `short_description` doit faire 60 caractères au
 plus (limite constatée sur Hugging Face, absente de la page de référence officielle).
 
+## Hébergement sans Space Hugging Face
+
+Options gratuites étudiées le 2026-12-09, aucune essayée ([ADR-0012](decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md),
+complément du 2026-12-09), à décider par l'équipe : un compte étudiant Azure (crédit sans carte bancaire, l'API complète) ;
+Render ou Koyeb (512 Mo de mémoire : une API sans les réseaux de neurones) ; un tunnel Cloudflare depuis la machine de
+démonstration (sans compte, adresse temporaire). Les étapes ci-dessus décrivent seulement le Space refusé.
+
 ## Limites connues
 
 - Pas d'authentification, pas de limitation de débit, pas de CORS configuré : à traiter avant d'ouvrir l'API à un public.
@@ -91,5 +106,5 @@ plus (limite constatée sur Hugging Face, absente de la page de référence offi
 - Le commit affiché par `/sante` vient de l'argument de construction `COMMIT` (ou de la variable `AERO_PREDICT_COMMIT`) :
   sans lui, `/sante` annonce « inconnu ».
 - La mention de l'absence des modèles à arbres « origine connue » est dans cette page, dans le `Dockerfile` et dans la
-  fiche du Space ; `/sante` la montre par la liste des modèles, il n'a pas de champ de texte dédié (le code de l'API
-  n'a pas été modifié par ce lot).
+  fiche du Space ; `/sante` la montre par la liste des modèles et, depuis le lot 10, par une remarque (champ « remarques »)
+  qui commence par « modèles à arbres « origine connue » absents de ce déploiement » ; le statut reste « ok » dans ce cas.

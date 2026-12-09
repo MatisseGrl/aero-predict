@@ -583,6 +583,8 @@ def configuration_sans_origine(modele, hyperparametres=None):
     if hyperparametres is not None:
         for cle in hyperparametres:
             config["hyperparametres"][cle] = hyperparametres[cle]
+        # le nom d'origine (« reglages finaux 04f ») ne decrit plus ces reglages : on le remplace
+        config["nom"] = LIBELLES[modele] + " (reglages Optuna adoptes en validation croisee)"
     config["hyperparametres"]["n_jobs"] = NB_COEURS_ENTRAINEMENT
     return config
 
