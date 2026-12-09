@@ -23,7 +23,7 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 - **Pourquoi** : règle 11 d'`AGENTS.md` ; limite écrite à la Phase 4 (« courbe d'apprentissage et classification non démontrées pour les réseaux »).
 - **Impact** : décision d'équipe à prendre sur l'adoption des seuils choisis en validation (le produit garde 30 cycles).
 
-### 2026-12-09 — Phase 5 : première version du document (Matisse)
+### 2026-12-09 — Documentation IVVQ rangée par lettre (Matisse)
 
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-12-09

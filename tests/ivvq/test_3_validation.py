@@ -9,8 +9,9 @@ chaque ligne de son cahier des charges et rater le besoin, comme l'a montre le 7
 Chaque test ci-dessous est donc un SCENARIO D'USAGE : sa docstring commence par la question que se pose l'utilisateur,
 entre guillemets. Il est juge sur la VERITE DU TERRAIN (la vraie RUL publiee par la NASA dans data/RUL_FD00X.txt),
 pas seulement sur la conformite a une exigence. Les criteres ont ete ecrits AVANT les mesures ; un critere qui echoue
-n'est pas assoupli : s'il s'agit d'une vraie limite du produit, le test est marque `xfail(strict=True)` avec le
-chiffre mesure (il echouera « comme prevu » tant que la limite existe, et signalera si elle disparait).
+n'est pas assoupli : s'il s'agit d'une vraie limite du produit, le test est un echec attendu (`pytest.xfail` appele dans le corps, APRES
+verification que l'etat mesure est exactement l'etat connu, ecrit en dur) : une aggravation comme une amelioration
+rend le test rouge.
 
 Les identifiants VAL-Annn (A pour automatique) ne se confondent pas avec les fiches humaines VAL-01... de
 docs/recette/ivvq/3_validation.md, qui restent a jouer par une personne.
@@ -18,13 +19,14 @@ docs/recette/ivvq/3_validation.md, qui restent a jouer par une personne.
 Tests de ce fichier :
 - VAL-A01 « Lequel de ces deux moteurs dois-je envoyer en maintenance ? »
 - VAL-A02 « Sur toute ma flotte, l'outil me previent-il de chaque moteur proche de la panne ? » (un test par sous-jeu,
-  predit par le code d'inference du produit ; FD004 en xfail : rappel 48/53 = 0,906 < 0,95)
+  predit par le code d'inference du produit ; FD004 en echec attendu : rappel 48/53 = 0,906 < 0,95, moteurs manques
+  ecrits en dur)
 - VAL-A03 « Si je decide sur la borne basse de la fourchette, est-ce que je laisse passer un moteur dangereux ? »
   (arbres a intervalle calibre ; cas LSTM a part, en xfail sur FD003 et FD004)
-- VAL-A04 « Pourquoi le modele pense-t-il que ce moteur s'use ? L'explication est-elle credible ? » (xfail : le 2e
+- VAL-A04 « Pourquoi le modele pense-t-il que ce moteur s'use ? L'explication est-elle credible ? » (echec attendu a etat ecrit en dur : le 2e
   element le plus influent est le numero de cycle, pas un capteur)
 - VAL-A09 complement de VAL-A04, critere ecrit APRES sa mesure : les 3 CAPTEURS les plus influents suivent l'usure
-- VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » (arbitre sur la validation croisee, jamais sur le test)
+- VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » (arbitre sur la validation croisee, jamais sur le test ; gain >= 0,3 cycle sur les 3 decoupages)
 - VAL-A06 « On me confie un moteur deja en service, dont j'ignore les premiers vols : l'outil m'alerte-t-il quand meme ? »
 - VAL-A07 « Mon fichier est refuse : puis-je le corriger seul grace au message ? »
 - VAL-A08 « Avec seulement 31 vols, l'outil me dit-il qu'il ne faut pas trop lui faire confiance ? »
@@ -53,6 +55,7 @@ from src import alertes
 from src import explicabilite
 from src import inference as inf
 from src import sans_origine as so
+from src.optimisation_reseaux import ENSEMBLES_RETENUS
 from src.preprocessing import COLUMNS
 
 # les quatre sous-jeux C-MAPSS, dans l'ordre
@@ -71,7 +74,8 @@ MODELES_INTERVALLE_CALIBRE = ["xgboost_phase3", "lightgbm", "random_forest"]
 ARBRES_COMPARES = ["random_forest", "xgboost_phase3", "lightgbm"]
 
 # commande qui produit la validation croisee des arbres sur les decoupages neufs (VAL-A05)
-COMMANDE_VALIDATION_ARBRES = "LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements"
+COMMANDE_VALIDATION_ARBRES = ("LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py, PUIS "
+                              "LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements")
 
 # fichier de cette validation croisee (non versionne : dossier sorties/ du depot)
 CHEMIN_VALIDATION_ARBRES = os.path.join(RACINE_DEPOT, "sorties", "resultats", "refonte",
@@ -80,6 +84,10 @@ CHEMIN_VALIDATION_ARBRES = os.path.join(RACINE_DEPOT, "sorties", "resultats", "r
 # minimum de vols pour une estimation « sans origine » fiable, ECRIT EN DUR (VAL-A08) : si le produit change ce
 # minimum, le test doit le dire ; le relire dans so.NB_VOLS_MIN_FIABLE le ferait toujours passer
 NB_VOLS_MIN_ATTENDU = 54
+
+# gain minimal de RMSE de validation (en cycles) qu'une regle ecrite du projet exige pour remplacer un modele par un
+# autre (docs/04_evaluation.md, section 3.3 ; src/optimisation_reseaux.py), applique par VAL-A05
+GAIN_MIN_CYCLES = 0.3
 
 # critere de VAL-A04, fixe AVANT la mesure : |correlation de Spearman| capteur brut / RUL >= 0,5
 CORRELATION_MIN_USURE = 0.5
@@ -326,26 +334,18 @@ def test_val_a01_le_moteur_proche_de_la_panne_est_celui_envoye_en_maintenance(in
 # VAL-A02 : rappel des alertes sur toute la flotte de test
 # ---------------------------------------------------------------------------------------------------
 
-# FD004 : limite reelle du produit, mesuree le 2026-12-09 puis rejouee par le code d'inference du produit
-# (48 moteurs alertes sur 53 a vraie RUL <= 30)
-MARQUE_FD004 = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=("FD004 : rappel du LSTM retenu 48/53 = 0,906 < 0,95 (5 alertes manquees), mesure par le produit "
-            "(predire_au_cycle sur les 248 moteurs de test). Le seuil de 0,95 est celui du protocole "
-            "(docs/protocole_evaluation.md, section 4), non tranche par l'equipe : voir ADR-0012."),
-)
-
-# un cas par sous-jeu ; seul FD004 porte la marque xfail
-CAS_FLOTTE = []
-for _sous_jeu in LISTE_SOUS_JEUX:
-    if _sous_jeu == "FD004":
-        CAS_FLOTTE.append(pytest.param(_sous_jeu, marks=MARQUE_FD004))
-    else:
-        CAS_FLOTTE.append(_sous_jeu)
+# FD004 : limite reelle du produit, mesuree le 2026-12-09 puis rejouee par le code d'inference du produit.
+# L'etat connu est ECRIT EN DUR : 48 moteurs alertes sur 53 a vraie RUL <= 30, les 5 manques ci-dessous. Pas de marque
+# xfail en decorateur : elle accepterait n'importe quelle AssertionError et masquerait une aggravation. Le test
+# verifie que l'etat mesure est EXACTEMENT celui-ci avant de se declarer en echec attendu.
+MOTEURS_MANQUES_FD004 = [15, 42, 73, 77, 123]
+NB_PROCHES_FD004 = 53
+RAISON_FD004 = ("FD004 : rappel du LSTM retenu 48/53 = 0,906 < 0,95 (5 alertes manquees), mesure par le produit "
+                "(predire_au_cycle sur les 248 moteurs de test). Le seuil de 0,95 est celui du protocole "
+                "(docs/protocole_evaluation.md, section 4), non tranche par l'equipe : voir ADR-0012.")
 
 
-@pytest.mark.parametrize("sous_jeu", CAS_FLOTTE)
+@pytest.mark.parametrize("sous_jeu", LISTE_SOUS_JEUX)
 def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(inference_sous_jeu, sous_jeu):
     """
     VAL-A02 « Sur toute ma flotte, l'outil me previent-il de chaque moteur proche de la panne ? » : avec le modele
@@ -364,6 +364,7 @@ def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(inference_sous_j
     flotte = predire_flotte(inference, sous_jeu, ["lstm"])
 
     nb_proches = 0  # moteurs a vraie RUL <= 30 : ceux qu'il fallait alerter
+    moteurs_manques = []  # parmi eux, ceux que l'outil n'a pas alertes
     nb_alertes_justes = 0  # parmi eux, ceux que l'outil a alertes (decision recalculee ici)
     nb_fausses_alertes = 0  # moteurs alertes alors qu'ils avaient de la marge (cout, pas danger)
     desaccords = []  # moteurs pour lesquels la decision du produit differe de celle recalculee
@@ -381,6 +382,8 @@ def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(inference_sous_j
             nb_proches = nb_proches + 1
             if alerte_attendue:
                 nb_alertes_justes = nb_alertes_justes + 1
+            else:
+                moteurs_manques.append(int(flotte["moteurs"][position]))
         elif alerte_attendue:
             nb_fausses_alertes = nb_fausses_alertes + 1
 
@@ -391,6 +394,15 @@ def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(inference_sous_j
     # un sous-jeu sans moteur proche de la panne ne permettrait pas de mesurer un rappel
     assert nb_proches > 0, f"{sous_jeu} : aucun moteur de test a vraie RUL <= 30"
     rappel = nb_alertes_justes / nb_proches
+    if sous_jeu == "FD004":
+        # limite connue : l'etat mesure doit etre exactement l'etat connu ; une aggravation comme une amelioration
+        # rend le test rouge, un etat inchange reste un echec attendu
+        assert nb_proches == NB_PROCHES_FD004, f"FD004 : {nb_proches} moteurs proches de la panne au lieu de {NB_PROCHES_FD004}"
+        assert sorted(moteurs_manques) == MOTEURS_MANQUES_FD004, (
+            f"FD004 : alertes manquees {sorted(moteurs_manques)} au lieu de {MOTEURS_MANQUES_FD004} "
+            f"(rappel {nb_alertes_justes}/{nb_proches} = {rappel:.3f}) : l'etat connu a change, mettre a jour la limite"
+        )
+        pytest.xfail(RAISON_FD004)
     assert rappel >= RAPPEL_MIN, (
         f"{sous_jeu} : rappel {nb_alertes_justes}/{nb_proches} = {rappel:.3f} < {RAPPEL_MIN} "
         f"({nb_proches - nb_alertes_justes} alertes manquees ; {nb_fausses_alertes} fausses alertes sur "
@@ -454,28 +466,16 @@ def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_danger
     )
 
 
-# limites reelles du LSTM, mesurees avec le produit (enveloppe min / max des 5 reseaux au dernier cycle) :
-# un moteur a vraie RUL <= 30 dont la borne basse depasse 30
-MARQUE_LSTM_FD003 = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="FD003 : 1 moteur dangereux sur 20 laisse passer par la borne basse du LSTM (moteur 3 : vraie RUL 27, prediction 32,3, borne basse 30,9).",
-)
-MARQUE_LSTM_FD004 = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="FD004 : 1 moteur dangereux sur 53 laisse passer par la borne basse du LSTM (moteur 77 : vraie RUL 25, prediction 38,5, borne basse 33,9).",
-)
-
-CAS_LSTM_BORNE_BASSE = [
-    "FD001",
-    "FD002",
-    pytest.param("FD003", marks=MARQUE_LSTM_FD003),
-    pytest.param("FD004", marks=MARQUE_LSTM_FD004),
-]
+# limites reelles du LSTM, mesurees avec le produit (enveloppe min / max des 5 reseaux au dernier cycle) : un moteur a
+# vraie RUL <= 30 dont la borne basse depasse 30. L'etat connu est ECRIT EN DUR (sous-jeu -> moteurs laisses passer,
+# raison) ; pas de marque xfail en decorateur, qui accepterait n'importe quelle AssertionError.
+LIMITES_LSTM_BORNE_BASSE = {
+    "FD003": ([3], "FD003 : 1 moteur dangereux sur 20 laisse passer par la borne basse du LSTM (moteur 3 : vraie RUL 27, prediction 32,3, borne basse 30,9)."),
+    "FD004": ([77], "FD004 : 1 moteur dangereux sur 53 laisse passer par la borne basse du LSTM (moteur 77 : vraie RUL 25, prediction 38,5, borne basse 33,9)."),
+}
 
 
-@pytest.mark.parametrize("sous_jeu", CAS_LSTM_BORNE_BASSE)
+@pytest.mark.parametrize("sous_jeu", LISTE_SOUS_JEUX)
 def test_val_a03_borne_basse_du_lstm_ne_laisse_passer_aucun_moteur_dangereux(inference_sous_jeu, sous_jeu):
     """
     VAL-A03 (cas « lstm ») « Si je decide sur la borne basse de la fourchette du LSTM, est-ce que je laisse passer un
@@ -492,6 +492,7 @@ def test_val_a03_borne_basse_du_lstm_ne_laisse_passer_aucun_moteur_dangereux(inf
     flotte = predire_flotte(inference, sous_jeu, ["lstm"])
 
     dangereux_manques = []
+    moteurs_manques = []  # numeros des moteurs laisses passer, compares a l'etat connu
     nb_dangereux = 0
     for position in range(len(flotte["moteurs"])):
         vraie = flotte["vraies"][position]
@@ -500,9 +501,18 @@ def test_val_a03_borne_basse_du_lstm_ne_laisse_passer_aucun_moteur_dangereux(inf
         if vraie <= SEUIL_ALERTE:
             nb_dangereux = nb_dangereux + 1
             if borne_basse > SEUIL_ALERTE:
+                moteurs_manques.append(int(flotte["moteurs"][position]))
                 dangereux_manques.append(f"moteur {flotte['moteurs'][position]} (vraie {vraie:g}, "
                                          f"borne basse {borne_basse:.1f})")
     assert nb_dangereux > 0, f"{sous_jeu} : aucun moteur de test a vraie RUL <= 30"
+    if sous_jeu in LIMITES_LSTM_BORNE_BASSE:
+        # limite connue : l'etat mesure doit etre exactement l'etat connu (aggravation ou amelioration = rouge)
+        attendus, raison = LIMITES_LSTM_BORNE_BASSE[sous_jeu]
+        assert sorted(moteurs_manques) == attendus, (
+            f"{sous_jeu} : moteurs laisses passer {sorted(moteurs_manques)} au lieu de {attendus} : "
+            f"l'etat connu a change ({dangereux_manques}), mettre a jour la limite"
+        )
+        pytest.xfail(raison)
     assert len(dangereux_manques) == 0, (
         f"{sous_jeu} : {len(dangereux_manques)} moteur dangereux sur {nb_dangereux} laisse passer par le LSTM : "
         f"{dangereux_manques}"
@@ -565,14 +575,14 @@ def importance_xgboost_fd001(inference):
     return resultat["importance"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=("Mesure du 2026-12-09 : les 3 elements les plus influents de XGBoost sur FD001 sont sensor_11 (|rho| 0,718), "
-            "time_cycles (le numero de cycle, c'est-a-dire l'age du moteur, pas un capteur) et un capteur d'usure en "
-            "3e position (sensor_4 ou sensor_15 selon la plateforme, |rho| de 0,67 a 0,70). "
-            "L'explication repose en partie sur l'age du moteur et non sur une usure mesuree."),
-)
+# limite connue de l'explication, mesuree le 2026-12-09 ; etat ECRIT EN DUR dans le test (rangs 1 et 2), sans marque
+# xfail en decorateur qui accepterait n'importe quelle AssertionError
+RAISON_A04 = ("Mesure du 2026-12-09 : les 3 elements les plus influents de XGBoost sur FD001 sont sensor_11 (|rho| 0,718), "
+              "time_cycles (le numero de cycle, c'est-a-dire l'age du moteur, pas un capteur) et un capteur d'usure en "
+              "3e position (sensor_4 ou sensor_15 selon la plateforme, |rho| de 0,67 a 0,70). "
+              "L'explication repose en partie sur l'age du moteur et non sur une usure mesuree.")
+
+
 def test_val_a04_les_trois_elements_les_plus_influents_sont_des_capteurs_d_usure(inference_fd001):
     """
     VAL-A04 « Pourquoi le modele pense-t-il que ce moteur s'use ? L'explication est-elle credible ? » : les 3 elements
@@ -595,7 +605,17 @@ def test_val_a04_les_trois_elements_les_plus_influents_sont_des_capteurs_d_usure
         rho = correlations[groupe]
         if not rho >= CORRELATION_MIN_USURE:
             echecs.append(f"{groupe} (rang {position + 1}) : |rho| = {rho:.3f} < {CORRELATION_MIN_USURE}")
-    assert len(echecs) == 0, f"explication peu credible : {echecs}"
+    # plus aucun echec : la limite connue a disparu, le test doit le dire (rouge) pour qu'on retire l'etat ecrit en dur
+    assert len(echecs) > 0, "l'explication est desormais credible : retirer l'etat connu (RAISON_A04) de ce test"
+    if len(echecs) > 0:
+        # limite connue : 1er = sensor_11, 2e = time_cycles ; la 3e position depend de la plateforme (un capteur)
+        classement = list(importance["capteur"].iloc[:3])
+        assert classement[0] == "sensor_11" and classement[1] == "time_cycles", (
+            f"classement {classement} different de l'etat connu (sensor_11, time_cycles, un capteur) : "
+            f"{echecs}, mettre a jour la limite"
+        )
+        assert classement[2].startswith("sensor_"), f"3e element {classement[2]} : un capteur etait attendu"
+        pytest.xfail(RAISON_A04)
 
 
 def test_val_a09_les_trois_capteurs_les_plus_influents_suivent_l_usure(inference_fd001):
@@ -658,56 +678,85 @@ def nom_fichier_ensemble_04h(sous_jeu):
 
 def test_val_a05_la_validation_croisee_designe_le_modele_retenu():
     """
-    VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » : le modele mis en avant par le produit (ensemble de 5
-    LSTM, cle « lstm ») est-il celui que la VALIDATION CROISEE designe ? Le jeu de test ne sert jamais a choisir : il
-    est donc laisse de cote ici (il sert a comparer, dans docs/04_evaluation.md).
+    VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » : le reseau retenu par le produit (ensemble de 5 LSTM,
+    `ENSEMBLES_RETENUS` de src/optimisation_reseaux.py, cle « lstm ») bat-il le meilleur arbre en VALIDATION CROISEE ?
+    Le jeu de test ne sert jamais a choisir : il est laisse de cote ici (il sert a comparer, dans
+    docs/04_evaluation.md).
 
-    Regle de choix : le projet n'ecrit pas de regle unique entre familles de modeles. Le protocole
-    (docs/protocole_evaluation.md, section 8) donne comme exemple « on retient le modele au meilleur RMSE de
-    validation » ; les regles ecrites des reseaux (gain d'au moins 0,3 cycle, 3 decoupages sur 3, Wilcoxon p < 0,05)
-    ne comparent que des reseaux entre eux. C'est donc le meilleur RMSE de validation, sur les memes decoupages neufs
-    (graines 1000 a 1002), qui est applique.
+    Regle appliquee. Le protocole (docs/protocole_evaluation.md, section 8) exige un ecart significatif. Les seules
+    regles de choix ecrites du projet (reseaux du 04h, arbres du 04d ; docs/04_evaluation.md, section 3.3) demandent un
+    gain moyen de RMSE de validation d'au moins 0,3 cycle, sur 3 decoupages sur 3, avec un test de Wilcoxon p < 0,05.
+    Ce test applique la partie applicable : gain du LSTM sur le meilleur arbre d'au moins 0,3 cycle sur CHACUN des 3
+    decoupages neufs (graines 1000 a 1002). Le Wilcoxon n'est pas calculable ici : avec 3 valeurs, la plus petite
+    p-valeur possible est 0,25 (>= 0,05), donc il ne peut jamais conclure. Il n'est pas applique, et c'est un ECART a
+    la regle complete (qui, elle, teste moteur par moteur sur les predictions hors pli, non conservees pour les arbres).
+
+    Ce que le test mesure, et ce qu'il ne fait pas. Pour FD003 et FD004, docs/04_evaluation.md dit « decision de
+    l'equipe attendue » : le test mesure ce que la validation croisee designe, il ne prend pas la decision. Le critere
+    et la mesure arrivent dans le meme commit : on ne peut pas affirmer que le critere a precede la mesure.
 
     Exigences : IH-09, CO-24.
-    Critere (ecrit avant la mesure) : pour chacun des 4 sous-jeux, le RMSE de validation croisee de l'ensemble de 5
-    LSTM (moyenne des 3 decoupages de docs/resultats/04h/*ensemble.json) est strictement inferieur a celui de chacun
-    des 3 arbres (moyenne des 3 memes decoupages, sorties/resultats/refonte/cv_arbres_finaux_decoupages_neufs.csv).
-    Mesure du 2026-12-09 (RMSE, LSTM contre meilleur arbre) : FD001 7,38 contre 8,95 (LightGBM) ; FD002 9,50 contre
+    Critere : pour chacun des 4 sous-jeux, (1) le produit retient un ensemble de reseaux « lstm » dont les graines sont
+    celles de l'ensemble evalue (docs/resultats/04h/*ensemble.json) ; (2) pour chaque decoupage neuf, RMSE du meilleur
+    arbre (celui de plus petite moyenne) moins RMSE de l'ensemble de 5 LSTM >= 0,3 cycle.
+    Mesure du 2026-12-09 (moyennes, LSTM contre meilleur arbre) : FD001 7,38 contre 8,95 (LightGBM) ; FD002 9,50 contre
     10,85 (XGBoost) ; FD003 7,59 contre 8,55 (XGBoost) ; FD004 10,74 contre 11,58 (XGBoost).
     """
-    # le produit met en avant le LSTM : la cle existe parmi ses reseaux
-    assert "lstm" in inf.MODELES_RESEAUX
     arbres = lire_csv_ou_sauter(CHEMIN_VALIDATION_ARBRES, COMMANDE_VALIDATION_ARBRES)
 
-    defauts = []  # sous-jeux pour lesquels un arbre bat le LSTM en validation
-    ecarts = []  # ecart de RMSE (meilleur arbre - LSTM) par sous-jeu, pour le message
+    defauts = []  # sous-jeux pour lesquels le critere n'est pas tenu
+    resume = []  # gains par decoupage du LSTM sur le meilleur arbre, pour le message
     for sous_jeu in LISTE_SOUS_JEUX:
+        # (1) le reseau retenu par le produit est bien le LSTM, avec les graines de l'ensemble evalue ici
+        retenu = ENSEMBLES_RETENUS[sous_jeu]
+        assert retenu["reseau"] == "lstm", f"{sous_jeu} : le produit retient {retenu['reseau']}, pas le LSTM"
+        assert retenu["reseau"] in inf.MODELES_RESEAUX, f"{sous_jeu} : {retenu['reseau']} n'est pas un reseau du produit"
+
         chemin = nom_fichier_ensemble_04h(sous_jeu)
         if not os.path.exists(chemin):
             pytest.skip(f"fichier absent : {chemin} (copie versionnee du calcul de nuit 04h)")
         with open(chemin, encoding="utf-8") as fichier:
             contenu = json.load(fichier)
-        rmse_decoupages = contenu["ensembles"][ENSEMBLE_MODELE_RETENU]["rmse_cv_par_decoupage"]
-        # moyenne des decoupages, ecrite pas a pas
-        somme = 0.0
-        for valeur in rmse_decoupages:
-            somme = somme + float(valeur)
-        rmse_lstm = somme / len(rmse_decoupages)
+        ensemble = contenu["ensembles"][ENSEMBLE_MODELE_RETENU]
+        membres_attendus = []
+        for graine in retenu["graines"]:
+            membres_attendus.append(f"lstm_g{graine}")
+        assert ensemble["membres"] == membres_attendus, (
+            f"{sous_jeu} : l'ensemble evalue ({ensemble['membres']}) n'est pas celui que le produit retient "
+            f"({membres_attendus})"
+        )
+        rmse_lstm = ensemble["rmse_cv_par_decoupage"]  # un RMSE par decoupage, dans l'ordre des graines 1000, 1001, ...
 
-        meilleur_arbre = None
-        meilleur_rmse = None
+        # RMSE de chaque arbre par decoupage, tries par graine pour etre alignes sur ceux du LSTM
+        par_arbre = {}
         for arbre in ARBRES_COMPARES:
             lignes = arbres[(arbres["sous_jeu"] == sous_jeu) & (arbres["modele"] == arbre)]
-            assert len(lignes) == len(rmse_decoupages), f"{sous_jeu} {arbre} : decoupages manquants dans le fichier"
-            rmse_arbre = float(lignes["rmse_cv_moyen"].mean())
-            if meilleur_rmse is None or rmse_arbre < meilleur_rmse:
-                meilleur_rmse = rmse_arbre
+            lignes = lignes.sort_values("graine_plis")
+            assert len(lignes) == len(rmse_lstm), f"{sous_jeu} {arbre} : decoupages manquants dans le fichier"
+            par_arbre[arbre] = list(lignes["rmse_cv_moyen"])
+
+        # meilleur arbre : plus petite moyenne des decoupages
+        meilleur_arbre = None
+        meilleure_moyenne = None
+        for arbre in ARBRES_COMPARES:
+            somme = 0.0
+            for valeur in par_arbre[arbre]:
+                somme = somme + float(valeur)
+            moyenne = somme / len(par_arbre[arbre])
+            if meilleure_moyenne is None or moyenne < meilleure_moyenne:
+                meilleure_moyenne = moyenne
                 meilleur_arbre = arbre
-            if not rmse_lstm < rmse_arbre:
-                defauts.append(f"{sous_jeu} : {arbre} ({rmse_arbre:.2f}) fait mieux ou autant que le LSTM "
-                               f"({rmse_lstm:.2f}) en validation")
-        ecarts.append(f"{sous_jeu} : {meilleur_arbre} {meilleur_rmse:.2f} contre LSTM {rmse_lstm:.2f}")
-    assert len(defauts) == 0, f"la validation croisee ne designe pas le modele retenu : {defauts} ({ecarts})"
+
+        # gain du LSTM sur le meilleur arbre, decoupage par decoupage
+        gains = []
+        for position in range(len(rmse_lstm)):
+            gain = float(par_arbre[meilleur_arbre][position]) - float(rmse_lstm[position])
+            gains.append(gain)
+            if gain < GAIN_MIN_CYCLES:
+                defauts.append(f"{sous_jeu} decoupage {position + 1} : gain {gain:.2f} < {GAIN_MIN_CYCLES} cycle "
+                               f"face a {meilleur_arbre}")
+        resume.append(f"{sous_jeu} : gains {[round(g, 2) for g in gains]} face a {meilleur_arbre}")
+    assert len(defauts) == 0, f"la validation croisee ne designe pas le LSTM avec le gain exige : {defauts} ({resume})"
 
 
 # ---------------------------------------------------------------------------------------------------
