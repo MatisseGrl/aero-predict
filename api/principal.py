@@ -32,6 +32,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src import inference as inf
+from src import explicabilite as ex
+from src import explicabilite_reseaux as exr
 from src import journal
 from src import sans_origine as so
 from src.alertes import SEUIL_ALERTE_DEFAUT
@@ -66,6 +68,21 @@ CYCLE_MAX = 1_000_000  # un moteur ne vole pas un million de fois ; au-dela de 2
 CHEMIN_INCERTITUDE = os.path.join(RACINE_DEPOT, "docs", "resultats", "incertitude", "incertitude.json")
 CHEMIN_TEST_SANS_ORIGINE = os.path.join(RACINE_DEPOT, "docs", "resultats", "sans_origine", "test_resume.csv")
 CHEMIN_INTERVALLES_SANS_ORIGINE = os.path.join(RACINE_DEPOT, "docs", "resultats", "sans_origine", "test_intervalles.csv")
+
+# archive versionnee du classement global des variables (scripts d'explicabilite) et ses conditions de calcul
+CHEMIN_IMPORTANCE = os.path.join(RACINE_DEPOT, "docs", "resultats", "explicabilite", "importance_capteurs.csv")
+CHEMIN_CONDITIONS_EXPLICABILITE = os.path.join(RACINE_DEPOT, "docs", "resultats", "explicabilite", "conditions.json")
+
+# modeles qu'on peut expliquer en mode origine connue, dans l'ordre de la reponse : le modele retenu (ensemble LSTM) d'abord.
+# Random Forest et la reference naive n'ont pas d'explication : ils repondent leur message « non disponible », jamais une erreur.
+CLES_EXPLIQUEES_ORIGINE = ["lstm", "cnn1d", "xgboost_phase3", "lightgbm", "random_forest", "reference_naive"]
+NB_VARIABLES_DEFAUT = 8  # nombre de capteurs detailles dans une explication (le reste est regroupe dans « autres »)
+METHODE_ARBRES = "valeurs_de_shapley_arbres"
+NOM_METHODE_ARBRES = "Valeurs de Shapley des arbres (TreeSHAP natif de XGBoost / LightGBM)"
+LIBELLE_REFERENCE_ARBRES = ("valeur de base du modèle : la RUL qu'il prédirait sans rien savoir du moteur (environ la RUL "
+                            "moyenne de l'entraînement)")
+LIBELLE_REFERENCE_RESEAUX = ("moteur neuf moyen du jeu d'entraînement : moyenne, sur les moteurs d'entraînement, de la "
+                             "première fenêtre complète ; c'est la sortie du réseau pour ce moteur qui sert de point de départ")
 
 # un seul calcul a la fois : XGBoost, LightGBM et PyTorch dans le meme processus ne doivent pas calculer en parallele
 VERROU_CALCUL = threading.RLock()
@@ -885,11 +902,327 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
 
 
 # ---------------------------------------------------------------------------------------------------
+# Explication d'une prediction
+# ---------------------------------------------------------------------------------------------------
+
+def sens_de_contribution(valeur):
+    """Dit en un mot l'effet d'une contribution sur la RUL predite : « allonge », « raccourcit » ou « neutre »."""
+    if valeur > 0:
+        return "allonge"
+    if valeur < 0:
+        return "raccourcit"
+    return "neutre"
+
+
+def modele_explique(mode, cle, resultat, nb_variables, duree_ms):
+    """
+    Met en forme l'explication d'un modele (arbres ou reseau) pour la reponse de POST /expliquer.
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    cle : str
+        La cle du modele.
+    resultat : dict
+        Le resultat de `ex.decomposer_prediction`, `ex.decomposer_prediction_sans_origine` ou `exr.expliquer_reseau`.
+    nb_variables : int
+        Combien de capteurs detailler (le reste va dans « autres », pour que la somme reste exacte).
+    duree_ms : float
+        Duree du calcul de cette explication.
+
+    Returns
+    -------
+    dict
+        Voir ModeleExplique ; si l'explication n'est pas disponible, seulement cle, nom, disponible et message.
+    """
+    nom = nom_du_modele(mode, cle)
+    if not resultat["disponible"]:
+        return {"cle": cle, "nom": nom, "disponible": False, "message": str(resultat["message"])}
+    gardes, autres = ex.plus_fortes_contributions(resultat["par_capteur"], nb_variables)
+    contributions = []
+    for capteur, valeur in gardes:
+        contributions.append({"capteur": capteur, "libelle": ex.libelle_groupe(capteur), "contribution": float(valeur),
+                              "sens": sens_de_contribution(valeur)})
+    sortie = {"cle": cle, "nom": nom, "disponible": True, "message": ""}
+    if "ecart_completude" in resultat:  # gradients integres (reseaux)
+        sortie["methode"] = resultat["methode"]
+        sortie["nom_methode"] = resultat["nom_methode"]
+        sortie["reference_libelle"] = LIBELLE_REFERENCE_RESEAUX
+        sortie["nom_controle"] = "complétude"
+        sortie["ecart_controle"] = float(resultat["ecart_completude"])
+        sortie["nb_pas"] = int(resultat["nb_pas"])
+        sortie["nb_reseaux"] = int(resultat["nb_reseaux"])
+        sortie["sorties_reseaux"] = []
+        for valeur in resultat["predictions_reseaux"]:
+            sortie["sorties_reseaux"].append(float(valeur))
+        sortie["par_pas_de_fenetre"] = list(resultat["par_pas_de_fenetre"])
+        sortie["cycles_fenetre"] = list(resultat["cycles_fenetre"])
+    else:  # valeurs de Shapley des arbres
+        sortie["methode"] = METHODE_ARBRES
+        sortie["nom_methode"] = NOM_METHODE_ARBRES
+        sortie["reference_libelle"] = LIBELLE_REFERENCE_ARBRES
+        sortie["nom_controle"] = "additivité"
+        sortie["ecart_controle"] = float(resultat["ecart_additivite"])
+        resultat = dict(resultat)
+        resultat["reference"] = resultat["base"]
+    sortie["reference"] = float(resultat["reference"])
+    sortie["prediction_affichee"] = float(resultat["prediction_affichee"])
+    sortie["prediction_modele"] = float(resultat["prediction_modele"])
+    sortie["contributions"] = contributions
+    sortie["autres"] = float(autres)
+    sortie["duree_ms"] = round(float(duree_ms), 1)
+    return sortie
+
+
+def message_sans_methode(mode, cle):
+    """
+    Message d'un modele qui n'a PAS de methode d'explication (Random Forest, reference naive) : exact, et il dit ce qui est expliquee.
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    cle : str
+        La cle du modele.
+
+    Returns
+    -------
+    str
+        Une phrase en francais.
+    """
+    return (f"{nom_du_modele(mode, cle)} : pas de méthode d'explication pour ce modèle. XGBoost et LightGBM sont expliqués "
+            f"par les valeurs de Shapley des arbres, les réseaux (LSTM, CNN 1D) par les gradients intégrés.")
+
+
+def message_absent_du_deploiement(mode, cle, charges):
+    """
+    Message d'un modele explicable mais ABSENT (ou illisible) dans ce deploiement : sa raison, sans chemin de fichier.
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    cle : str
+        La cle du modele.
+    charges : dict
+        Le resultat du chargement des modeles du mode (cle "indisponibles").
+
+    Returns
+    -------
+    str
+        Par exemple « XGBoost : absent de ce déploiement (fichier absent, détail dans le journal du serveur). ».
+    """
+    raison = raison_sans_chemin(charges.get("indisponibles", {}).get(cle, "absent"))
+    return f"{nom_du_modele(mode, cle)} : absent de ce déploiement ({raison})."
+
+
+def expliquer_un_modele(mode, cle, charges, mesures, cycle):
+    """
+    Calcule l'explication d'UN modele avec la bonne methode, ou dit pourquoi il n'y en a pas.
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    cle : str
+        La cle du modele.
+    charges : dict
+        Les modeles charges du mode.
+    mesures : pandas.DataFrame
+        Les mesures validees du moteur.
+    cycle : int
+        Le dernier cycle recu.
+
+    Returns
+    -------
+    dict
+        Le resultat de `ex.decomposer_prediction`, `ex.decomposer_prediction_sans_origine` ou `exr.expliquer_reseau`,
+        ou {"disponible": False, "message": ...} (modele sans methode d'explication, ou absent de ce deploiement).
+    """
+    if mode == MODE_SANS_ORIGINE:
+        if cle not in charges["modeles"]:
+            return {"disponible": False, "message": message_absent_du_deploiement(mode, cle, charges)}
+        return ex.decomposer_prediction_sans_origine(charges, cle, mesures)
+    explicable = cle in ex.MODELES_EXPLICABLES or cle in inf.MODELES_RESEAUX
+    if not explicable:
+        return {"disponible": False, "message": message_sans_methode(mode, cle)}
+    if cle not in charges["modeles"]:
+        return {"disponible": False, "message": message_absent_du_deploiement(mode, cle, charges)}
+    if cle in ex.MODELES_EXPLICABLES:
+        return ex.decomposer_prediction(charges, cle, mesures, cycle)
+    return exr.expliquer_reseau(charges, mesures, cycle, cle)
+
+
+def expliquer_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, modele=None, nb_variables=NB_VARIABLES_DEFAUT):
+    """
+    Explique la prediction d'un moteur au dernier cycle recu : le calcul de POST /expliquer.
+
+    Meme lecture et memes controles du fichier que `predire_contenu` (`preparer_mesures`), puis le MEME calcul de
+    prediction que /predire (`inf.predire_au_cycle` ou `so.predire_sans_origine`) : il fournit les avertissements et la
+    fiabilite identiques, et refuse de la meme facon une sortie non finie (422). Ensuite, origine connue : XGBoost et
+    LightGBM par valeurs de Shapley des arbres, LSTM (ensemble de 5) et CNN 1D par gradients integres ; Random Forest et
+    la reference naive repondent « pas de methode d'explication ». Sans origine : les deux modeles par
+    `ex.decomposer_prediction_sans_origine`. Un modele explicable mais absent du deploiement le dit (raison sans chemin).
+
+    Parameters
+    ----------
+    contenu : bytes ou str
+        Le fichier (C-MAPSS brut ou CSV).
+    sous_jeu : str, optionnel
+        "FD001" a "FD004" ou "auto".
+    origine_connue : bool, optionnel
+        Vrai si le premier vol du moteur est connu.
+    modele : str ou None, optionnel
+        La cle d'un seul modele a expliquer (None : tous ceux du mode).
+    nb_variables : int, optionnel
+        Nombre de capteurs detailles.
+
+    Returns
+    -------
+    dict
+        La reponse (voir ReponseExplication).
+
+    Raises
+    ------
+    src.inference.ErreurFichierMesures, RequeteInvalide
+        Fichier invalide, sous-jeu ou modele inconnu, prediction non finie (message en francais).
+    ModelesIndisponibles
+        Aucun modele disponible pour ce mode et ce sous-jeu.
+    """
+    # 1. le mode et la liste des modeles qu'on peut demander dans ce mode
+    mode = MODE_SANS_ORIGINE
+    cles = list(so.MODELES_SANS_ORIGINE)
+    if origine_connue:
+        mode = MODE_ORIGINE_CONNUE
+        cles = list(CLES_EXPLIQUEES_ORIGINE)
+    try:
+        # 2. un modele demande doit etre connu ; les mesures sont lues et validees comme pour /predire
+        if modele is not None and modele not in cles:
+            raise RequeteInvalide(f"Modèle inconnu pour ce mode : {modele!r} (attendu : {', '.join(cles)}).")
+        utilise, raison, detecte, mesures = preparer_mesures(contenu, sous_jeu, origine_connue)
+        if modele is not None:
+            cles = [modele]
+        cycle = int(mesures["time_cycles"].max())
+        debut_total = time.perf_counter()
+        modeles = []
+        with VERROU_CALCUL:
+            # 3. les modeles du mode (charges une seule fois, comme pour /predire)
+            if origine_connue:
+                charges = modeles_origine(utilise)
+            else:
+                charges = modeles_sans_origine(utilise)
+            # 4. LA MEME prediction que /predire : avertissements et fiabilite identiques, et une sortie non finie
+            #    refusee de la meme facon (422) AVANT toute explication
+            if origine_connue:
+                # sans filtre : exactement l'appel de /predire (memes modeles, meme ordre, donc memes messages) ;
+                # avec un modele demande : seulement celui-la, s'il est charge
+                presents = None
+                if modele is not None:
+                    presents = []
+                    if modele in charges["modeles"]:
+                        presents.append(modele)
+                calcul = {}
+                if presents is None or len(presents) > 0:
+                    calcul = inf.predire_au_cycle(charges, mesures, cycle, modeles=presents)
+            else:
+                calcul = so.predire_sans_origine(mesures, utilise, charges)
+            # 5. une explication par modele demande, chronometree
+            for cle in cles:
+                debut = time.perf_counter()
+                resultat = expliquer_un_modele(mode, cle, charges, mesures, cycle)
+                duree_ms = 1000.0 * (time.perf_counter() - debut)
+                modeles.append(modele_explique(mode, cle, resultat, nb_variables, duree_ms))
+    except (inf.ErreurFichierMesures, RequeteInvalide) as erreur:  # refus du client, journalise ; le reste remonte
+        journal.enregistrer("entree_refusee", {"message": str(erreur), "source": "api", "mode": mode})
+        raise
+
+    # 6. la reponse : avertissements du fichier et du calcul de prediction (jamais perdus), fiabilite, statut
+    avertissements = list(mesures.attrs.get("avertissements", []))
+    for message in calcul.get("avertissements", []):
+        avertissements.append(message)
+    reponse = {}
+    reponse["sous_jeu"] = utilise
+    reponse["sous_jeu_detecte"] = bool(detecte)
+    reponse["raison_sous_jeu"] = raison
+    reponse["mode"] = mode
+    reponse["cycle_final"] = cycle
+    reponse["nb_variables"] = int(nb_variables)
+    reponse["modeles"] = modeles
+    reponse["avertissements"] = avertissements
+    reponse["fiabilite"] = calcul.get("fiabilite")  # mode sans origine seulement
+    reponse["temps_ms"] = round(1000.0 * (time.perf_counter() - debut_total), 1)
+    reponse["statuts"] = [{
+        "noms": "explication de la prédiction", "statut": STATUT_REEL,
+        "source": "calculée à la demande par l'API à partir des seules mesures reçues (valeurs de Shapley des arbres ou gradients intégrés des réseaux)",
+    }]
+    return reponse
+
+
+def lire_importance(sous_jeu):
+    """
+    Lit l'archive versionnee du classement global des variables d'un sous-jeu (docs/resultats/explicabilite/).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        {"modes": {mode: [ {cle, nom, methode, reference, nb_moteurs, lignes: [...]} ]}, "conditions": dict}.
+
+    Raises
+    ------
+    ModelesIndisponibles
+        Si l'archive manque, est illisible ou ne contient rien pour ce sous-jeu (message sans chemin de fichier).
+    """
+    try:
+        # 1. les conditions de calcul de l'archive (commit, definitions, chiffres de l'age du moteur)
+        with open(CHEMIN_CONDITIONS_EXPLICABILITE, encoding="utf-8") as fichier:
+            conditions = json.load(fichier)
+        modes = {}
+        # 2. le classement : une ligne du CSV par (sous-jeu, mode, modele, capteur) ; on garde celles du sous-jeu demande
+        with open(CHEMIN_IMPORTANCE, encoding="utf-8", newline="") as fichier:
+            for ligne in csv.DictReader(fichier):
+                if ligne["sous_jeu"] != sous_jeu:
+                    continue
+                mode = ligne["mode"]
+                if mode not in modes:
+                    modes[mode] = {}
+                cle = ligne["modele"]
+                # premiere ligne d'un modele : on cree son entete (methode, reference, nombre de moteurs decrits)
+                if cle not in modes[mode]:
+                    modes[mode][cle] = {"cle": cle, "nom": nom_du_modele(mode, cle), "methode": ligne["methode"],
+                                        "reference": float(ligne["reference_cycles"]), "nb_moteurs": int(float(ligne["nb_moteurs"])),
+                                        "lignes": []}
+                # chaque ligne du CSV devient une ligne rangee du classement
+                modes[mode][cle]["lignes"].append({
+                    "rang": int(float(ligne["rang"])), "capteur": ligne["capteur"], "libelle": ligne["libelle"],
+                    "importance": float(ligne["importance_cycles"]),
+                    "contribution_moyenne": float(ligne["contribution_moyenne_cycles"]),
+                    "part_moteurs_positifs": float(ligne["part_moteurs_positifs"]),
+                })
+    except (OSError, ValueError, KeyError, TypeError):  # archive absente, illisible ou d'un autre format
+        raise ModelesIndisponibles("Classement global indisponible : l'archive docs/resultats/explicabilite/ est absente ou illisible.")
+    if len(modes) == 0:
+        raise ModelesIndisponibles(f"Classement global indisponible pour {sous_jeu} : l'archive ne contient rien pour ce sous-jeu.")
+    # 3. le dictionnaire par modele devient une liste (l'ordre du CSV est garde : modeles puis rangs)
+    sortie = {}
+    for mode in modes:
+        sortie[mode] = []
+        for cle in modes[mode]:
+            sortie[mode].append(modes[mode][cle])
+    return {"modes": sortie, "conditions": conditions}
+
+
+# ---------------------------------------------------------------------------------------------------
 # Formats de l'API (documentes dans /docs)
 # ---------------------------------------------------------------------------------------------------
 
-class DemandePrediction(BaseModel):
-    """Corps de POST /predire : les mesures d'UN moteur, en lignes de nombres ou en texte, et le mode voulu."""
+class MesuresMoteur(BaseModel):
+    """Les mesures d'UN moteur et le mode voulu : la partie commune des corps de /predire et de /expliquer."""
 
     sous_jeu: str = Field(
         SOUS_JEU_AUTO,
@@ -908,6 +1241,11 @@ class DemandePrediction(BaseModel):
     texte: Optional[str] = Field(
         None, max_length=inf.TAILLE_MAX_FICHIER_OCTETS, description="Contenu d'un fichier C-MAPSS (espaces) ou CSV avec en-tête (26 colonnes). À donner à la place de « mesures ».",
     )
+
+
+class DemandePrediction(MesuresMoteur):
+    """Corps de POST /predire : les mesures d'UN moteur, en lignes de nombres ou en texte, le mode voulu et le seuil d'alerte."""
+
     seuil_alerte: Optional[float] = Field(
         None, gt=0, le=SEUIL_ALERTE_MAX, description="Seuil d'alerte en cycles : alerte si la RUL prédite est inférieure ou égale (30 par défaut).",
     )
@@ -987,6 +1325,63 @@ class ReponsePrediction(BaseModel):
     statuts: List[ElementStatut]
 
 
+class ContributionCapteur(BaseModel):
+    """Contribution d'un capteur (ou de l'age du moteur) a la RUL predite, en cycles."""
+
+    capteur: str = Field(description="Identifiant du capteur (« sensor_11 ») ou « time_cycles » (l'age du moteur).")
+    libelle: str = Field(description="Grandeur mesurée, en français.")
+    contribution: float = Field(description="Cycles ajoutés (positif) ou retirés (négatif) à la RUL prédite par rapport à la référence.")
+    sens: str = Field(description="« allonge » ou « raccourcit » la RUL prédite (« neutre » si la contribution est nulle).")
+
+
+class ModeleExplique(BaseModel):
+    """L'explication de la prediction d'un modele (ou son message « non disponible »)."""
+
+    cle: str
+    nom: str
+    disponible: bool
+    message: str = Field("", description="Vide si l'explication est disponible, sinon pourquoi elle ne l'est pas.")
+    methode: Optional[str] = Field(None, description="« valeurs_de_shapley_arbres » ou « gradients_integres » (jamais appelés « SHAP » pour les réseaux).")
+    nom_methode: Optional[str] = None
+    reference: Optional[float] = Field(None, description="Point de départ de l'explication, en cycles : valeur de base (arbres) ou sortie du réseau pour le moteur neuf moyen.")
+    reference_libelle: Optional[str] = Field(None, description="Ce qu'est exactement cette référence.")
+    prediction_affichee: Optional[float] = Field(None, description="RUL prédite affichée, la même que POST /predire : chaque sortie négative est ramenée à 0 (pour un ensemble, chaque réseau l'est AVANT la moyenne, donc elle peut différer de prediction_modele même si leur moyenne est positive).")
+    prediction_modele: Optional[float] = Field(None, description="Sortie brute du modèle (moyenne des sorties brutes pour un ensemble) : référence + somme de toutes les contributions = cette valeur (à l'écart de contrôle près).")
+    sorties_reseaux: Optional[List[float]] = Field(None, description="Réseaux : la sortie brute de chaque réseau de l'ensemble, en cycles (avant le passage à 0 des sorties négatives).")
+    nom_controle: Optional[str] = Field(None, description="« additivité » (arbres, exacte) ou « complétude » (réseaux, approchée).")
+    ecart_controle: Optional[float] = Field(None, description="Écart de ce contrôle, en cycles.")
+    contributions: List[ContributionCapteur] = Field(default_factory=list, description="Les nb_variables plus fortes contributions par capteur, en valeur absolue.")
+    autres: Optional[float] = Field(None, description="Somme des contributions des autres capteurs : référence + contributions + autres = prediction_modele.")
+    nb_pas: Optional[int] = Field(None, description="Réseaux : nombre de pas du chemin d'intégration.")
+    nb_reseaux: Optional[int] = Field(None, description="Réseaux : nombre de réseaux de l'ensemble.")
+    par_pas_de_fenetre: Optional[List[float]] = Field(None, description="Réseaux : contribution de chaque cycle de la fenêtre, du plus ancien au plus récent.")
+    cycles_fenetre: Optional[List[int]] = Field(None, description="Réseaux : numéro de cycle de chaque pas de la fenêtre.")
+    duree_ms: Optional[float] = Field(None, description="Durée du calcul de cette explication, en millisecondes.")
+
+
+class ReponseExplication(BaseModel):
+    """Reponse de POST /expliquer (avertissements et fiabilite identiques a ceux de POST /predire pour les memes mesures)."""
+
+    sous_jeu: str
+    sous_jeu_detecte: bool
+    raison_sous_jeu: str
+    mode: str
+    cycle_final: int = Field(description="Dernier cycle reçu : l'explication décrit la prédiction à ce cycle.")
+    nb_variables: int
+    modeles: List[ModeleExplique]
+    avertissements: List[str] = Field(description="Les mêmes que POST /predire : fichier, suivi court, régimes, cycles manquants.")
+    fiabilite: Optional[Fiabilite] = Field(None, description="Mode sans origine : la même fiabilité que POST /predire (null en origine connue).")
+    temps_ms: float = Field(description="Durée totale du calcul des explications, en millisecondes.")
+    statuts: List[ElementStatut]
+
+
+class DemandeExplication(MesuresMoteur):
+    """Corps de POST /expliquer : les mesures d'UN moteur (comme /predire, sans seuil d'alerte), le modele voulu et le nombre de capteurs detailles."""
+
+    modele: Optional[str] = Field(None, description="Clé d'UN modèle à expliquer (par défaut : tous ceux du mode). Origine connue : lstm, cnn1d, xgboost_phase3, lightgbm, random_forest, reference_naive. Sans origine : xgboost_sans_origine, lightgbm_sans_origine.")
+    nb_variables: int = Field(NB_VARIABLES_DEFAUT, ge=3, le=20, description="Nombre de capteurs détaillés (de 3 à 20) ; les autres sont regroupés dans « autres ».")
+
+
 class MoteurTest(BaseModel):
     """Mesures brutes d'un moteur du jeu de test, pour essayer l'API."""
 
@@ -1020,6 +1415,7 @@ Chaque appel est journalisé (une ligne par appel, plus une par modèle prédit)
 TAGS = [
     {"name": "État", "description": "Santé du service et modèles disponibles."},
     {"name": "Prédiction", "description": "Estimer la RUL d'un moteur."},
+    {"name": "Explication", "description": "Pourquoi un modèle prédit cette RUL : contributions des capteurs."},
     {"name": "Essai", "description": "Mesures d'un moteur de test pour essayer l'API."},
 ]
 
@@ -1243,6 +1639,70 @@ def predire_fichier(
         journal.enregistrer("entree_refusee", {"message": message, "source": "api", "mode": "fichier"})
         raise HTTPException(status_code=422, detail=message)
     return estimer(contenu, sous_jeu, origine_connue, seuil_alerte)
+
+
+@app.post("/expliquer", response_model=ReponseExplication, tags=["Explication"],
+          summary="Expliquer une prédiction : contributions des capteurs",
+          responses={422: {"description": "Mesures invalides, sous-jeu, modèle ou nb_variables inconnu : le message dit quoi corriger."},
+                     503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
+def expliquer(demande: DemandeExplication):
+    """
+    Explique la prediction d'un moteur au dernier cycle recu (memes mesures et memes controles que POST /predire).
+
+    Arbres : valeurs de Shapley natives (additivite exacte). Reseaux (LSTM, CNN 1D) : gradients integres, qui ne sont PAS
+    des valeurs de Shapley (completude approchee). Chaque modele donne sa reference, ses contributions par capteur et
+    « autres », telles que reference + contributions + autres = prediction_modele. Le calcul du LSTM prend quelques
+    centaines de millisecondes : a demander a la demande, pas a chaque cycle.
+    """
+    if demande.mesures is None and demande.texte is None:
+        raise HTTPException(status_code=422, detail="Fournir « mesures » (lignes de 26 nombres) ou « texte » (contenu d'un fichier).")
+    if demande.mesures is not None and demande.texte is not None:
+        raise HTTPException(status_code=422, detail="Fournir « mesures » ou « texte », pas les deux.")
+    contenu = demande.texte
+    if contenu is None:
+        contenu = mesures_en_texte(demande.mesures)
+    try:
+        return expliquer_contenu(contenu, demande.sous_jeu, demande.origine_connue, demande.modele, demande.nb_variables)
+    except (inf.ErreurFichierMesures, RequeteInvalide) as erreur:
+        raise HTTPException(status_code=422, detail=str(erreur))
+    except ModelesIndisponibles as erreur:
+        raise HTTPException(status_code=503, detail=str(erreur))
+    except Exception as erreur:  # noqa: BLE001 : le client ne voit jamais l'exception, le journal la garde
+        journal.enregistrer("erreur_serveur", {"message": f"{type(erreur).__name__} : {erreur}", "source": "api"})
+        raise HTTPException(status_code=500, detail="Erreur interne du serveur : l'explication a échoué (voir le journal du serveur).")
+
+
+@app.get("/explicabilite/importance/{sous_jeu}", tags=["Explication"],
+         summary="Classement global des variables (archive préenregistrée)",
+         responses={404: {"description": "Sous-jeu inconnu."}, 503: {"description": "Archive absente ou illisible."}})
+def importance_globale(sous_jeu: str):
+    """
+    Classement global des capteurs d'un sous-jeu, lu dans l'archive versionnee docs/resultats/explicabilite/.
+
+    Par (mode, modele) : methode, reference, nombre de moteurs de test decrits, et une liste rangee (capteur, libelle,
+    importance = moyenne de |contribution| en cycles, contribution moyenne signee, part des moteurs ou elle est positive).
+    Les references different selon la methode : les importances ne se comparent pas chiffre a chiffre.
+    """
+    # sous-jeu inconnu : 404 ; archive absente ou illisible : 503 avec un message clair
+    if sous_jeu not in SOUS_JEUX:
+        raise HTTPException(status_code=404, detail=f"Sous-jeu inconnu : {sous_jeu!r} (attendu : {', '.join(SOUS_JEUX)}).")
+    try:
+        archive = lire_importance(sous_jeu)
+    except ModelesIndisponibles as erreur:
+        raise HTTPException(status_code=503, detail=str(erreur))
+    conditions = archive["conditions"]
+    commit = str(conditions.get("commit", "inconnu"))[:7]
+    # la reponse : le classement, les phrases de conditions.json sur les limites, et le statut « preenregistre » avec sa source
+    return {
+        "sous_jeu": sous_jeu,
+        "definition_importance": str(conditions.get("definition_importance", "")),
+        "modes": archive["modes"],
+        "references_non_comparables": str(conditions.get("references_non_comparables", "")),
+        "limite_age_du_moteur": str(conditions.get("limite_age_du_moteur", "")),
+        "age_du_moteur": conditions.get("gradients_integres_par_sous_jeu", {}).get(sous_jeu, {}).get("age"),
+        "statuts": [{"noms": "classement global des variables", "statut": STATUT_PREENREGISTRE,
+                     "source": f"docs/resultats/explicabilite/importance_capteurs.csv, description de modèles déjà entraînés, calculée sur les moteurs de test, qui ne servent ici ni à choisir ni à régler (commit {commit} de conditions.json)"}],
+    }
 
 
 @app.get("/moteurs-test/{sous_jeu}", response_model=MoteursTest, tags=["Essai"],

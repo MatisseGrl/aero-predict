@@ -14,7 +14,7 @@ import { creer, vider, fr, frSigne, attendre, creerTableau } from "./outils.js";
 import { listerMoteurs, lireMoteurTest, predire, predireFichier, ErreurApi, estAnnulation } from "./appels.js";
 import { dessinerCourbes, creerLegendeBascule } from "./graphiques.js";
 import { afficherStatuts, creerBadgeAlerte, EXPLICATIONS_ALERTE, STATUT_SIMULE, STATUT_PREENREGISTRE } from "./statuts.js";
-import { decouperFichier, construireDemande, classerAlerte, enAlerte } from "./pur.js";
+import { decouperFichier, construireDemande, classerAlerte, enAlerte, empreinteTexte } from "./pur.js";
 
 // ============================================================================================================
 // 1. Constantes et état
@@ -46,6 +46,7 @@ const etat = {
   moteur: null, // réponse de GET /moteurs-test/{sous_jeu}/{numero}
   fichierChoisi: null, // le File choisi ou déposé (gardé pour revalider si on change un réglage)
   fichierNom: "", // son nom
+  fichierEmpreinte: "", // empreinte de son contenu (voir empreinteTexte) : clé de la mémoire des explications
   fichierTrie: false, // vrai si la page a dû remettre ses lignes dans l'ordre des cycles
   entete: "", // ligne d'en-tête d'un CSV, ou ""
   infoSousJeu: null, // {sousJeu, detecte, raison} pour un fichier validé
@@ -238,6 +239,7 @@ async function chargerFichier(fichier) {
   try {
     const texte = await fichier.text();
     const decoupe = decouperFichier(texte);
+    const empreinte = empreinteTexte(texte); // distingue deux fichiers de même nom et de même longueur
     if (generation !== etat.generation) {
       return;
     }
@@ -246,6 +248,7 @@ async function chargerFichier(fichier) {
       return;
     }
     etat.fichierNom = fichier.name;
+    etat.fichierEmpreinte = empreinte;
     etat.fichierTrie = !decoupe.etaitTrie;
     etat.entete = decoupe.entete;
     etat.lignes = decoupe.lignes;
@@ -502,6 +505,7 @@ function majCommandes() {
   poserDesactive(el.suivant, bloque() || etat.t >= total);
   poserDesactive(el.dernier, bloque() || etat.t >= total);
   poserDesactive(el.curseurCycle, bloque());
+  poserDesactive(el.expliquer, bloque() || etat.t === 0 || !etat.resultats[etat.t]); // il faut un cycle reçu pour l'expliquer
   if (etat.pas === 1) {
     el.suivant.textContent = "Cycle suivant";
   } else {
@@ -1113,7 +1117,7 @@ function trouverElements() {
     chargement: "etat-chargement", erreur: "zone-erreur", resume: "resume-source", commandes: "commandes",
     lecture: "btn-lecture", suivant: "btn-suivant", dernier: "btn-dernier", choixPas: "choix-pas",
     curseurCycle: "curseur-cycle", sortieCycle: "sortie-cycle", etatCalcul: "etat-calcul", reveler: "btn-reveler",
-    veriteInconnue: "verite-inconnue", vide: "zone-vide", resultatComplet: "resultat-complet", statuts: "statuts-suivi",
+    veriteInconnue: "verite-inconnue", expliquer: "btn-expliquer", vide: "zone-vide", resultatComplet: "resultat-complet", statuts: "statuts-suivi",
     annonce: "annonce-suivi", garantie: "garantie",
     hero: "hero", heroNom: "hero-nom", heroRetenu: "hero-retenu", heroBandeau: "hero-bandeau", heroRul: "hero-rul",
     heroCycle: "hero-cycle", heroJauge: "hero-jauge", heroJaugeRemplissage: "hero-jauge-remplissage",
@@ -1304,6 +1308,40 @@ function brancherRejeu() {
     etat.revele = !etat.revele;
     rendre();
   });
+}
+
+/**
+ * Décrit le moteur et le cycle courants, pour l'onglet « Expliquer une prédiction ». Le corps de la demande ne contient
+ * que les lignes reçues jusqu'au cycle t (même fonction `construireDemande` que le rejeu).
+ * @returns {Object|null} {description, sousJeu, cycle, origineConnue, signature, demande} ; null si aucun cycle n'est reçu.
+ */
+export function lireContexte() {
+  if (etat.lignes.length === 0 || etat.t === 0 || !etat.resultats[etat.t]) {
+    return null;
+  }
+  const reglages = lireReglages();
+  let description = "";
+  let identifiant = "";
+  if (etat.source === "test" && etat.moteur) {
+    description = "Moteur " + etat.moteur.numero;
+    identifiant = "test-" + etat.moteur.numero;
+  } else {
+    description = "Fichier « " + etat.fichierNom + " »";
+    identifiant = "fichier-" + etat.fichierNom + "-" + etat.lignes.length + "-" + etat.fichierEmpreinte;
+  }
+  const demande = demandePour(etat.t);
+  let signature = identifiant + "|" + etat.sousJeuReel + "|" + etat.numeros[etat.t - 1] + "|" + reglages.origineConnue;
+  if (!reglages.origineConnue) {
+    signature = signature + "|" + etat.numeros[0];
+  }
+  return {
+    description: description,
+    sousJeu: etat.sousJeuReel,
+    cycle: etat.numeros[etat.t - 1],
+    origineConnue: reglages.origineConnue,
+    signature: signature,
+    demande: demande,
+  };
 }
 
 /**

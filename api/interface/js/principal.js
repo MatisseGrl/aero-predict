@@ -5,11 +5,13 @@ import { creer, vider, ajouter } from "./outils.js";
 import { lireSante, ErreurApi } from "./appels.js";
 import { demarrerSuivi } from "./suivi.js";
 import { demarrerComparaison, ouvrirComparaison } from "./comparaison.js";
+import { demarrerExplication, ouvrirExplication, lancerExplication } from "./expliquer.js";
 
 // Les onglets : identifiant du bouton, identifiant du panneau, et ce qu'on fait quand on l'ouvre (ou null).
 const ONGLETS = [
   { bouton: "onglet-suivi", panneau: "panneau-suivi", ouverture: null },
   { bouton: "onglet-comparaison", panneau: "panneau-comparaison", ouverture: ouvrirComparaison },
+  { bouton: "onglet-explication", panneau: "panneau-explication", ouverture: ouvrirExplication },
 ];
 
 /**
@@ -131,7 +133,25 @@ function brancherOnglets() {
   }
 }
 
+/**
+ * Branche le bouton « Expliquer ce cycle » de l'onglet « Suivre un moteur » : il ouvre l'onglet d'explication avec le
+ * moteur et le cycle courants et lance le calcul (un seul appel, à la demande).
+ * @returns {void}
+ */
+function brancherBoutonExpliquer() {
+  const bouton = document.getElementById("btn-expliquer");
+  bouton.addEventListener("click", function () {
+    if (bouton.getAttribute("aria-disabled") === "true") {
+      return;
+    }
+    ouvrirOnglet(2, true);
+    lancerExplication();
+  });
+}
+
 brancherOnglets();
+brancherBoutonExpliquer();
+demarrerExplication();
 demarrerComparaison();
 afficherSante();
 demarrerSuivi();

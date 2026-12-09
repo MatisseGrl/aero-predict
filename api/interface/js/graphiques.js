@@ -4,7 +4,8 @@
 // description accessibles (role="img"), et un tableau des mêmes données dans un <details> (lecture au clavier,
 // lecteurs d'écran). Les dimensions du SVG sont les dimensions réelles en pixels : le texte garde sa taille sur mobile.
 
-import { creer, creerSvg, ajouter, creerTableau, creerDetails, fr } from "./outils.js";
+import { creer, creerSvg, ajouter, creerTableau, creerDetails, fr, frSigne } from "./outils.js";
+import { echelleLineaire } from "./pur.js";
 
 // Marges autour de la zone de tracé des courbes, en pixels.
 const MARGE_GAUCHE = 46;
@@ -43,12 +44,12 @@ function pasAgreable(etendue, nbGraduations) {
  * @param {number} nbGraduations Le nombre approximatif de graduations voulues.
  * @returns {Array<number>} Les valeurs à graduer.
  */
-function graduations(minimum, maximum, nbGraduations) {
+export function graduations(minimum, maximum, nbGraduations) {
   const pas = pasAgreable(maximum - minimum, nbGraduations);
   const valeurs = [];
   let valeur = Math.ceil(minimum / pas) * pas;
   while (valeur <= maximum + pas * 0.001) {
-    valeurs.push(valeur);
+    valeurs.push(valeur + 0); // « + 0 » transforme un -0 éventuel en 0 (pas de graduation « -0 »)
     valeur = valeur + pas;
   }
   return valeurs;
@@ -297,4 +298,338 @@ export function tracerBarres(options) {
     figure.appendChild(creerDetails("Voir les données du graphique (tableau)", creerTableau(options.tableau.legende, options.tableau.entetes, options.tableau.lignes)));
   }
   return figure;
+}
+
+/**
+ * Écrit le texte d'une ligne de cascade : la valeur, et pour un capteur le SENS en mots (« ◀ −1,2 raccourcit »).
+ * @param {Object} ligne Une ligne de `calculerCascade`.
+ * @returns {string} Le texte.
+ */
+function texteDeLigne(ligne) {
+  if (ligne.type !== "contribution" && ligne.type !== "autres") {
+    return fr(ligne.valeur, 1);
+  }
+  if (ligne.sens === "raccourcit") {
+    return "◀ " + frSigne(ligne.valeur, 1) + " raccourcit";
+  }
+  if (ligne.sens === "allonge") {
+    return frSigne(ligne.valeur, 1) + " allonge ▶";
+  }
+  return "0,0 sans effet";
+}
+
+/**
+ * Donne le nom court d'une ligne de cascade.
+ * @param {Object} ligne Une ligne de `calculerCascade`.
+ * @returns {string} Le nom affiché.
+ */
+function nomDeLigne(ligne) {
+  if (ligne.type === "reference") {
+    return "Référence";
+  }
+  if (ligne.type === "prediction") {
+    return "Prédiction";
+  }
+  if (ligne.type === "autres") {
+    return "autres variables";
+  }
+  if (ligne.capteur === "time_cycles") {
+    return "âge du moteur";
+  }
+  return ligne.capteur;
+}
+
+/**
+ * Dessine une cascade horizontale d'explication : une rangée par ligne de `calculerCascade` (référence, capteurs,
+ * autres variables, prédiction). Chaque barre dit son sens EN MOTS (« ◀ raccourcit », « allonge ▶ ») et par sa
+ * direction, pas seulement par sa couleur. Des filets relient la fin d'une barre au début de la suivante.
+ * Quand l'axe ne part pas de zéro, les barres de départ et d'arrivée portent une MARQUE DE COUPURE (deux traits obliques) :
+ * elles ne sont pas proportionnelles. Sur écran étroit, le nom et la valeur passent AU-DESSUS de chaque barre (pas de colonne
+ * de noms : rien ne se chevauche).
+ * @param {Object} options
+ *   - titre {string}, description {string} : le titre et la description accessibles du dessin ;
+ *   - largeur {number} : largeur disponible en pixels ;
+ *   - cascade {Object} : le résultat de `calculerCascade` ;
+ *   - titreX {string} : titre de l'axe (« RUL prédite (cycles) »).
+ * @returns {SVGElement} Le dessin.
+ */
+export function dessinerCascade(options) {
+  compteurSvg = compteurSvg + 1;
+  const identifiant = "cascade-" + compteurSvg;
+  const largeur = Math.max(options.largeur, 280);
+  const cascade = options.cascade;
+  const nbLignes = cascade.lignes.length;
+  const etroit = largeur < 520;
+  let hauteurLigne = 28;
+  if (nbLignes > 13) {
+    hauteurLigne = 22;
+  }
+  if (etroit) {
+    hauteurLigne = 40; // une ligne de texte au-dessus de chaque barre
+  }
+  let margeG = Math.min(Math.max(largeur * 0.22, 108), 170); // colonne des noms (écran large)
+  if (etroit) {
+    margeG = 8;
+  }
+  const margeD = 12;
+  const haut = 6;
+  const bas = 44;
+  const hauteur = haut + nbLignes * hauteurLigne + bas;
+  // l'axe ne part pas de zéro quand c'est utile (voir calculerCascade) : les barres d'extrémité sont alors coupées à gauche
+  const minimum = cascade.axeMin;
+  const maximum = cascade.axeMax;
+  const xMin = margeG;
+  const xMax = largeur - margeD;
+
+  const svg = creerSvg("svg", { width: largeur, height: hauteur, viewBox: "0 0 " + largeur + " " + hauteur, role: "img", class: "graphique" });
+  svg.setAttribute("aria-labelledby", identifiant + "-titre " + identifiant + "-desc");
+  const titre = creerSvg("title", { id: identifiant + "-titre" });
+  titre.textContent = options.titre;
+  const description = creerSvg("desc", { id: identifiant + "-desc" });
+  description.textContent = options.description;
+  ajouter(svg, [titre, description]);
+
+  // quadrillage vertical et graduations de l'axe (en cycles)
+  const valeurs = graduations(minimum, maximum, Math.max(Math.floor((xMax - xMin) / 90), 3));
+  for (let i = 0; i < valeurs.length; i++) {
+    const x = echelleLineaire(valeurs[i], minimum, maximum, xMin, xMax);
+    svg.appendChild(creerSvg("line", { x1: x, y1: haut, x2: x, y2: haut + nbLignes * hauteurLigne, class: "quadrillage" }));
+    const etiquette = creerSvg("text", { x: x, y: haut + nbLignes * hauteurLigne + 16, "text-anchor": "middle", class: "graduation" });
+    etiquette.textContent = fr(valeurs[i], 0);
+    svg.appendChild(etiquette);
+  }
+  const titreAxe = creerSvg("text", { x: xMin + (xMax - xMin) / 2, y: hauteur - 8, "text-anchor": "middle", class: "titre-axe" });
+  titreAxe.textContent = options.titreX;
+  svg.appendChild(titreAxe);
+  // la ligne du zéro, quand l'axe passe par zéro
+  if (minimum < 0 && maximum > 0) {
+    const x0 = echelleLineaire(0, minimum, maximum, xMin, xMax);
+    svg.appendChild(creerSvg("line", { x1: x0, y1: haut, x2: x0, y2: haut + nbLignes * hauteurLigne, class: "axe" }));
+  }
+
+  for (let i = 0; i < nbLignes; i++) {
+    const ligne = cascade.lignes[i];
+    const y = haut + i * hauteurLigne;
+    const extremite = ligne.type === "reference" || ligne.type === "prediction";
+    const gauche = Math.max(Math.min(ligne.debut, ligne.fin), minimum);
+    const droite = Math.min(Math.max(ligne.debut, ligne.fin), maximum);
+    const x1 = echelleLineaire(gauche, minimum, maximum, xMin, xMax);
+    const x2 = echelleLineaire(droite, minimum, maximum, xMin, xMax);
+    const largeurBarre = Math.max(x2 - x1, 2);
+    // position verticale de la barre : au milieu de la rangée (écran large) ou sous la ligne de texte (écran étroit)
+    let yBarre = y + 4;
+    let hBarre = hauteurLigne - 8;
+    if (etroit) {
+      yBarre = y + 21;
+      hBarre = 14;
+    }
+    const milieuBarre = yBarre + hBarre / 2;
+
+    // classe de la barre selon le type et le sens (la couleur n'est jamais seule : voir aussi le texte)
+    let classe = "cascade-extremite";
+    if (!extremite) {
+      classe = "cascade-allonge";
+      if (ligne.sens === "raccourcit") {
+        classe = "cascade-raccourcit";
+      }
+    }
+    const barre = creerSvg("rect", { x: x1, y: yBarre, width: largeurBarre, height: hBarre, rx: 2, class: classe });
+    const infobulle = creerSvg("title");
+    infobulle.textContent = ligne.libelle + " : " + fr(ligne.valeur, 1) + " cycles";
+    barre.appendChild(infobulle);
+    svg.appendChild(barre);
+
+    // marque de coupure sur une barre d'extrémité quand l'axe ne part pas de zéro : deux traits obliques blancs
+    if (extremite && cascade.axeCoupe) {
+      for (let k = 0; k < 2; k++) {
+        const xc = x1 + 6 + k * 5;
+        svg.appendChild(creerSvg("line", { x1: xc + 3, y1: yBarre - 1, x2: xc - 3, y2: yBarre + hBarre + 1, class: "cascade-coupure" }));
+      }
+    }
+
+    const texte = texteDeLigne(ligne);
+    const nom = nomDeLigne(ligne);
+    if (etroit) {
+      // écran étroit : « nom : valeur » au-dessus de la barre, aligné à gauche, sur toute la largeur
+      const entete = creerSvg("text", { x: 4, y: y + 15, "text-anchor": "start", class: "nom-barre" });
+      entete.textContent = nom + " : " + texte;
+      svg.appendChild(entete);
+    } else {
+      const texteNom = creerSvg("text", { x: margeG - 8, y: milieuBarre + 4, "text-anchor": "end", class: "nom-barre" });
+      texteNom.textContent = nom;
+      svg.appendChild(texteNom);
+      // valeur : dans la barre (en blanc) seulement si elle y tient ; sinon à côté de la barre, à droite ou à gauche
+      const largeurTexte = texte.length * 7.2 + 8;
+      let xTexte = x2 + 6;
+      let ancre = "start";
+      let classeTexte = "valeur-barre";
+      if (extremite && largeurBarre >= largeurTexte + 24) {
+        xTexte = x2 - 6;
+        ancre = "end";
+        classeTexte = "valeur-barre valeur-interieure";
+      } else if (xTexte + largeurTexte > largeur - 2) {
+        xTexte = x1 - 6;
+        ancre = "end";
+      }
+      const valeurTexte = creerSvg("text", { x: xTexte, y: milieuBarre + 4, "text-anchor": ancre, class: classeTexte });
+      valeurTexte.textContent = texte;
+      svg.appendChild(valeurTexte);
+    }
+
+    // filet entre la fin de cette barre et le début de la suivante
+    if (i < nbLignes - 2) {
+      const xFin = echelleLineaire(ligne.fin, minimum, maximum, xMin, xMax);
+      svg.appendChild(creerSvg("line", { x1: xFin, y1: yBarre + hBarre, x2: xFin, y2: y + hauteurLigne + (yBarre - y), class: "cascade-filet" }));
+    }
+  }
+  return svg;
+}
+
+/**
+ * Dessine la bande « quels cycles récents pèsent » : une petite barre verticale par cycle de la fenêtre du réseau
+ * (vers le haut : le cycle allonge la RUL prédite ; vers le bas : il la raccourcit).
+ * @param {Object} options
+ *   - titre {string}, description {string} : le titre et la description accessibles ;
+ *   - largeur {number} : largeur disponible en pixels ;
+ *   - cycles {Array<number>} : le numéro de cycle de chaque pas de la fenêtre ;
+ *   - valeurs {Array<number>} : la contribution de chaque pas, en cycles.
+ * @returns {SVGElement} Le dessin.
+ */
+export function dessinerBandeFenetre(options) {
+  compteurSvg = compteurSvg + 1;
+  const identifiant = "bande-" + compteurSvg;
+  const largeur = Math.max(options.largeur, 260);
+  const hauteur = 120;
+  const margeG = 40;
+  const margeD = 8;
+  const haut = 8;
+  const bas = 30;
+  const zoneH = hauteur - haut - bas;
+  let maximum = 0.001;
+  for (let i = 0; i < options.valeurs.length; i++) {
+    maximum = Math.max(maximum, Math.abs(options.valeurs[i]));
+  }
+  const yZero = haut + zoneH / 2;
+  const pas = (largeur - margeG - margeD) / options.valeurs.length;
+  const svg = creerSvg("svg", { width: largeur, height: hauteur, viewBox: "0 0 " + largeur + " " + hauteur, role: "img", class: "graphique" });
+  svg.setAttribute("aria-labelledby", identifiant + "-titre " + identifiant + "-desc");
+  const titre = creerSvg("title", { id: identifiant + "-titre" });
+  titre.textContent = options.titre;
+  const description = creerSvg("desc", { id: identifiant + "-desc" });
+  description.textContent = options.description;
+  ajouter(svg, [titre, description]);
+  svg.appendChild(creerSvg("line", { x1: margeG, y1: yZero, x2: largeur - margeD, y2: yZero, class: "axe" }));
+  const haute = creerSvg("text", { x: margeG - 6, y: haut + 10, "text-anchor": "end", class: "graduation" });
+  haute.textContent = "+" + fr(maximum, 1);
+  svg.appendChild(haute);
+  const basse = creerSvg("text", { x: margeG - 6, y: haut + zoneH, "text-anchor": "end", class: "graduation" });
+  basse.textContent = "−" + fr(maximum, 1);
+  svg.appendChild(basse);
+  for (let i = 0; i < options.valeurs.length; i++) {
+    const valeur = options.valeurs[i];
+    const hauteurBarre = (Math.abs(valeur) / maximum) * (zoneH / 2);
+    let y = yZero;
+    let classe = "cascade-allonge";
+    if (valeur >= 0) {
+      y = yZero - hauteurBarre;
+    } else {
+      classe = "cascade-raccourcit";
+    }
+    const barre = creerSvg("rect", { x: margeG + i * pas + 1, y: y, width: Math.max(pas - 2, 1), height: Math.max(hauteurBarre, 1), class: classe });
+    const infobulle = creerSvg("title");
+    infobulle.textContent = "Cycle " + options.cycles[i] + " : " + frSigne(valeur, 2) + " cycles";
+    barre.appendChild(infobulle);
+    svg.appendChild(barre);
+  }
+  // numéros de cycle : le premier, le milieu et le dernier de la fenêtre
+  const reperes = [0, Math.floor((options.valeurs.length - 1) / 2), options.valeurs.length - 1];
+  for (let i = 0; i < reperes.length; i++) {
+    const etiquette = creerSvg("text", { x: margeG + reperes[i] * pas + pas / 2, y: hauteur - 10, "text-anchor": "middle", class: "graduation" });
+    etiquette.textContent = String(options.cycles[reperes[i]]);
+    svg.appendChild(etiquette);
+  }
+  const titreAxe = creerSvg("text", { x: margeG + (largeur - margeG - margeD) / 2, y: hauteur - 1, "text-anchor": "middle", class: "titre-axe" });
+  titreAxe.textContent = "Cycle";
+  svg.appendChild(titreAxe);
+  return svg;
+}
+
+/**
+ * Dessine des barres horizontales SIGNÉES (vers la droite : positif ; vers la gauche : négatif) autour d'une ligne du zéro.
+ * @param {Object} options
+ *   - titre {string}, description {string} : le titre et la description accessibles ;
+ *   - largeur {number} : largeur disponible en pixels ;
+ *   - barres {Array} : {nom, valeur, texte} (le texte est écrit au bout de la barre).
+ * @returns {SVGElement} Le dessin.
+ */
+export function dessinerBarresSignees(options) {
+  compteurSvg = compteurSvg + 1;
+  const identifiant = "signees-" + compteurSvg;
+  const largeur = Math.max(options.largeur, 280);
+  const etroit = largeur < 520;
+  let hauteurLigne = 26;
+  if (etroit) {
+    hauteurLigne = 40; // « nom : valeur » au-dessus de chaque barre
+  }
+  const hauteur = options.barres.length * hauteurLigne + 8;
+  let margeG = Math.min(Math.max(largeur * 0.25, 110), 170);
+  if (etroit) {
+    margeG = 8;
+  }
+  let maximum = 0.001;
+  for (let i = 0; i < options.barres.length; i++) {
+    maximum = Math.max(maximum, Math.abs(options.barres[i].valeur));
+  }
+  // de la place pour écrire le texte de chaque barre (écran large) : l'axe est un peu plus large que le plus grand écart
+  const demiLargeur = (largeur - margeG - 8) / 2;
+  const x0 = margeG + demiLargeur;
+  let echelle = (demiLargeur * 0.62) / maximum;
+  if (etroit) {
+    echelle = (demiLargeur * 0.95) / maximum; // le texte est au-dessus : les barres peuvent occuper toute la demi-largeur
+  }
+  const svg = creerSvg("svg", { width: largeur, height: hauteur, viewBox: "0 0 " + largeur + " " + hauteur, role: "img", class: "graphique" });
+  svg.setAttribute("aria-labelledby", identifiant + "-titre " + identifiant + "-desc");
+  const titre = creerSvg("title", { id: identifiant + "-titre" });
+  titre.textContent = options.titre;
+  const description = creerSvg("desc", { id: identifiant + "-desc" });
+  description.textContent = options.description;
+  ajouter(svg, [titre, description]);
+  svg.appendChild(creerSvg("line", { x1: x0, y1: 2, x2: x0, y2: hauteur - 2, class: "axe" }));
+  for (let i = 0; i < options.barres.length; i++) {
+    const barre = options.barres[i];
+    const y = 4 + i * hauteurLigne;
+    const longueur = Math.abs(barre.valeur) * echelle;
+    let classe = "cascade-allonge";
+    let x = x0;
+    if (barre.valeur < 0) {
+      classe = "cascade-raccourcit";
+      x = x0 - longueur;
+    }
+    let yBarre = y + 3;
+    let hBarre = hauteurLigne - 8;
+    if (etroit) {
+      yBarre = y + 21;
+      hBarre = 14;
+    }
+    svg.appendChild(creerSvg("rect", { x: x, y: yBarre, width: Math.max(longueur, 1.5), height: hBarre, rx: 2, class: classe }));
+    if (etroit) {
+      const entete = creerSvg("text", { x: 4, y: y + 15, "text-anchor": "start", class: "nom-barre" });
+      entete.textContent = barre.nom + " : " + barre.texte;
+      svg.appendChild(entete);
+      continue;
+    }
+    const nom = creerSvg("text", { x: margeG - 8, y: y + 16, "text-anchor": "end", class: "nom-barre" });
+    nom.textContent = barre.nom;
+    svg.appendChild(nom);
+    let xTexte = x0 + longueur + 6;
+    let ancre = "start";
+    if (barre.valeur < 0) {
+      xTexte = x0 - longueur - 6;
+      ancre = "end";
+    }
+    const valeur = creerSvg("text", { x: xTexte, y: y + 16, "text-anchor": ancre, class: "valeur-barre" });
+    valeur.textContent = barre.texte;
+    svg.appendChild(valeur);
+  }
+  return svg;
 }

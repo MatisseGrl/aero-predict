@@ -7,6 +7,8 @@ export const ADRESSES = {
   modeles: "/modeles",
   predire: "/predire",
   predireFichier: "/predire/fichier",
+  expliquer: "/expliquer",
+  importance: "/explicabilite/importance/{sous_jeu}",
   listeMoteurs: "/moteurs-test/{sous_jeu}",
   moteurTest: "/moteurs-test/{sous_jeu}/{numero}",
 };
@@ -161,4 +163,29 @@ export function predireFichier(fichier, sousJeu, origineConnue, seuilAlerte, sig
   formulaire.append("origine_connue", String(origineConnue));
   formulaire.append("seuil_alerte", String(seuilAlerte));
   return appeler(ADRESSES.predireFichier, { method: "POST", body: formulaire, signal: signal });
+}
+
+/**
+ * Demande l'explication d'une prédiction (POST /expliquer) : contributions des capteurs au dernier cycle reçu.
+ * @param {Object} demande Le corps JSON de /predire plus « modele » (une clé) et « nb_variables ».
+ * @param {AbortSignal} [signal] Pour annuler la requête.
+ * @returns {Promise<Object>} La réponse de /expliquer.
+ */
+export function expliquer(demande, signal) {
+  return appeler(ADRESSES.expliquer, {
+    signal: signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(demande),
+  });
+}
+
+/**
+ * Lit le classement global archivé des variables d'un sous-jeu (GET /explicabilite/importance/{sous_jeu}).
+ * @param {string} sousJeu "FD001" à "FD004".
+ * @param {AbortSignal} [signal] Pour annuler la requête.
+ * @returns {Promise<Object>} La réponse de la route d'importance.
+ */
+export function lireImportance(sousJeu, signal) {
+  return appeler(remplir(ADRESSES.importance, { sous_jeu: sousJeu }), { signal: signal });
 }

@@ -1,7 +1,7 @@
 // Script de test Node des fonctions pures de api/interface/js/pur.js (lancé par tests/test_interface_js.py).
 // Aucun paquet npm : seulement le module « node:assert » fourni avec Node.
 import assert from "node:assert/strict";
-import { construireDemande, decouperFichier, trierParCycle, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER } from "./pur.mjs";
+import { construireDemande, decouperFichier, trierParCycle, empreinteTexte, calculerCascade, echelleLineaire, sensEcrit, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER } from "./pur.mjs";
 
 // ---- construireDemande : jamais de ligne future dans le préfixe ----
 const lignesTest = [[1, 1, 0.1], [1, 2, 0.2], [1, 3, 0.3], [1, 4, 0.4], [1, 5, 0.5]];
@@ -60,5 +60,53 @@ assert.equal(classerAlerte(false, 30, 30), ALERTE_MANQUEE);
 assert.equal(classerAlerte(true, 30.01, 30), FAUSSE_ALERTE);
 assert.equal(enAlerte(30, 30), true);
 assert.equal(enAlerte(30.01, 30), false);
+
+// ---- cascade d'explication : départ, barres chaînées, arrivée ----
+const cascade = calculerCascade({
+  reference: 100,
+  contributions: [{ capteur: "sensor_11", libelle: "a", contribution: -30 }, { capteur: "sensor_4", libelle: "b", contribution: -12 }, { capteur: "time_cycles", libelle: "c", contribution: 5 }],
+  autres: 2,
+  prediction: 65,
+});
+assert.equal(cascade.lignes.length, 6); // référence + 3 capteurs + autres + prédiction
+assert.equal(cascade.lignes[0].type, "reference");
+assert.equal(cascade.lignes[0].fin, 100);
+assert.equal(cascade.lignes[1].debut, 100);
+assert.equal(cascade.lignes[1].fin, 70);
+assert.equal(cascade.lignes[2].debut, 70); // chaque barre commence où la précédente finit
+assert.equal(cascade.lignes[2].fin, 58);
+assert.equal(cascade.lignes[3].fin, 63);
+assert.equal(cascade.lignes[4].type, "autres");
+assert.equal(cascade.lignes[4].fin, 65);
+assert.equal(cascade.lignes[5].type, "prediction");
+assert.equal(cascade.lignes[5].fin, 65);
+assert.equal(cascade.cumulFinal, 65);
+assert.equal(cascade.ecart, 0); // référence + somme = prédiction : la cascade retombe exactement
+assert.equal(cascade.minimum, 0);
+assert.equal(cascade.maximum, 100);
+assert.equal(cascade.lignes[1].sens, "raccourcit");
+assert.equal(cascade.lignes[3].sens, "allonge");
+assert.equal(sensEcrit(0), "sans effet");
+// l'axe ne part pas de zéro : il entoure le chemin parcouru (58 à 100) avec une marge
+assert.ok(cascade.axeMin > 40 && cascade.axeMin < 58);
+assert.ok(cascade.axeMax > 100 && cascade.axeMax < 110);
+assert.equal(cascade.axeCoupe, true); // l'axe ne part pas de 0 : les barres d'extrémité sont coupées
+// axe qui inclut zéro : pas de coupure à signaler (cas d'une fin de vie, prédiction proche de 0)
+const finDeVie = calculerCascade({ reference: 124.8, contributions: [{ capteur: "a", libelle: "a", contribution: -124 }], autres: 0, prediction: 0.8 });
+assert.equal(finDeVie.axeCoupe, false);
+assert.ok(finDeVie.axeMin <= 0);
+// un écart de contrôle non nul est restitué (ici +1 cycle)
+assert.equal(calculerCascade({ reference: 10, contributions: [], autres: 0, prediction: 9 }).ecart, 1);
+// contributions négatives qui descendent sous zéro : le minimum le suit
+assert.equal(calculerCascade({ reference: 10, contributions: [{ capteur: "x", libelle: "x", contribution: -15 }], autres: 0, prediction: -5 }).minimum, -5);
+// échelle linéaire
+assert.equal(echelleLineaire(50, 0, 100, 0, 200), 100);
+assert.equal(echelleLineaire(0, -50, 50, 10, 110), 60);
+assert.equal(echelleLineaire(5, 5, 5, 7, 9), 7);
+
+// ---- empreinte de contenu : deux fichiers de même taille mais de contenu différent ----
+assert.equal(empreinteTexte("1 1 0.1\n1 2 0.2"), empreinteTexte("1 1 0.1\n1 2 0.2"));
+assert.notEqual(empreinteTexte("1 1 0.1\n1 2 0.2"), empreinteTexte("1 1 0.1\n1 2 0.3"));
+assert.notEqual(empreinteTexte("ab"), empreinteTexte("ba"));
 
 console.log("ok");
