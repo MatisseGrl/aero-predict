@@ -13,7 +13,8 @@ du capteur saccage, tableau des predictions (identiques) et une phrase de conclu
 
 Chaque carte de modele affiche aussi la prediction avec son intervalle ("113,7 cycles, entre 98 et 129") et d'ou il
 vient, avec la couverture MESUREE sur le test (docs/resultats/intervalles/ ; src/intervalle.py) : un intervalle
-calibre en validation croisee pour les arbres, la simple dispersion des 5 reseaux (non calibree) pour le LSTM. Une
+calibre en validation croisee, pour les arbres comme pour l'ensemble de 5 LSTM (calibre sur ses predictions hors pli) ;
+l'enveloppe des 5 reseaux, non calibree, ne reste qu'en repli si la calibration du LSTM manque. Une
 bande translucide trace l'intervalle du premier modele coche qui en a un.
 
 La lecture automatique est un "fragment" Streamlit (`st.fragment(run_every=...)`), relance a intervalle regulier
@@ -379,7 +380,7 @@ def texte_source_intervalle(calibration, modele, nature):
     modele : str
         La cle du modele.
     nature : str
-        "calibre" (arbres) ou "dispersion" (enveloppe des reseaux de l'ensemble).
+        "calibre" (arbres et ensemble de 5 LSTM) ou "dispersion" (repli : enveloppe des reseaux, non calibree).
 
     Returns
     -------
@@ -387,11 +388,8 @@ def texte_source_intervalle(calibration, modele, nature):
         Par exemple "intervalle à 90 % calibré en validation ; couverture mesurée sur le test : 87 %".
     """
     if nature == "dispersion":
-        # l'enveloppe se calcule sans fichier : l'ecran dit toujours qu'elle n'est pas calibree
-        if calibration is None or "lstm" not in calibration:
-            return "dispersion des 5 réseaux, non calibrée"
-        couverture = calibration["lstm"]["couverture_test"]
-        return f"dispersion des 5 réseaux, non calibrée ; couverture mesurée : {commun.fr(100 * couverture, 0)} %"
+        # repli : l'enveloppe se calcule sans calibration, l'ecran dit qu'elle n'est pas calibree et ne cite aucune couverture
+        return "dispersion des 5 réseaux, non calibrée"
     if calibration is None:
         return ""
     niveau = calibration["niveau_vise"]
@@ -750,8 +748,8 @@ def elements_statut(sous_jeu, moteur):
         elements.append(("modèles", commun.STATUT_PREENREGISTRE,
                          f"entraînés sur `data/train_{sous_jeu}.txt`, relus dans `models/` "
                          "(arbres réentraînés ici s'ils manquent : avertissement ; réseaux jamais)"))
-    elements.append(("demi-largeur et couverture de l'intervalle (arbres)", commun.STATUT_PREENREGISTRE,
-                     "mesurées sur le test, `docs/resultats/intervalles/`"))
+    elements.append(("demi-largeur et couverture de l'intervalle (arbres et LSTM)", commun.STATUT_PREENREGISTRE,
+                     "demi-largeurs calibrées en validation, couverture mesurée sur le test, `docs/resultats/intervalles/`"))
     elements.append(flux)
     if verite is not None:
         elements.append(verite)

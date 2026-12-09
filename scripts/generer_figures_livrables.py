@@ -346,7 +346,7 @@ def figure_d():
     commit_mesure = par_sous_jeu["FD001"]["commit"][:7]
 
     modeles = [("random_forest", "Random Forest"), ("xgboost_phase3", "XGBoost"), ("lightgbm", "LightGBM"),
-               ("lstm", "Enveloppe des 5 LSTM")]
+               ("lstm", "Ensemble de 5 LSTM")]
     strates = [("au_plus_plafond", "Vraie RUL ≤ 125"), ("au_dessus_plafond", "Vraie RUL > 125")]
     # deux panneaux l'un sous l'autre : la figure est prevue pour la moitie d'une diapositive
     figure, axes = plt.subplots(2, 1, figsize=(6.4, 5.3), sharex=True)
@@ -359,21 +359,12 @@ def figure_d():
             hauteurs = []
             for indice_sj, sous_jeu in enumerate(SOUS_JEUX):
                 contenu = par_sous_jeu[sous_jeu]
-                if cle_modele == "lstm":
-                    strate = contenu["lstm"]["couverture_par_strate"][cle_strate]
-                else:
-                    strate = contenu["modeles"][cle_modele]["couverture_par_strate"][cle_strate]
+                strate = contenu["modeles"][cle_modele]["couverture_par_strate"][cle_strate]
                 positions.append(indice_sj + (indice_modele - 1.5) * largeur)
                 hauteurs.append(100.0 * strate["couverture"])
-            # l'enveloppe LSTM est hachuree : elle n'a pas le meme sens qu'un intervalle d'arbres
-            if cle_modele == "lstm":
-                hachure = "//"
-                bord = "#222222"
-            else:
-                hachure = None
-                bord = "white"
-            axe.bar(positions, hauteurs, width=largeur * 0.92, color=style["couleur"], hatch=hachure,
-                    edgecolor=bord, linewidth=0.6, label=nom_modele)
+            # le LSTM a maintenant le meme intervalle calibre que les arbres : meme style de barre
+            axe.bar(positions, hauteurs, width=largeur * 0.92, color=style["couleur"],
+                    edgecolor="white", linewidth=0.6, label=nom_modele)
         axe.axhline(90, color="#222222", linestyle="--", linewidth=1.0)
         axe.set_title(titre_strate, fontsize=11, loc="left")
         axe.set_ylim(0, 105)
@@ -390,18 +381,19 @@ def figure_d():
     axes[0].text(3.5, 91.5, "90 % visé", ha="right", va="bottom", fontsize=10)
     axes[1].legend(loc="upper right", bbox_to_anchor=(1.0, 0.8), fontsize=9, frameon=False, ncol=2)
 
-    # bornes lues dans les donnees (arbres seulement : le niveau de 90 % ne vaut que pour eux), pour le titre
+    # bornes lues dans les donnees (arbres et LSTM, tous calibres a 90 %), pour le titre
     couvertures = {"au_plus_plafond": [], "au_dessus_plafond": []}
     for sous_jeu in SOUS_JEUX:
-        for cle_modele in ["random_forest", "xgboost_phase3", "lightgbm"]:
+        for cle_modele, _ in modeles:
             for cle_strate in couvertures:
                 couvertures[cle_strate].append(100.0 * par_sous_jeu[sous_jeu]["modeles"][cle_modele]["couverture_par_strate"][cle_strate]["couverture"])
-    titre = (f"Arbres : {min(couvertures['au_plus_plafond']):.0f} à {max(couvertures['au_plus_plafond']):.0f} % couverts sous 125, "
+    titre = (f"Modèles : {min(couvertures['au_plus_plafond']):.0f} à {max(couvertures['au_plus_plafond']):.0f} % couverts sous 125, "
              f"{min(couvertures['au_dessus_plafond']):.0f} à {max(couvertures['au_dessus_plafond']):.0f} % au-dessus")
     figure.suptitle(titre, fontsize=12.5, x=0.01, ha="left")
-    source = (f"Source : docs/resultats/intervalles/intervalles_FD00X.json (commit {commit_mesure}), jeu de test officiel, mesuré une fois, rien réglé d'après. "
-              "n = moteurs de chaque strate (vraie RUL ≤ 125 / > 125). Le niveau de 90 % ne vaut que pour les arbres ; "
-              "l'enveloppe des 5 LSTM ne mesure que l'effet de la graine, sans niveau visé.")
+    source = (f"Source : docs/resultats/intervalles/intervalles_FD00X.json (commit {commit_mesure}), jeu de test officiel, mesuré, aucune demi-largeur réglée d'après. "
+              "n = moteurs de chaque strate (vraie RUL ≤ 125 / > 125). Intervalles calibrés à 90 % (arbres : plis de la graine 42 ; "
+              "LSTM : prédictions hors pli de l'ensemble, graine 2000). Le remplacement de l'enveloppe du LSTM a suivi une première mesure "
+              "sur ce même test : sa couverture est moins « neuve » que celle des arbres.")
     return enregistrer(figure, "fig_d_couverture_intervalle.png", source, haut=0.94, taille_source=9)
 
 
