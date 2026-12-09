@@ -10,12 +10,13 @@ Aucun modele n'est charge, aucun artefact non versionne n'est lu. Le script est 
 executions de suite ecrivent des PNG identiques octet pour octet (graine fixe, police fournie avec matplotlib, aucune
 date ni version ecrite dans les fichiers).
 
-Les cinq figures :
+Les six figures :
     fig_a_score_nasa_references.png  RMSE et score NASA de FD001 face a deux references (la moyenne, le hasard)
     fig_b_rmse_incertitude.png       RMSE de test par sous-jeu et par modele, intervalle bootstrap a 95 %
     fig_c_robustesse_troncature.png  RMSE selon le nombre de cycles retires en debut d'historique
     fig_d_couverture_intervalle.png  couverture de l'intervalle selon la vraie RUL du moteur
     fig_e_latence_p95.png            latence p95 par modele face a l'objectif de 200 ms
+    fig_f_suivi_tardif_sans_origine.png  ecart de RMSE a moteurs constants selon les cycles retires : modele sans origine et modeles actuels
 
 La reference « au hasard » n'est pas inventee ici : elle reprend la baseline « Aleatoire uniforme » de
 src/evaluation_sous_jeu.py (fonction entrainer_baselines) : un tirage uniforme entre 0 et PLAFOND_RUL par moteur, graine
@@ -63,6 +64,7 @@ STYLES_MODELES = {
     "lstm_1_reseau": {"marqueur": "v", "couleur": "#d98b3a"},
     "cnn1d": {"marqueur": "P", "couleur": "#6b4c9a"},
     "reference_naive": {"marqueur": "x", "couleur": "#555555"},
+    "xgboost_sans_origine": {"marqueur": "*", "couleur": "#0f7b6c"},
 }
 
 
@@ -464,8 +466,92 @@ def figure_e():
     return enregistrer(figure, "fig_e_latence_p95.png", source, haut=0.95)
 
 
+# ---------------------------------------------------------------------------------------------------
+# (f) Suivi tardif, a moteurs constants : modele sans origine contre modeles actuels
+# ---------------------------------------------------------------------------------------------------
+
+def figure_f(robustesse):
+    """Trace l'ecart de RMSE a moteurs constants selon K (cycles retires) : XGBoost sans origine, XGBoost actuel, ensemble LSTM.
+
+    Ecart = RMSE du modele quand on retire K cycles, moins son propre RMSE a K = 0 sur LES MEMES moteurs (colonne
+    rmse_k0_memes_moteurs de test_resume.csv). A moteurs constants, un modele qui ne lit pas le debut de l'historique
+    donne un ecart de 0 : c'est ce que la figure verifie. Les valeurs viennent du fichier de resultats, rien n'est recalcule
+    sauf cette soustraction ; le nombre de moteurs mesures est controle contre docs/resultats/robustesse/robustesse.json.
+    """
+    lignes = lire_csv(os.path.join(DOSSIER_RESULTATS, "sans_origine", "test_resume.csv"))
+    # commit et etat du code de la mesure, lus dans le fichier d'ensemble des resultats
+    mesure = lire_json(os.path.join(DOSSIER_RESULTATS, "sans_origine", "sans_origine.json"))
+    precision_commit = mesure["commit"]
+    if mesure["modifications_locales"]:
+        precision_commit = precision_commit + " et modifications locales non commitées"
+    # (modele, famille, nom affiche, cle de style) des trois courbes
+    courbes = [
+        ("xgboost_sans_origine", "sans_origine", "XGBoost sans origine", "xgboost_sans_origine"),
+        ("xgboost_phase3", "actuel", "XGBoost actuel", "xgboost_phase3"),
+        ("lstm", "actuel", "Ensemble LSTM actuel", "lstm"),
+    ]
+    figure, axes = plt.subplots(2, 2, figsize=(6.4, 5.3), sharey=True, sharex=True)
+    plus_grand = {}  # plus grand ecart absolu par courbe, tous sous-jeux : sert au titre
+    for indice_axe, sous_jeu in enumerate(SOUS_JEUX):
+        axe = axes[indice_axe // 2][indice_axe % 2]
+        effectifs = {}
+        for modele, famille, nom, cle_style in courbes:
+            style = STYLES_MODELES[cle_style]
+            abscisses = []
+            ecarts = []
+            for ligne in lignes:
+                if ligne["sous_jeu"] == sous_jeu and ligne["modele"] == modele and ligne["famille"] == famille:
+                    k = int(ligne["k"])
+                    ecart = float(ligne["rmse"]) - float(ligne["rmse_k0_memes_moteurs"])
+                    abscisses.append(k)
+                    ecarts.append(ecart)
+                    effectifs[k] = int(ligne["n"])
+                    if abs(ecart) > plus_grand.get(nom, 0.0):
+                        plus_grand[nom] = abs(ecart)
+            # tri par K : le fichier est deja ordonne, mais le trace ne doit pas en dependre
+            ordre = np.argsort(abscisses)
+            abscisses_triees = []
+            ecarts_tries = []
+            for position in ordre:
+                abscisses_triees.append(abscisses[position])
+                ecarts_tries.append(ecarts[position])
+            # marqueur plus gros pour le modele sans origine, pour le distinguer des modeles actuels
+            taille_marqueur = 5
+            if cle_style == "xgboost_sans_origine":
+                taille_marqueur = 7
+            axe.plot(abscisses_triees, ecarts_tries, marker=style["marqueur"], color=style["couleur"],
+                     markersize=taille_marqueur, linewidth=1.6)
+        # controle : meme nombre de moteurs que le fichier de robustesse (memes moteurs pour chaque K)
+        for ligne in robustesse["resume"]:
+            if ligne["sous_jeu"] == sous_jeu and ligne["modele"] == "lstm" and ligne["scenario"].startswith("troncature_K"):
+                k_robustesse = int(ligne["scenario"].replace("troncature_K", ""))
+                assert effectifs[k_robustesse] == ligne["nb_moteurs_mesures"], "effectif different de robustesse.json"
+        axe.axhline(0, color="#222222", linewidth=0.8)
+        axe.set_title(sous_jeu + " (n = " + str(effectifs[0]) + " à " + str(effectifs[100]) + ")", fontsize=11, loc="left")
+        axe.set_xticks([0, 10, 25, 50, 100])
+        axe.set_xlim(-8, 108)
+        if indice_axe >= 2:
+            axe.set_xlabel("Cycles retirés au début (K)", fontsize=11)
+        if indice_axe % 2 == 0:
+            axe.set_ylabel("Écart (cycles)", fontsize=11)
+    poignees = []
+    for modele, famille, nom, cle_style in courbes:
+        style = STYLES_MODELES[cle_style]
+        poignees.append(plt.Line2D([], [], color=style["couleur"], marker=style["marqueur"], linewidth=1.6, label=nom))
+    figure.legend(handles=poignees, loc="upper center", ncol=3, fontsize=9, frameon=False, bbox_to_anchor=(0.5, 0.875),
+                  columnspacing=1.0, handlelength=1.6)
+    titre = ("Écart de RMSE à moteurs constants quand le suivi commence en retard :\n"
+             + "au plus " + f"{plus_grand['XGBoost sans origine']:.2f}".replace(".", ",") + " sans origine, jusqu'à "
+             + f"{plus_grand['Ensemble LSTM actuel']:.1f}".replace(".", ",") + " pour l'ensemble LSTM")
+    figure.suptitle(titre, fontsize=11.5, x=0.01, ha="left")
+    source = ("Source : docs/resultats/sans_origine/test_resume.csv (commit " + precision_commit + "), jeu de test officiel, mesuré une fois, rien choisi d'après. "
+              "Écart = RMSE après retrait de K cycles moins le RMSE du même modèle à K = 0 sur les mêmes moteurs ; "
+              "n = moteurs encore mesurés (au moins 30 cycles restants).")
+    return enregistrer(figure, "fig_f_suivi_tardif_sans_origine.png", source, haut=0.90, taille_source=9)
+
+
 def principal():
-    """Point d'entree : trace les cinq figures et affiche les fichiers ecrits."""
+    """Point d'entree : trace les six figures et affiche les fichiers ecrits."""
     preparer_style()
     incertitude = lire_json(os.path.join(DOSSIER_RESULTATS, "incertitude", "incertitude.json"))
     robustesse = lire_json(os.path.join(DOSSIER_RESULTATS, "robustesse", "robustesse.json"))
@@ -475,6 +561,7 @@ def principal():
     chemins.append(figure_c(robustesse))
     chemins.append(figure_d())
     chemins.append(figure_e())
+    chemins.append(figure_f(robustesse))
     for chemin in chemins:
         print("écrit :", os.path.relpath(chemin, RACINE_DEPOT))
     return 0

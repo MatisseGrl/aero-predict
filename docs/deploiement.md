@@ -1,10 +1,12 @@
 # Déploiement de l'API Aero Predict
 
 Ce document explique comment lancer le produit en une commande, puis comment le mettre en ligne sur un Space
-Hugging Face (Docker). **Rien n'est publié à ce jour : aucun compte n'est connecté sur la machine de travail, et
-l'image n'a pas été construite localement (le moteur Docker n'y tournait pas).** Sa première construction se fera
-dans le job « image » de `.github/workflows/tests.yml`, à la prochaine pull request ou au prochain push sur `main`
-(le workflow ne se déclenche pas sur un push de branche sans pull request).
+Hugging Face (Docker). **Rien n'est en ligne à la date de rédaction (2026-12-09).** La création du Space sur le compte
+de Benjamin a été refusée le 2026-12-09 : les Spaces Docker demandent un abonnement PRO ([STATUS](STATUS.md), entrée du
+2026-12-09). L'hébergeur reste à décider. L'image n'a jamais été construite sur la machine de l'équipe (le moteur Docker
+n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github/workflows/tests.yml`, vert aux runs
+48198673518 (commit 3623b40) et 48201405097 (commit 10ea5fc) : `scripts/verifier_api.py` l'interroge dans les trois modes.
+`docker compose up` n'a jamais été lancé.
 
 ## Ce que contient l'image
 
@@ -12,7 +14,7 @@ dans le job « image » de `.github/workflows/tests.yml`, à la prochaine pull r
 |---|---|---|
 | Code (`api/`, `src/`, `app/`), données C-MAPSS (`data/`), chiffres de test (`docs/resultats/`) | oui | |
 | Poids des réseaux (`models/04h/*.pt`, versionnés) | oui | mode « origine connue » : LSTM (ensemble de 5) et CNN 1D |
-| Modèles sans origine (`models/sans_origine/*.joblib`, 1,5 Mo, à versionner) | oui | mode « sans origine » : XGBoost et LightGBM. **À commiter dans le même commit que ce lot** : ils ne sont pas encore suivis par git, et sans eux le job « image » échoue (`/sante` « degrade », 503) |
+| Modèles sans origine (`models/sans_origine/*.joblib`, 8 fichiers, 1,5 Mo, versionnés depuis le commit 3623b40) | oui | mode « sans origine » : XGBoost et LightGBM. Sans eux, le job « image » échouerait (`/sante` « degrade », 503) |
 | Modèles à arbres « origine connue » (`models/*.joblib`, 231 Mo, non versionnés) | **non** | Random Forest, XGBoost, LightGBM et référence naïve de ce mode sont absents |
 | `sorties/` (prédictions préparées, journal) | non (le journal est recréé vide) | les pages de l'interface qui lisent `sorties/` disent ce qui manque |
 
@@ -35,7 +37,8 @@ Le script sort avec le code 1 si une réponse n'est pas un 200 ou si une RUL n'e
 
 ## Mettre l'API en ligne sur Hugging Face Spaces
 
-Ce que l'équipe doit décider avant (aucun de ces choix n'est fait) :
+Ce que l'équipe doit décider avant (l'hébergeur n'est pas décidé ; la création du Space sur le compte de Benjamin a été
+refusée le 2026-12-09, voir l'en-tête) :
 
 1. **le compte** qui héberge le Space (personnel d'un membre, ou une organisation créée pour le projet) ;
 2. **le nom du Space** (il fait partie de l'adresse : `https://<compte>-<nom>.hf.space`) ;
@@ -43,18 +46,18 @@ Ce que l'équipe doit décider avant (aucun de ces choix n'est fait) :
    voir les limites) ; un Space privé n'est accessible qu'avec un jeton, ce qui complique la démonstration ;
 4. **la licence** de la fiche (le dépôt n'a pas de fichier LICENSE : `deploiement/huggingface/README.md` met `license: other`).
 
-Étapes, à faire par un membre de l'équipe connecté à son compte (ni compte ni publication n'ont été créés ici).
+Étapes, à faire par un membre de l'équipe connecté à son compte, une fois l'hébergeur décidé (aucune n'a abouti : la création a été refusée).
 On ne pousse **pas** le dépôt entier : Hugging Face refuse en `git push` ordinaire les fichiers binaires hors LFS/Xet
-(le dépôt contient 28 PNG et PDF inutiles à l'API). On prépare un dossier propre avec seulement les fichiers utiles, puis
+(41 fichiers PNG ou PDF sont suivis par git au commit 10ea5fc, inutiles à l'API ; le nombre augmente). On prépare un dossier propre avec seulement les fichiers utiles, puis
 on l'envoie avec la commande `hf upload`, qui transfère les binaires par Xet.
 
-1. Créer le Space : <https://huggingface.co/new-space>, SDK **Docker**, matériel « CPU basic » (gratuit).
+1. Créer le Space : <https://huggingface.co/new-space>, SDK **Docker**. Le refus du 2026-12-09 indique qu'un abonnement PRO est requis ; le matériel et son coût ne sont pas vérifiés.
 2. S'authentifier avec un jeton d'accès **en écriture** (Réglages du compte Hugging Face, « Access Tokens ») :
    ```bash
    pip install -U "huggingface_hub[hf_xet]"
    hf auth login        # coller le jeton d'écriture
    ```
-3. Préparer le dossier à envoyer, depuis la racine du dépôt du projet (une fois le lot commité) :
+3. Préparer le dossier à envoyer, depuis la racine du dépôt du projet :
    ```bash
    mkdir ../space_envoi
    cp Dockerfile .dockerignore requirements-lock.txt ../space_envoi/
@@ -66,7 +69,7 @@ on l'envoie avec la commande `hf upload`, qui transfère les binaires par Xet.
    cp -R models/04h models/sans_origine ../space_envoi/models/
    ```
    `data/train_FD004.txt` pèse 10 350 705 octets (9,87 Mio), soit juste sous 10 Mio ; `hf upload` envoie les gros
-   fichiers par Xet, ce qui évite la question de la limite (non testé ici, aucun compte).
+   fichiers par Xet, ce qui évite la question de la limite (non testé : aucun Space n'a pu être créé).
 4. Envoyer : `hf upload <compte>/<nom> ../space_envoi . --repo-type space` ; la construction démarre (plusieurs
    minutes, PyTorch est le gros paquet).
 5. Vérifier : `https://<compte>-<nom>.hf.space/sante` doit rendre `"statut": "ok"` avec les modèles listés, `/docs` la
@@ -83,7 +86,7 @@ plus (limite constatée sur Hugging Face, absente de la page de référence offi
 ## Limites connues
 
 - Pas d'authentification, pas de limitation de débit, pas de CORS configuré : à traiter avant d'ouvrir l'API à un public.
-- Un Space gratuit s'endort après une période d'inactivité (premier appel lent au réveil) ; le disque n'est pas
+- Un Space gratuit (si l'hébergeur en offre un) s'endort après une période d'inactivité (premier appel lent au réveil) ; le disque n'est pas
   persistant : le journal du serveur (`sorties/journal/`) est perdu à chaque redémarrage.
 - Le commit affiché par `/sante` vient de l'argument de construction `COMMIT` (ou de la variable `AERO_PREDICT_COMMIT`) :
   sans lui, `/sante` annonce « inconnu ».
