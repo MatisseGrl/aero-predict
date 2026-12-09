@@ -1,66 +1,67 @@
 {
   "origine": {
-    "commit": "3b41d925cbffff33465ffa21247860f15faae621",
+    "commit": "50cece8ca4d6cfb4ec15be8ae1fc73ce370bfb79",
     "arbre_propre": true,
-    "date": "2026-12-09T01:48:05",
+    "statut_git": [],
+    "date": "2026-12-09T05:28:54",
     "plateforme": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
     "python": "3.13.9",
     "nb_coeurs": 15,
-    "charge_1_min": 6.33
+    "charge_1_min": 6.78
   },
   "etapes": {
     "copie": {
       "titre": "Copie du dépôt",
-      "duree_s": 0.7,
-      "nb_fichiers_copies": 365,
+      "duree_s": 0.74,
+      "nb_fichiers_copies": 379,
       "dossiers_non_versionnes": {
         "models": "copie",
         "sorties": "copie"
       }
     },
     "tests_base": {
-      "total": 429,
-      "passes": 429,
+      "total": 495,
+      "passes": 494,
       "echoues": 0,
       "sautes": 0,
-      "xfail": 0,
+      "xfail": 1,
       "echecs": [],
       "sautes_liste": [],
       "code": 0,
       "delai_depasse": false,
-      "duree_s": 232.75,
-      "commande": "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/bin/python -m pytest -q -p no:cacheprovider --junitxml /var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/junit_base.xml tests",
+      "duree_s": 231.07,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_base.xml tests",
       "fin_sortie": [
         "tests/test_page_estimer.py::test_avec_une_api_distante_le_calcul_passe_par_l_api",
-        "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/lib/python3.13/site-packages/httpx/_client.py:1144: StarletteDeprecationWarning: You should not use the 'timeout' argument with the TestClient. See https://github.com/Kludex/starlette/issues/1108 for more informati...",
+        "<environnement Python>/lib/python3.13/site-packages/httpx/_client.py:1144: StarletteDeprecationWarning: You should not use the 'timeout' argument with the TestClient. See https://github.com/Kludex/starlette/issues/1108 for more informati...",
         "return self.request(",
         "tests/test_pannes.py::test_poids_tenseur_ou_type_de_modele_inconnu",
-        "/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/src/deep_learning.py:1806: UserWarning: Using a non-tuple sequence for multidimensional indexing is deprecated and will be changed in pytorch 2.9; use x[tuple(seq)] instead of x[seq]. In pytorch 2.9 this will ...",
+        "<copie temporaire du dépôt>/src/deep_learning.py:1806: UserWarning: Using a non-tuple sequence for multidimensional indexing is deprecated and will be changed in pytorch 2.9; use x[tuple(seq)] instead of x[seq]. In pytorch 2.9 this will ...",
         "modele = creer_modele(contenu[\"type_modele\"], contenu[\"n_entrees\"], graine=0,",
         "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
-        "429 passed, 4 warnings in 230.55s (0:03:50)"
+        "494 passed, 1 xfailed, 4 warnings in 228.85s (0:03:48)"
       ],
       "titre": "Suite de tests, copie intacte (référence)"
     },
     "remplacement": {
       "titre": "Remplacement dans la copie (modification minimale)",
-      "duree_s": 0.0
+      "duree_s": 0.01
     },
     "entrainement_arbres_fd001": {
-      "commande": "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/bin/python scripts/generer_predictions_arbres.py --sous-jeux FD001",
+      "commande": "python scripts/generer_predictions_arbres.py --sous-jeux FD001",
       "code": 1,
       "delai_depasse": false,
-      "duree_s": 80.16,
+      "duree_s": 67.24,
       "fin_sortie": [
         "Test base (100 moteurs) : RMSE brute 20.45, plafonnee 19.31, NASA 902.7, surestimes > 20 : 11, alertes manquees : 7 | entrainement final 0.5 s",
         "Traceback (most recent call last):",
-        "File \"/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/scripts/generer_predictions_arbres.py\", line 1439, in <module>",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1439, in <module>",
         "main()",
         "~~~~^^",
-        "File \"/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/scripts/generer_predictions_arbres.py\", line 1424, in main",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1424, in main",
         "choix, resume = generer_predictions(arguments.sous_jeux)",
         "~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^",
-        "File \"/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/scripts/generer_predictions_arbres.py\", line 1198, in generer_predictions",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1198, in generer_predictions",
         "metriques_test, test_dernier, durees_finales = evaluer_version_finale(",
         "~~~~~~~~~~~~~~~~~~~~~~^",
         "contexte, cle_modele, jeu, config, ecrire_contrat, resultats_cv[jeu], durees_preparation[jeu],",
@@ -69,11 +70,11 @@
         "^^^^^^^^^^^^^^^",
         ")",
         "^",
-        "File \"/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/scripts/generer_predictions_arbres.py\", line 886, in evaluer_version_finale",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 886, in evaluer_version_finale",
         "controle_reproduction = controler_reproduction(",
         "cle_modele, jeu, metriques_test, attendus=attendus, references_plateforme=references_plateforme,",
         ")",
-        "File \"/private/var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/scripts/generer_predictions_arbres.py\", line 398, in controler_reproduction",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 398, in controler_reproduction",
         "assert round(rmse_obtenu, 2) == attendu[\"rmse\"], (",
         "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
         "AssertionError: FD001/xgboost_phase3/base : RMSE test 20.4492 au lieu de 19.7"
@@ -89,15 +90,15 @@
     },
     "inference_directe": {
       "code": 0,
-      "duree_s": 4.15,
+      "duree_s": 3.7,
       "delai_depasse": false,
       "fin_sortie": [
-        "SONDE_JSON:{\"chargement\": {\"ok\": true, \"duree_s\": 0.67, \"messages\": [\"XGBoost : configuration modifi\\u00e9e depuis l'entra\\u00eenement, entra\\u00een\\u00e9 sur train_FD001 en 0.4 s et sauvegard\\u00e9 (models/FD001__xgboost_phase3.joblib).\"], \"indisponibles\": {}, \"classe_estimateur\": \"lightgbm.sklearn..."
+        "SONDE_JSON:{\"chargement\": {\"ok\": true, \"duree_s\": 0.65, \"messages\": [\"XGBoost : configuration modifi\\u00e9e depuis l'entra\\u00eenement, entra\\u00een\\u00e9 sur train_FD001 en 0.4 s et sauvegard\\u00e9 (models/FD001__xgboost_phase3.joblib).\"], \"indisponibles\": {}, \"classe_estimateur\": \"lightgbm.sklearn..."
       ],
       "sonde": {
         "chargement": {
           "ok": true,
-          "duree_s": 0.67,
+          "duree_s": 0.65,
           "messages": [
             "XGBoost : configuration modifiée depuis l'entraînement, entraîné sur train_FD001 en 0.4 s et sauvegardé (models/FD001__xgboost_phase3.joblib)."
           ],
@@ -111,7 +112,7 @@
         "direct": {
           "ok": true,
           "nb_moteurs": 100,
-          "duree_s": 1.79,
+          "duree_s": 1.57,
           "rmse": 12.7613,
           "score_nasa": 234.63,
           "nb_non_finies": 0,
@@ -173,52 +174,56 @@
       "sautes_liste": [],
       "code": 0,
       "delai_depasse": false,
-      "duree_s": 3.95,
-      "commande": "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/bin/python -m pytest -q -p no:cacheprovider --junitxml /var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/junit_page.xml tests/test_application.py::test_page_s_ouvre_sans_exception tests/test_application.py::test_un_moteur_de_fd001_se_predit",
+      "duree_s": 3.63,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_page.xml tests/test_application.py::test_page_s_ouvre_sans_exception tests/test_application.py::test_un_moteur_de_fd001_se_predit",
       "fin_sortie": [
         ".. [100%]",
-        "2 passed in 2.42s"
+        "2 passed in 2.26s"
       ],
       "titre": "Page « Tester un moteur » (AppTest)"
     },
     "rejeu_jury": {
-      "commande": "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/bin/python scripts/rejouer_pour_le_jury.py",
+      "commande": "python scripts/rejouer_pour_le_jury.py",
       "code": 1,
       "delai_depasse": false,
-      "duree_s": 7.22,
+      "duree_s": 7.87,
       "fin_sortie": [
         "==============================================================================",
-        "REJEU POUR LE JURY - FD001 - 2026-12-09 01:53",
+        "REJEU POUR LE JURY - FD001 - 2026-12-09 05:34",
         "==============================================================================",
         "[1/3] Rechargement des modèles depuis models/ ...",
-        "terminé en 0.7 s",
+        "terminé en 0.5 s",
         "[2/3] Prédiction des moteurs de test de FD001 au dernier cycle, puis RMSE et score NASA ...",
-        "100 moteurs prédits en 2.9 s",
+        "100 moteurs prédits en 2.3 s",
         "modèle RMSE publié écart score NASA publié écart verdict",
         "LSTM (5 réseaux) 11.16 11.16 -0.00 227.2 227.2 -0.0 identique au rapport",
         "XGBoost 12.76 12.73 +0.03 234.6 223.5 +11.1 ECART",
         "XGBoost : référence de cette plateforme (Darwin/arm64) 12.78 / 232.5, écart -0.0185 / +2.11 (tolérance d'arrondi 0.005 / 0.1).",
         "XGBoost : référence d'origine d'une autre machine (colonne « publié ») 12.73 / 223.5.",
-        "[3/3] Latence de 100 prédictions (préparation + modèle) ...",
+        "[3/3] Latence de 240 prédictions, une série de l'archive (préparation + modèle) ...",
         "modèle médiane p95 max archive médiane / p95 verdict (objectif 200 ms au p95)",
-        "LSTM (5 réseaux) 14.9 ms 18.0 ms 25.5 ms 13.4 / 14.2 ms (2026-12-08) objectif tenu",
-        "rapport direct / archive : médiane x1.1, p95 x1.3 ; plage du p95 archivé entre 3 séries : 14.0 à 15.4 ms (étendue 1.5 ms)",
-        "XGBoost 7.2 ms 9.1 ms 15.2 ms 6.4 / 7.1 ms (2026-12-08) objectif tenu",
-        "rapport direct / archive : médiane x1.1, p95 x1.3 ; plage du p95 archivé entre 3 séries : 6.9 à 8.0 ms (étendue 1.1 ms)",
+        "LSTM (5 réseaux) 13.1 ms 13.7 ms 14.9 ms 13.4 / 14.2 ms (2026-12-08) objectif tenu",
+        "rapport direct / archive : médiane x1.0, p95 x1.0 ; plage du p95 archivé entre 3 séries : 14.0 à 15.4 ms (étendue 1.5 ms)",
+        "cohérence (règle : p95 direct <= 1.5 x plus grand p95 des séries archivées, soit 23.1 ms ; ici x0.89) : cohérent",
+        "XGBoost 5.9 ms 6.4 ms 7.8 ms 6.4 / 7.1 ms (2026-12-08) objectif tenu",
+        "rapport direct / archive : médiane x0.9, p95 x0.9 ; plage du p95 archivé entre 3 séries : 6.9 à 8.0 ms (étendue 1.1 ms)",
+        "cohérence (règle : p95 direct <= 1.5 x plus grand p95 des séries archivées, soit 12.0 ms ; ici x0.80) : cohérent",
+        "charge de la machine (os.getloadavg, 1 / 5 / 15 min) : 27.97 / 13.49 / 9.41 pour 15 coeurs logiques",
+        "COHÉRENCE DIRECT / ARCHIVE : cohérent",
         "==============================================================================",
-        "1 ligne(s) en ECART. Durée totale (imports compris) : 6.8 s",
+        "1 ligne(s) en ECART. Durée totale (imports compris) : 7.5 s",
         "=============================================================================="
       ],
       "fichiers_reecrits": [],
-      "sortie_complete_lignes": 27,
+      "sortie_complete_lignes": 31,
       "titre": "Rejeu pour le jury (FD001)"
     },
     "tests_apres": {
-      "total": 429,
-      "passes": 416,
-      "echoues": 11,
+      "total": 495,
+      "passes": 480,
+      "echoues": 12,
       "sautes": 2,
-      "xfail": 0,
+      "xfail": 1,
       "echecs": [
         {
           "test": "tests.test_anti_triche::test_cycles_futurs_sans_effet",
@@ -241,8 +246,12 @@
           "message": "AssertionError: FD004/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.192170 125.636009 0.443840 1 xgboost_phase3 30 121.985030 122.769836 0.784806 2 xgboost_phase3 31 124.517136 124.605743 0.088608 3 xgboost_phase3 115 121.248334 119.770..."
         },
         {
+          "test": "tests.test_api::test_sante_est_degrade_quand_un_modele_present_est_illisible",
+          "message": "AssertionError: assert 'degrade' == 'ok' - ok + degrade"
+        },
+        {
           "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD001]",
-          "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 4.263256e-14 True sorties/predictions/FD001__random_forest.c..."
+          "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 2.842171e-14 True sorties/predictions/FD001__random_forest.c..."
         },
         {
           "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD002]",
@@ -277,17 +286,17 @@
       ],
       "code": 1,
       "delai_depasse": false,
-      "duree_s": 159.96,
-      "commande": "/Users/assoulinebenjamin/Desktop/ECE Class Data AI ING4/Projet-PPE/aero-predict/.venv/bin/python -m pytest -q -p no:cacheprovider --junitxml /var/folders/y9/458tcbn11v3978ty4k0wjxq80000gn/T/essai_remplacement_2r4mys02/depot/junit_apres.xml tests",
+      "duree_s": 166.74,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_apres.xml tests",
       "fin_sortie": [
-        "FAILED tests/test_anti_triche.py::test_direct_egal_precalcule[FD004-xgboost_phase3]",
+        "FAILED tests/test_api.py::test_sante_est_degrade_quand_un_modele_present_est_illisible",
         "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD001]",
         "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD002]",
         "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD003]",
         "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD004]",
         "FAILED tests/test_evaluation_sous_jeu.py::test_modele_sans_reseau_s_execute",
         "FAILED tests/test_mesures.py::test_rejeu_reel_xgboost_sur_la_plateforme_courante",
-        "11 failed, 416 passed, 2 skipped, 4 warnings in 158.01s (0:02:38)"
+        "12 failed, 480 passed, 2 skipped, 1 xfailed, 4 warnings in 164.92s (0:02:44)"
       ],
       "titre": "Suite de tests, après remplacement"
     }
@@ -324,8 +333,12 @@
       "message": "AssertionError: FD004/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.192170 125.636009 0.443840 1 xgboost_phase3 30 121.985030 122.769836 0.784806 2 xgboost_phase3 31 124.517136 124.605743 0.088608 3 xgboost_phase3 115 121.248334 119.770..."
     },
     {
+      "test": "tests.test_api::test_sante_est_degrade_quand_un_modele_present_est_illisible",
+      "message": "AssertionError: assert 'degrade' == 'ok' - ok + degrade"
+    },
+    {
       "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD001]",
-      "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 4.263256e-14 True sorties/predictions/FD001__random_forest.c..."
+      "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 2.842171e-14 True sorties/predictions/FD001__random_forest.c..."
     },
     {
       "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD002]",
@@ -441,5 +454,5 @@
   },
   "depot_inchange": true,
   "statut_git_identique": true,
-  "duree_totale_s": 489.1
+  "duree_totale_s": 481.2
 }
