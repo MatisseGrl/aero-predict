@@ -755,7 +755,11 @@ def test_val_a05_la_validation_croisee_designe_le_modele_retenu():
             if gain < GAIN_MIN_CYCLES:
                 defauts.append(f"{sous_jeu} decoupage {position + 1} : gain {gain:.2f} < {GAIN_MIN_CYCLES} cycle "
                                f"face a {meilleur_arbre}")
-        resume.append(f"{sous_jeu} : gains {[round(g, 2) for g in gains]} face a {meilleur_arbre}")
+        # gains arrondis a 2 decimales, pour le message en cas d'echec
+        gains_arrondis = []
+        for gain in gains:
+            gains_arrondis.append(round(gain, 2))
+        resume.append(f"{sous_jeu} : gains {gains_arrondis} face a {meilleur_arbre}")
     assert len(defauts) == 0, f"la validation croisee ne designe pas le LSTM avec le gain exige : {defauts} ({resume})"
 
 
