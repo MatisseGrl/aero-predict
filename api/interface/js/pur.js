@@ -1,0 +1,147 @@
+// pur.js : les fonctions « pures » de la page, c'est-à-dire sans aucun accès à la page web (pas de document, pas de
+// fetch). Elles prennent des données et renvoient des données : on peut donc les tester seules avec Node
+// (tests/test_interface_js.py). Ce module n'importe rien, pour que ce test puisse le charger tel quel.
+
+// ---- Les quatre statuts d'alerte ----
+// Libellés COPIÉS MOT POUR MOT de src/donnees_demo.py (LIBELLES_STATUTS), eux-mêmes fondés sur src/alertes.py.
+export const ALERTE_MANQUEE = "ALERTE MANQUÉE";
+export const ALERTE_CORRECTE = "Alerte correcte";
+export const FAUSSE_ALERTE = "Fausse alerte";
+export const RIEN_A_SIGNALER = "Rien à signaler";
+
+/**
+ * Dit si une RUL prédite déclenche l'alerte. Règle de src/alertes.py (classer_alerte) : alerte si la RUL prédite est
+ * inférieure OU ÉGALE au seuil. La page la recalcule elle-même, pour que changer le seuil n'oblige pas à refaire
+ * les prédictions (la RUL prédite ne dépend pas du seuil).
+ * @param {number} rulPredite La RUL prédite, en cycles.
+ * @param {number} seuil Le seuil d'alerte, en cycles.
+ * @returns {boolean} Vrai si alerte.
+ */
+export function enAlerte(rulPredite, seuil) {
+  return rulPredite <= seuil;
+}
+
+/**
+ * Classe une alerte comme src/alertes.py (classer_alerte) : « proche de la panne » veut dire vraie RUL <= seuil.
+ * @param {boolean} alerte Vrai si une alerte a été émise.
+ * @param {number} rulVraie La vraie RUL à ce cycle.
+ * @param {number} seuil Le seuil d'alerte, en cycles.
+ * @returns {string} L'un des quatre libellés ci-dessus.
+ */
+export function classerAlerte(alerte, rulVraie, seuil) {
+  const procheDeLaPanne = rulVraie <= seuil;
+  if (procheDeLaPanne && alerte) {
+    return ALERTE_CORRECTE;
+  }
+  if (procheDeLaPanne && !alerte) {
+    return ALERTE_MANQUEE;
+  }
+  if (!procheDeLaPanne && alerte) {
+    return FAUSSE_ALERTE;
+  }
+  return RIEN_A_SIGNALER;
+}
+
+/**
+ * Trie des lignes de mesures par numéro de cycle croissant (tri stable : à égalité, l'ordre d'origine est gardé).
+ * Un fichier « à l'envers » est ainsi remis dans l'ordre : le rejeu n'envoie jamais un cycle futur avant un cycle passé.
+ * @param {Array<string>} lignes Les lignes de données.
+ * @param {Array<number>} numeros Le numéro de cycle de chaque ligne (même longueur).
+ * @returns {Object} {lignes, numeros, etaitTrie} : les listes triées, et vrai si l'ordre d'origine était déjà croissant.
+ */
+export function trierParCycle(lignes, numeros) {
+  const positions = [];
+  for (let i = 0; i < lignes.length; i++) {
+    positions.push(i);
+  }
+  positions.sort(function (a, b) {
+    if (numeros[a] !== numeros[b]) {
+      return numeros[a] - numeros[b];
+    }
+    return a - b;
+  });
+  const lignesTriees = [];
+  const numerosTries = [];
+  let etaitTrie = true;
+  for (let i = 0; i < positions.length; i++) {
+    lignesTriees.push(lignes[positions[i]]);
+    numerosTries.push(numeros[positions[i]]);
+    if (positions[i] !== i) {
+      etaitTrie = false;
+    }
+  }
+  return { lignes: lignesTriees, numeros: numerosTries, etaitTrie: etaitTrie };
+}
+
+/**
+ * Découpe le texte d'un fichier de mesures : en-tête éventuel, lignes de données triées par cycle, numéro de cycle de
+ * chaque ligne. La validation sérieuse est faite par l'API ; ici on prépare seulement le rejeu.
+ * @param {string} texte Le contenu du fichier (C-MAPSS à espaces ou CSV avec en-tête).
+ * @returns {Object} {entete, lignes, numeros, etaitTrie} ; « entete » vaut "" s'il n'y en a pas.
+ */
+export function decouperFichier(texte) {
+  const brutes = texte.split(/\r?\n/);
+  let entete = "";
+  let separateur = /\s+/;
+  let positionCycle = 1; // dans un fichier C-MAPSS, le cycle est la 2e colonne
+  const lignes = [];
+  const numeros = [];
+  let premiere = true;
+  for (let i = 0; i < brutes.length; i++) {
+    const propre = brutes[i].trim();
+    if (propre === "") {
+      continue;
+    }
+    if (premiere && propre.toLowerCase().indexOf("unit_number") !== -1) {
+      premiere = false;
+      entete = propre;
+      if (propre.indexOf(";") !== -1 && propre.indexOf(",") === -1) {
+        separateur = ";";
+      } else {
+        separateur = ",";
+      }
+      const noms = propre.split(separateur);
+      for (let j = 0; j < noms.length; j++) {
+        if (noms[j].trim().replace(/"/g, "").toLowerCase() === "time_cycles") {
+          positionCycle = j;
+        }
+      }
+      continue;
+    }
+    premiere = false;
+    const cases = propre.split(separateur);
+    let numero = Number(String(cases[positionCycle]).replace(/"/g, ""));
+    if (!Number.isInteger(numero)) {
+      numero = lignes.length + 1; // numéro illisible : l'API dira ce qui ne va pas, on numérote par position
+    }
+    lignes.push(propre);
+    numeros.push(numero);
+  }
+  const triees = trierParCycle(lignes, numeros);
+  return { entete: entete, lignes: triees.lignes, numeros: triees.numeros, etaitTrie: triees.etaitTrie };
+}
+
+/**
+ * Fabrique le corps de la requête POST /predire pour les n premières lignes du suivi.
+ * C'est ICI qu'on garantit que seules les lignes 1..n quittent la page : `slice(0, n)` coupe tout ce qui suit.
+ * @param {Object} p Les paramètres : {source ("test" ou "fichier"), lignes, entete, n, sousJeu, origineConnue, seuil}.
+ * @returns {Object} Le corps JSON de la requête (« mesures » pour un moteur de test, « texte » pour un fichier).
+ */
+export function construireDemande(p) {
+  const demande = {
+    sous_jeu: p.sousJeu,
+    origine_connue: p.origineConnue,
+    seuil_alerte: p.seuil,
+  };
+  const prefixe = p.lignes.slice(0, p.n);
+  if (p.source === "test") {
+    demande.mesures = prefixe;
+  } else {
+    let texte = prefixe.join("\n");
+    if (p.entete !== "") {
+      texte = p.entete + "\n" + texte;
+    }
+    demande.texte = texte;
+  }
+  return demande;
+}

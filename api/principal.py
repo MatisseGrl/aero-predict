@@ -7,7 +7,8 @@ connue ») et modeles « sans origine » (`src.sans_origine`, qui n'ont pas beso
 a voler). La page « Estimer un nouveau moteur » de l'application appelle `predire_contenu`, la fonction que les
 adresses /predire et /predire/fichier appellent aussi : un seul calcul, deux facons d'y acceder.
 
-Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, GET /moteurs-test/{sous_jeu}/{numero}.
+Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, GET /moteurs-test/{sous_jeu}, GET /moteurs-test/{sous_jeu}/{numero}.
+L'interface web de demonstration (api/interface/) est servie sous /interface, la racine y redirige.
 Chaque appel est journalise (src/journal.py : type « appel_api » pour chaque adresse, plus une ligne « prediction »
 par modele). Les modeles sont charges une seule fois puis gardes en memoire. Seuls les refus de fichier et de requete
 (ErreurFichierMesures, RequeteInvalide) et l'absence de modele (ModelesIndisponibles) sont renvoyes au client avec leur
@@ -17,6 +18,7 @@ message ; toute autre exception devient une phrase generique (500), le detail va
 import csv
 import json
 import math
+import mimetypes
 import os
 import subprocess
 import threading
@@ -25,7 +27,8 @@ from typing import Annotated, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src import inference as inf
@@ -45,6 +48,7 @@ SOUS_JEU_AUTO = "auto"  # valeur de « sous_jeu » qui demande la detection auto
 MODE_ORIGINE_CONNUE = "origine_connue"  # modeles de l'evaluation : le fichier commence au cycle 1
 MODE_SANS_ORIGINE = so.MODE  # "sans_origine" : modeles qui ne lisent que les derniers cycles
 SEUIL_ALERTE_MAX = 1000.0  # un seuil au-dela n'a pas de sens (une RUL est plafonnee a 125 a l'entrainement)
+DOSSIER_INTERFACE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "interface")  # pages web de la demonstration
 VARIABLE_ENV_COMMIT = "AERO_PREDICT_COMMIT"  # commit annonce quand .git n'est pas dans l'image de deploiement
 
 # phrase de inf.lire_fichier_mesures quand les cycles ne partent pas de 1 : seule erreur que le mode sans origine accepte
@@ -956,6 +960,14 @@ class ElementStatut(BaseModel):
     source: str
 
 
+class MoteursTest(BaseModel):
+    """Numeros des moteurs du jeu de test d'un sous-jeu."""
+
+    sous_jeu: str
+    moteurs: List[int] = Field(description="Les numéros de moteurs, triés : valeurs possibles de {numero} dans GET /moteurs-test/{sous_jeu}/{numero}.")
+    statuts: List[ElementStatut]
+
+
 class ReponsePrediction(BaseModel):
     """Reponse de POST /predire et POST /predire/fichier."""
 
@@ -984,6 +996,7 @@ class MoteurTest(BaseModel):
     nb_cycles: int
     mesures: List[List[float]] = Field(description="Une ligne par cycle, dans l'ordre de « colonnes » : directement utilisable comme « mesures » de POST /predire.")
     rul_vraie_dernier_cycle: float = Field(description="RUL vraie au dernier cycle renvoyé (fichier RUL du jeu de test), pour comparer à la prédiction.")
+    rul_vraie_par_cycle: List[float] = Field(description="RUL vraie à chacun des cycles renvoyés (une valeur par ligne de « mesures », même règle que le dernier cycle : fichier RUL + cycles restants). Sert à révéler la vérité cycle par cycle.")
     statuts: List[ElementStatut]
 
 
@@ -1071,6 +1084,9 @@ async def journaliser_appel(requete: Request, suite):
     """
     debut = time.perf_counter()
     statut = 500
+    # les fichiers de la page web (/interface/...) ne sont pas des appels de l'API : on ne les journalise pas
+    # (sinon chaque ouverture de la page ajouterait une dizaine de lignes « appel_api » au journal)
+    est_fichier_de_la_page = requete.url.path == "/interface" or requete.url.path.startswith("/interface/")
     try:
         longueur = requete.headers.get("content-length", "")
         if longueur.isdigit() and int(longueur) > TAILLE_CORPS_MAX_OCTETS:
@@ -1081,8 +1097,9 @@ async def journaliser_appel(requete: Request, suite):
         statut = reponse.status_code
         return reponse
     finally:  # aussi quand une exception passe : le statut reste 500
-        journal.enregistrer("appel_api", {"methode": requete.method, "adresse": requete.url.path, "statut": statut,
-                                          "duree_ms": round(1000.0 * (time.perf_counter() - debut), 2)})
+        if not est_fichier_de_la_page:
+            journal.enregistrer("appel_api", {"methode": requete.method, "adresse": requete.url.path, "statut": statut,
+                                              "duree_ms": round(1000.0 * (time.perf_counter() - debut), 2)})
 
 
 @app.get("/sante", tags=["État"], summary="État du service")
@@ -1228,6 +1245,26 @@ def predire_fichier(
     return estimer(contenu, sous_jeu, origine_connue, seuil_alerte)
 
 
+@app.get("/moteurs-test/{sous_jeu}", response_model=MoteursTest, tags=["Essai"],
+         summary="Numéros des moteurs de test d'un sous-jeu",
+         responses={404: {"description": "Sous-jeu inconnu."}})
+def liste_moteurs_test(sous_jeu: str):
+    """
+    Liste les numeros des moteurs du jeu de test d'un sous-jeu (de quoi remplir un menu dans l'interface web).
+
+    Declaree avant `/moteurs-test/{sous_jeu}/{numero}` : les deux adresses n'ont pas le meme nombre de segments,
+    aucune ne cache l'autre.
+    """
+    if sous_jeu not in SOUS_JEUX:
+        raise HTTPException(status_code=404, detail=f"Sous-jeu inconnu : {sous_jeu!r} (attendu : {', '.join(SOUS_JEUX)}).")
+    reponse = {}
+    reponse["sous_jeu"] = sous_jeu
+    reponse["moteurs"] = inf.lister_moteurs_test(sous_jeu)
+    reponse["statuts"] = [{"noms": "numéros de moteurs", "statut": STATUT_PREENREGISTRE,
+                           "source": f"jeu de test NASA C-MAPSS (data/test_{sous_jeu}.txt), lu dans un fichier"}]
+    return reponse
+
+
 @app.get("/moteurs-test/{sous_jeu}/{numero}", response_model=MoteurTest, tags=["Essai"],
          summary="Mesures brutes d'un moteur de test",
          responses={404: {"description": "Moteur ou sous-jeu inconnu."}})
@@ -1270,6 +1307,32 @@ def moteur_test(
     reponse["nb_cycles"] = int(len(selection))
     reponse["mesures"] = lignes
     reponse["rul_vraie_dernier_cycle"] = rul_vraie
+    # une RUL vraie par cycle renvoye : la page revele la verite cycle par cycle sans recoder la regle de `verite_moteur`
+    vraie_par_numero = {}
+    for _indice, ligne_verite in verite.iterrows():
+        vraie_par_numero[int(ligne_verite["time_cycles"])] = float(ligne_verite["rul_vraie"])
+    par_cycle = []
+    for numero_cycle in selection["time_cycles"]:
+        par_cycle.append(vraie_par_numero[int(numero_cycle)])
+    reponse["rul_vraie_par_cycle"] = par_cycle
     reponse["statuts"] = [{"noms": "mesures et RUL vraie", "statut": STATUT_PREENREGISTRE,
                            "source": "jeu de test NASA C-MAPSS, lu dans un fichier : rien n'est simulé"}]
     return reponse
+
+
+# ---------------------------------------------------------------------------------------------------
+# Interface web de demonstration (fichiers statiques de api/interface/, aucune ressource externe)
+# ---------------------------------------------------------------------------------------------------
+
+@app.get("/", include_in_schema=False)
+def accueil():
+    """Envoie la racine du site vers l'interface web (hors documentation OpenAPI)."""
+    return RedirectResponse(url="/interface/")
+
+
+# Windows lit parfois « text/plain » pour .js dans son registre : le navigateur refuserait alors les modules ES.
+# On impose le type avant de monter les fichiers.
+mimetypes.add_type("text/javascript", ".js")
+
+# html=True : « /interface/ » sert index.html. Monte en dernier : les adresses de l'API ci-dessus restent prioritaires.
+app.mount("/interface", StaticFiles(directory=DOSSIER_INTERFACE, html=True), name="interface")
