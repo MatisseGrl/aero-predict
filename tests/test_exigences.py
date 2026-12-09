@@ -119,6 +119,10 @@ RACINES_DE_SELECTION = [
     ("scripts/entrainer_sans_origine.py", "mesurer_nb_vols_min_global"),  # nombre minimal de vols, tous sous-jeux
     ("scripts/entrainer_sans_origine.py", "traiter_sous_jeu"),  # enchainement des choix d'un sous-jeu (sans le test)
     ("src/sans_origine.py", "choisir_nb_vols_min"),  # regle du nombre minimal de vols observes
+    ("scripts/completer_protocole_reseaux.py", "choisir_seuils_validation"),  # seuil d'alerte des reseaux (predictions hors pli, sans le test)
+    ("scripts/completer_protocole_reseaux.py", "etape_courbe_apprentissage_reseaux"),  # lecture de la courbe d'apprentissage des reseaux
+    ("scripts/completer_protocole_reseaux.py", "executer_tache_protocole"),  # un entrainement de pli (hors pli, courbe), sans le test
+    ("scripts/completer_protocole_reseaux.py", "assembler_hors_pli"),  # predictions hors pli de l'ensemble de reseaux
 ]
 
 
