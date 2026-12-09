@@ -42,6 +42,8 @@ Utilisation, depuis la racine du depot :
 import argparse
 import csv
 import datetime
+import gzip
+import io
 import json
 import math
 import os
@@ -246,6 +248,9 @@ def ecrire_csv(chemin, lignes, colonnes):
     """
     Ecrit une liste de dictionnaires en CSV (virgule, UTF-8), colonnes dans l'ordre donne.
 
+    Un chemin en « .gz » est compresse (gzip sans date ni nom de fichier dans l'en-tete : memes octets
+    a chaque execution, comme les autres fichiers bruts versionnes du depot).
+
     Parameters
     ----------
     chemin : str
@@ -255,17 +260,25 @@ def ecrire_csv(chemin, lignes, colonnes):
     colonnes : list de str
         Les colonnes, dans l'ordre.
     """
-    with open(chemin, "w", encoding="utf-8", newline="") as fichier:
-        ecrivain = csv.writer(fichier)
-        ecrivain.writerow(colonnes)
-        for ligne in lignes:
-            cellules = []
-            for colonne in colonnes:
-                valeur = ligne.get(colonne, "")
-                if isinstance(valeur, (float, np.floating)):
-                    valeur = repr(float(valeur))  # repr : tous les chiffres significatifs, relisibles sans perte
-                cellules.append(valeur)
-            ecrivain.writerow(cellules)
+    tampon = io.StringIO(newline="")  # le CSV est d'abord ecrit en memoire
+    ecrivain = csv.writer(tampon)
+    ecrivain.writerow(colonnes)
+    for ligne in lignes:
+        cellules = []
+        for colonne in colonnes:
+            valeur = ligne.get(colonne, "")
+            if isinstance(valeur, (float, np.floating)):
+                valeur = repr(float(valeur))  # repr : tous les chiffres significatifs, relisibles sans perte
+            cellules.append(valeur)
+        ecrivain.writerow(cellules)
+    octets = tampon.getvalue().encode("utf-8")
+    with open(chemin, "wb") as fichier:
+        if chemin.endswith(".gz"):
+            # mtime=0 et filename="" : aucune date ni aucun nom dans l'en-tete gzip
+            with gzip.GzipFile(filename="", mode="wb", fileobj=fichier, mtime=0) as compresse:
+                compresse.write(octets)
+        else:
+            fichier.write(octets)
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1466,7 +1479,7 @@ def ecrire_readme(chemin, contexte):
 
     lignes.append("## 1. Prédictions hors pli de la configuration finale")
     lignes.append("")
-    lignes.append(f"Fichier : [`predictions_hors_pli_{sj}.csv`](predictions_hors_pli_{sj}.csv) (une ligne par cycle de chaque moteur "
+    lignes.append(f"Fichier : [`predictions_hors_pli_{sj}.csv.gz`](predictions_hors_pli_{sj}.csv.gz) (une ligne par cycle de chaque moteur "
                   f"prédit, colonnes : moteur, cycle, pli, RUL vraie plafonnée à 125, une colonne par graine, l'ensemble).")
     lignes.append("")
     lignes.append("| Modèle | RMSE hors pli (cycles) |")
@@ -1893,7 +1906,7 @@ def lancer(arguments):
     for graine in graines:
         colonnes_hors_pli.append(f"lstm_g{graine}")
     colonnes_hors_pli.append(nom_ensemble)
-    ecrire_csv(os.path.join(dossier_sortie, f"predictions_hors_pli_{sous_jeu}.csv"), hors_pli["lignes"], colonnes_hors_pli)
+    ecrire_csv(os.path.join(dossier_sortie, f"predictions_hors_pli_{sous_jeu}.csv.gz"), hors_pli["lignes"], colonnes_hors_pli)
     comparaison = {"disponible": False, "raison": "comparaison faite seulement avec la graine de réseau 42 sur les plis de la graine 42, hors essai réduit"}
     if 42 in graines and graine_plis == opt.GRAINE_PLIS and not arguments.reduit:
         comparaison = comparer_au_chiffre_archive(sous_jeu, config, hors_pli["rmse_par_graine"][42], arguments.dossier_test)

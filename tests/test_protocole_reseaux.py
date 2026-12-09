@@ -9,6 +9,7 @@ Lancement, depuis la racine du depot : python -m pytest -q -p no:cacheprovider t
 """
 
 import csv
+import gzip
 import inspect
 import json
 import os
@@ -155,7 +156,7 @@ def test_lancement_reduit_de_bout_en_bout(tmp_path):
     code = cp.main(["--reduit", "--dossier-sortie", str(sortie)])
     assert code == 0
     sous_dossier = sortie / "FD001_plis2000"  # un sous-dossier par sous-jeu ET par graine de decoupage
-    for nom in ["README.md", "resume_FD001.json", "predictions_hors_pli_FD001.csv", "classification_FD001.csv",
+    for nom in ["README.md", "resume_FD001.json", "predictions_hors_pli_FD001.csv.gz", "classification_FD001.csv",
                 "courbe_apprentissage_FD001.csv", "courbe_apprentissage_resume_FD001.csv"]:
         assert (sous_dossier / nom).is_file(), nom
     for nom in ["courbe_apprentissage_FD001.png", "roc_precision_rappel_N30_FD001.png", "confusion_N30_FD001.png"]:
@@ -170,7 +171,7 @@ def test_lancement_reduit_de_bout_en_bout(tmp_path):
         assert resume["seuils"][horizon]["seuil_alerte"] is not None
         assert resume["seuils"][horizon]["rappel_validation"] >= 0.95  # contrainte de securite respectee en validation
 
-    with open(sous_dossier / "predictions_hors_pli_FD001.csv", encoding="utf-8", newline="") as fichier:
+    with gzip.open(sous_dossier / "predictions_hors_pli_FD001.csv.gz", "rt", encoding="utf-8", newline="") as fichier:
         lignes = list(csv.DictReader(fichier))
     assert len(lignes) > 100
     for ligne in lignes:
@@ -310,3 +311,16 @@ def test_un_essai_reduit_refuse_le_dossier_par_defaut():
     with pytest.raises(SystemExit) as erreur:
         cp.main(["--reduit"])
     assert "--dossier-sortie" in str(erreur.value)
+
+
+def test_csv_compresse_identique_d_une_ecriture_a_l_autre(tmp_path):
+    """Un CSV en .gz s'ecrit avec les memes octets a chaque fois (ni date ni nom dans l'en-tete) et se relit a l'identique."""
+    lignes = [{"a": 1.5, "b": "x"}, {"a": 2.25, "b": "y"}]
+    premier = tmp_path / "un.csv.gz"
+    second = tmp_path / "deux.csv.gz"
+    cp.ecrire_csv(str(premier), lignes, ["a", "b"])
+    cp.ecrire_csv(str(second), lignes, ["a", "b"])
+    assert premier.read_bytes() == second.read_bytes()  # deterministe, malgre deux noms de fichiers differents
+    with gzip.open(premier, "rt", encoding="utf-8", newline="") as fichier:
+        relues = list(csv.DictReader(fichier))
+    assert relues[1]["a"] == "2.25" and relues[1]["b"] == "y"
