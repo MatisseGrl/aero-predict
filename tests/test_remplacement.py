@@ -341,8 +341,6 @@ def test_le_rapport_ne_contient_aucun_chemin_absolu_ni_dossier_temporaire():
 MOTIFS_DE_CHEMIN_ABSOLU = ["/Users/", "/private/", "/var/folders/", "/home/", "/tmp/"]
 
 
-@pytest.mark.xfail(strict=True, reason="docs/resultats/remplacement/ est a regenerer avec la version actuelle de scripts/essayer_remplacement.py "
-                                       "(python scripts/essayer_remplacement.py) ; retirer ce marqueur apres la regeneration")
 def test_le_rapport_archive_versionne_sans_chemin_absolu():
     """Le rapport versionne (resultats.json ET README.md) ne contient aucun chemin absolu ; seul un fichier absent saute le test."""
     dossier = er.DOSSIER_RAPPORT_DEFAUT
