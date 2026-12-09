@@ -291,6 +291,10 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
   .champ-ligne { display: grid; width: 100%; }
   .champ-ligne select { width: 100%; }
   .tableau { display: block; overflow-x: auto; }
+  /* quatre onglets : deux par ligne plutôt que de sortir de l'écran */
+  .onglets { display: grid; grid-template-columns: 1fr 1fr; }
+  /* la colonne ne s'élargit plus à la taille d'un tableau : c'est le tableau qui défile */
+  .sup-bloc { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* moins d'animation : cette feuille n'en utilise pas, on coupe aussi les défilements animés du navigateur */
@@ -368,3 +372,12 @@ input[type="range"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; 
 }
 .graphique .valeur-interieure { fill: #ffffff; }
 .graphique .cascade-coupure { stroke: #ffffff; stroke-width: 2; }
+
+/* ---------- Onglet « Supervision » ---------- */
+.champ-texte { font: inherit; min-height: 44px; padding: 6px 10px; border: 2px solid var(--encre-douce); border-radius: var(--rayon); background: var(--surface); color: var(--encre); width: min(22rem, 100%); }
+.sup-bloc { display: grid; gap: 8px; min-width: 0; margin-top: 12px; }
+.sup-bloc h2 { font-size: 1.15rem; }
+.sup-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sup-bloc .tableau th, .sup-bloc .tableau td { text-align: left; vertical-align: top; }
+.sup-bloc .defile { max-height: 240px; }
+.sup-bloc .tableau td { overflow-wrap: anywhere; }

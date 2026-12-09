@@ -214,6 +214,7 @@ async function remplirListeMoteurs(sousJeu) {
       return false;
     }
     poserChargement("");
+    vider(el.numero); // la liste de l'ancien sous-jeu ne doit pas rester dans le menu
     afficherErreur(erreur);
     return false;
   }
@@ -416,6 +417,15 @@ function afficherErreur(erreur) {
   let message = "Une erreur inattendue s'est produite dans la page.";
   if (erreur instanceof ErreurApi) {
     message = erreur.message;
+    if (erreur.statut === 429) {
+      // limitation de débit : aucun nouvel essai automatique. Pendant une lecture, elle s'arrête (reprise manuelle) ;
+      // pour un chargement ou un cycle demandé à la main, on dit seulement d'attendre puis de recommencer l'action.
+      if (etat.lecture) {
+        message = message + " La lecture est en pause : appuyez sur Lecture pour reprendre.";
+      } else {
+        message = message + " Attendez ce délai puis recommencez l'action.";
+      }
+    }
   }
   etat.erreur = message;
   el.erreur.textContent = message;

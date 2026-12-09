@@ -166,6 +166,7 @@ def ajouter_cors(application, origines):
         allow_origins=origines,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", ENTETE_CLE],
+        expose_headers=["Retry-After"],  # sans cela, une page d'une autre origine ne peut pas lire le délai d'un 429
         allow_credentials=False,
     )
     return True

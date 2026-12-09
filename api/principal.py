@@ -1865,5 +1865,19 @@ def accueil():
 # On impose le type avant de monter les fichiers.
 mimetypes.add_type("text/javascript", ".js")
 
+# Les fichiers de deploiement Vercel ne servent pas dans la demonstration locale : ils ne sont pas servis (404).
+FICHIERS_DEPLOIEMENT_NON_SERVIS = ["construire_config_vercel.sh", "vercel.json"]
+
+
+class FichiersInterface(StaticFiles):
+    """Fichiers statiques de l'interface, sauf ceux qui ne servent qu'au deploiement sur Vercel (voir FICHIERS_DEPLOIEMENT_NON_SERVIS)."""
+
+    async def get_response(self, path, scope):
+        """Refuse (404) un fichier de deploiement ; sert tous les autres comme StaticFiles."""
+        if path in FICHIERS_DEPLOIEMENT_NON_SERVIS:
+            raise HTTPException(status_code=404)
+        return await super().get_response(path, scope)
+
+
 # html=True : « /interface/ » sert index.html. Monte en dernier : les adresses de l'API ci-dessus restent prioritaires.
-app.mount("/interface", StaticFiles(directory=DOSSIER_INTERFACE, html=True), name="interface")
+app.mount("/interface", FichiersInterface(directory=DOSSIER_INTERFACE, html=True), name="interface")

@@ -132,6 +132,12 @@ def test_liste_origines_nettoie_les_espaces_et_les_barres():
     assert securite.liste_origines("") == []
 
 
+def test_cors_expose_retry_after_aux_pages_d_une_autre_origine():
+    """Une reponse CORS annonce Retry-After dans access-control-expose-headers : une page d'une autre origine peut lire le delai d'un 429."""
+    reponse = TestClient(petite_application([ORIGINE])).get("/autre", headers={"Origin": ORIGINE})
+    assert "retry-after" in reponse.headers["access-control-expose-headers"].lower()
+
+
 def test_cors_origine_autorisee_recoit_son_en_tete():
     """Une requête depuis l'origine autorisée reçoit access-control-allow-origin = cette origine, sans cookies."""
     reponse = TestClient(petite_application([ORIGINE])).get("/autre", headers={"Origin": ORIGINE})
