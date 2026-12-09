@@ -12,6 +12,14 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : documentation IVVQ réorganisée dans [`docs/recette/ivvq/`](recette/ivvq/README.md) : un index, un fichier par lettre (`1_integration.md`, `2_verification.md`, `3_validation.md`, `4_qualification.md` : tests automatiques et fiches de test, avec leur état), `anomalies.md` (10 anomalies et leur statut), `audit_tests.md` (les 27 fichiers de `tests/` par lettre) et `campagnes.md` (l'historique daté des lancements). `docs/recette/fiches_ivvq_2026-12-09.md`, cité par l'entrée précédente, est retiré : son contenu est réparti dans ces fichiers, et les verdicts de sa première campagne sont recopiés dans `campagnes.md`. `tests/ivvq/README.md` ne garde que le mode d'emploi du code. Les fiches tiennent compte de ce qui a changé depuis la première campagne : VER-09, VER-10, QUA-03 et QUA-07 passent à OK ; VER-02 reste KO, à rejouer dans le navigateur. Total des fiches : 13 OK, 4 partielles, 2 KO, 10 non faites.
+- **Pourquoi** : un seul gros document mélangeait les quatre lettres, les anomalies et l'historique ; demande de Matisse.
+- **Impact** : aucun changement de code ni de test, hors chemins dans les commentaires.
+
+### 2026-12-09 — Suite de tests IVVQ et campagne Windows
+
 - **Qui** : Matisse (avec Claude Code ; tests écrits par quatre sessions d'agent en parallèle, relus et lancés par une cinquième)
 - **Date** : 2026-12-09
 - **Quoi** : suite de tests IVVQ (Intégration, Vérification, Validation, Qualification) et première campagne de tests sous Windows.

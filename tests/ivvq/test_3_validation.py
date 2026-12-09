@@ -13,7 +13,7 @@ n'est pas assoupli : s'il s'agit d'une vraie limite du produit, le test est marq
 chiffre mesure (il echouera « comme prevu » tant que la limite existe, et signalera si elle disparait).
 
 Les identifiants VAL-Annn (A pour automatique) ne se confondent pas avec les fiches humaines VAL-01... de
-docs/recette/fiches_ivvq_2026-12-09.md, qui restent a jouer par une personne.
+docs/recette/ivvq/3_validation.md, qui restent a jouer par une personne.
 
 Tests de ce fichier :
 - VAL-A01 « Lequel de ces deux moteurs dois-je envoyer en maintenance ? »

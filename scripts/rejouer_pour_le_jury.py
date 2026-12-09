@@ -597,7 +597,7 @@ def main(argv=None):
                 afficher_ligne(f"      {'':<18}cohérence : {coherence['verdict']}")
             coherences.append(coherence["verdict"])
         # os.getloadavg n'existe que sous Unix : sous Windows, l'appel faisait planter le rejeu a cet endroit
-        # (anomalie ANO-10 de docs/recette/fiches_ivvq_2026-12-09.md). La charge n'est qu'une information :
+        # (anomalie ANO-10 de docs/recette/ivvq/anomalies.md). La charge n'est qu'une information :
         # sous Windows, on le dit au lieu de s'arreter, et le reste du rejeu est inchange.
         if hasattr(os, "getloadavg"):
             charge = os.getloadavg()

@@ -1,0 +1,51 @@
+# Historique des campagnes de test
+
+Ce fichier garde, dans l'ordre, chaque campagne et chaque lancement, avec ses chiffres. Les fichiers par lettre donnent l'état **actuel** ; ici, rien n'est effacé.
+
+[← Retour à l'index IVVQ](README.md)
+
+## Conditions d'essai
+
+| Élément | Valeur |
+|---|---|
+| Machine | Windows 11 Famille 10.0.26200, x86_64, 16 cœurs logiques, 31,9 Go de mémoire |
+| Version testée | commit `93dccd6` (première campagne), puis la branche `docs/maj-phase-5` |
+| Environnement A : installation neuve | `git clone`, `py -3.14 -m venv`, `pip install -r requirements-lock.txt` dans un dossier temporaire. Python 3.14.0 (le protocole cite 3.13.9, non installé sur ce poste ; l'image Docker utilise 3.13) |
+| Environnement B : poste de l'équipe | `.venv` du dépôt, Python 3.14.0 ; non conforme au fichier figé jusqu'à sa réinstallation (étape 6) |
+| Navigateur | navigateur intégré de l'application Claude, application lancée par `streamlit run app/tableau_de_bord.py` |
+
+## 2026-12-09, dans l'ordre
+
+1. **Première campagne de fiches**, jouée par un agent, sans testeur humain, environnements A et B. Les fiches étaient numérotées V-01 à V-18. Elles ont été renumérotées ensuite par lettre (INT-, VER-, VAL-, QUA-). Verdicts de cette campagne :
+
+   | Fiche | Ancien n° | Verdict | Fiche | Ancien n° | Verdict |
+   |---|---|---|---|---|---|
+   | INT-01 | V-03b | OK | VER-08 | V-11 | OK |
+   | INT-02 | V-14 | PARTIEL | VER-09 | V-12 | PARTIEL |
+   | INT-03 | V-15 | OK | VER-10 | V-16 | OK (fonction), KO (environnement B) |
+   | INT-04 | V-18 | NF | VER-11 | V-17 | PARTIEL |
+   | VER-01 | V-03a | OK | VER-12 | V-05 | NF |
+   | VER-02 | V-03c | KO | QUA-01 | V-01 | NF |
+   | VER-03 | V-03d | OK | QUA-02 | V-02a | OK |
+   | VER-04 | V-07 | OK | QUA-03 | V-02b | KO |
+   | VER-05 | V-08 | PARTIEL | QUA-04 | V-02c | KO |
+   | VER-06 | V-09 | OK | QUA-05 | V-13 | PARTIEL |
+   | VER-07 | V-10 | OK | QUA-06 | V-04 | NF |
+
+   Les fiches VAL-01 à VAL-06 et QUA-07, QUA-08 ont été ajoutées ensuite, non jouées. Anomalies trouvées : ANO-01 à ANO-09.
+
+2. **Suite complète, environnement B** (`pytest --ignore=tests/test_mesures.py`, à cause d'ANO-01) : 455 réussis, 27 échoués, 11 sautés, 1 419 s. Échecs : ANO-06 (9), ANO-02 (9), ANO-03 (5), ANO-01 (1), ANO-04 (1), ANO-05 (1), modèles de FD003 incomplets sur ce poste (1). Environnement A : 376 réussis, 17 échoués, 100 sautés (modèles à arbres absents), 347 s.
+
+3. **Contre-vérification** par une seconde session : ANO-01, ANO-02, ANO-04, ANO-06 et ANO-08 reproduites. Pour ANO-02, l'empreinte du fichier sur le disque est égale à celle de git : le fichier n'est pas abîmé.
+
+4. **Correction d'ANO-01**, puis création de la suite automatique `tests/ivvq/` (28 tests, 89 cas), écrite par quatre sessions d'agent en parallèle, relue et lancée par une cinquième. Premier lancement : 81 réussis, 6 échecs attendus, **2 échecs** : QUA-A03 (7 écarts d'environnement) et QUA-A04 (latence de 163 à 336 ms au 95e centile selon le modèle, mesurée **pendant** la régénération des modèles sur la même machine).
+
+5. **Régénération** des modèles et des prédictions (`python scripts/preparer_demo.py`, environnement B encore non conforme) : code 0 ; les réseaux redonnent exactement les RUL du calcul de nuit (RMSE 22,38, 13,30, 23,75 sur FD002 à FD004) ; la prédiction en direct égale le précalculé à 1,4e-14 près, pour chaque modèle des 4 sous-jeux.
+
+6. **Réinstallation** du `.venv` : `pip install -r requirements-lock.txt` (correction d'ANO-06).
+
+7. **Suite IVVQ, second lancement** : 83 réussis, 6 échecs attendus, **0 échec**, 1 min 30. Latence au repos, 95e centile : référence naïve 108 ms, Random Forest 193 ms, XGBoost 115 ms, LightGBM 107 ms, LSTM 169 ms, CNN 1D 155 ms.
+
+8. **Suite complète, environnement réinstallé** (`pytest tests`, hors `tests/ivvq`, 24 min 41 s) : 507 réussis, 19 échoués, 4 sautés. Échecs : ANO-02 (9), ANO-03 (5), ANO-04 (1), ANO-05 (1), ANO-07 (1) et **2 dus à une nouvelle anomalie, ANO-10**, cachée jusque-là par ANO-01. Plus aucun échec dû à ANO-06.
+
+9. **Correction d'ANO-10**, puis rejeu réel pour le jury sous Windows (`python scripts/rejouer_pour_le_jury.py`) : code 0, « Aucun écart », LSTM 11,16 / 227,2 identique au rapport, XGBoost 12,73 / 223,5 sans verdict (ANO-09), latence au 95e centile 112 ms (LSTM) et 73 ms (XGBoost), durée 61 s (8 s sur le Mac de l'archive).

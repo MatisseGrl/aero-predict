@@ -81,7 +81,7 @@ import numpy as np
 
 # le module resource n'existe que sous Unix (macOS, Linux) : sous Windows, l'importer sans condition empechait
 # meme de COLLECTER la suite de tests (tests/test_mesures.py importe ce script ; anomalie ANO-01 de
-# docs/recette/fiches_ivvq_2026-12-09.md). On l'importe donc seulement s'il existe ; sinon la memoire maximale
+# docs/recette/ivvq/anomalies.md). On l'importe donc seulement s'il existe ; sinon la memoire maximale
 # n'est pas mesuree (NaN), et le reste du script garde le meme comportement sous Unix.
 try:
     import resource  # Unix seulement

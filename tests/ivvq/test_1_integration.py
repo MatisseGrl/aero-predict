@@ -10,7 +10,7 @@ justes separement, mais qui ne parlent pas la meme langue (cf. Ariane 5, vol 501
 dans un nouvel assemblage).
 
 Tests de ce fichier (A = automatique, pour ne pas les confondre avec les fiches humaines INT-01, INT-02...
-de docs/recette/fiches_ivvq_2026-12-09.md) :
+de docs/recette/ivvq/1_integration.md) :
 
 - INT-A01 : chaine complete fichier utilisateur -> lecture -> prediction -> journal -> boite de la GMAO simulee.
 - INT-A02 : contrat des fichiers de predictions ecrit puis relu sans perte (l'ecriture n'avait aucun test).

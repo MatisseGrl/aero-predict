@@ -14,7 +14,7 @@ Les criteres sont ecrits AVANT la mesure, a partir des exigences. Un artefact ab
 commande a lancer, il ne le fait jamais echouer.
 
 Tests (identifiant A = automatique, pour ne pas confondre avec les fiches humaines VER-01... de
-docs/recette/fiches_ivvq_2026-12-09.md) :
+docs/recette/ivvq/2_verification.md) :
 
 - VER-A01 : RMSE et score NASA de test de FD001 recalcules depuis les predictions versionnees (SC-01, SC-02, EX-06).
 - VER-A02 : RMSE, score NASA et surestimations de plus de 20 cycles recalcules sur les 4 sous-jeux (EX-11, EX-12).

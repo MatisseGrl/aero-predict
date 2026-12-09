@@ -18,7 +18,7 @@ Deux accidents du cours servent de fil conducteur :
   l'alerte de maintenance tient encore.
 
 Tests de ce fichier (identifiants « QUA-Annn » : A pour automatique, a ne pas confondre avec les fiches humaines
-QUA-01... de docs/recette/fiches_ivvq_2026-12-09.md) :
+QUA-01... de docs/recette/ivvq/4_qualification.md) :
 
 - QUA-A01 : aucun module propre a Unix n'est importe sans protection dans src/, app/, api/, scripts/ (portabilite),
             plus un test du detecteur lui-meme sur deux extraits fabriques.
