@@ -176,3 +176,25 @@ Les liens vers [`matrice_conformite.md`](recette/matrice_conformite.md) ne disen
 | CO-25 | mesurer l'influence des capteurs | partiellement satisfaite : rien pour l'ensemble LSTM ni pour le Random Forest |
 | CO-28 | estimer l'intervalle de confiance | partiellement satisfaite : couverture sous les 90 % visés, enveloppe LSTM non calibrée |
 | PA-02 | fournir les bibliothèques ML/DL et SHAP | partiellement satisfaite : le paquet `shap` n'est ni listé ni importé |
+
+---
+
+## Décisions du 2026-12-09
+
+Décisions annoncées par Benjamin le 2026-12-09, après les corrections ci-dessus. Elles sont écrites ici sans modifier ce qui précède.
+
+1. **Ce document et ses corrections** : validés par Benjamin. La phase reste en cours.
+2. **ADR-0010** : validée par l'équipe ; son statut passe à « Acceptée » ([ADR-0010](decisions/0010-perimetre-de-la-livraison-finale.md)). La correction 2 décrit l'état d'avant cette décision. Le Transformer (CO-19) n'est pas prévu pour le moment.
+3. **Seuil d'alerte** : l'équipe garde 30 cycles pour tous les modèles et sous-jeux ([ADR-0013](decisions/0013-seuil-alerte-30-cycles.md)). Les seuils choisis en validation pour l'ensemble de 5 LSTM (correction 1) ne sont pas adoptés. Coût écrit dans l'ADR : avec 30 cycles, le rappel de validation de l'ensemble de LSTM est sous le minimum de 0,95 du protocole sur FD002, FD003 et FD004 (0,895 sur FD004).
+
+État des points de la section 4 après ces décisions :
+
+| Point | Sujet | État au 2026-12-09 |
+|---|---|---|
+| 1 | Explicabilité du modèle retenu (LSTM) | ouvert ; travail en cours sur la branche `claude/interface-web` (PR 21) |
+| 2 | Paquet `shap` non utilisé | choix couvert par l'ADR-0010, acceptée ; le critère de PA-02 (« SHAP listé et importé ») reste non tenu à la lettre |
+| 3 | Classement global non archivé | ouvert (correction 6) |
+| 4 | Intervalle du LSTM non calibré | ouvert ; travail lancé le 2026-12-09 sur une autre branche, PR à venir |
+| 5 | Seuil d'alerte non choisi | fermé par l'ADR-0013 (30 cycles) |
+| 6 | Tableau de bord autonome | inchangé (Phase 6, bonus) |
+| 7 | Definition of Done | document validé par Benjamin ; résumé vulgarisé pour Notion non rédigé |
