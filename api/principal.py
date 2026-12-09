@@ -7,7 +7,9 @@ connue ») et modeles « sans origine » (`src.sans_origine`, qui n'ont pas beso
 a voler). La page « Estimer un nouveau moteur » de l'application appelle `predire_contenu`, la fonction que les
 adresses /predire et /predire/fichier appellent aussi : un seul calcul, deux facons d'y acceder.
 
-Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, GET /moteurs-test/{sous_jeu}, GET /moteurs-test/{sous_jeu}/{numero}.
+Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, POST /expliquer,
+GET /explicabilite/importance/{sous_jeu}, GET /moteurs-test/{sous_jeu}, GET /moteurs-test/{sous_jeu}/{numero},
+GET /supervision/alertes et GET /supervision/journal (sécurité : limitation de débit, CORS et clés dans api/securite.py).
 L'interface web de demonstration (api/interface/) est servie sous /interface, la racine y redirige.
 Chaque appel est journalise (src/journal.py : type « appel_api » pour chaque adresse, plus une ligne « prediction »
 par modele). Les modeles sont charges une seule fois puis gardes en memoire. Seuls les refus de fichier et de requete
@@ -25,12 +27,13 @@ import threading
 import time
 from typing import Annotated, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from api import securite
 from src import inference as inf
 from src import explicabilite as ex
 from src import explicabilite_reseaux as exr
@@ -1417,7 +1420,13 @@ TAGS = [
     {"name": "Prédiction", "description": "Estimer la RUL d'un moteur."},
     {"name": "Explication", "description": "Pourquoi un modèle prédit cette RUL : contributions des capteurs."},
     {"name": "Essai", "description": "Mesures d'un moteur de test pour essayer l'API."},
+    {"name": "Supervision", "description": "Journal et alertes du serveur (clé de supervision exigée hors local)."},
 ]
+
+# rôles de sécurité (api/securite.py) : lecture et prédiction ouvertes par défaut, supervision protégée
+CONSULTATION = [Depends(securite.exiger_consultation)]
+SUPERVISION = [Depends(securite.exiger_supervision)]
+NB_MAX_SUPERVISION = 500  # nombre maximal de lignes renvoyées par les routes de supervision
 
 app = FastAPI(title="API Aero Predict", description=DESCRIPTION_API, version=VERSION_API, openapi_tags=TAGS)
 
@@ -1472,11 +1481,11 @@ def estimer(contenu, sous_jeu, origine_connue, seuil_alerte):
         raise HTTPException(status_code=500, detail="Erreur interne du serveur : l'estimation a échoué (voir le journal du serveur).")
 
 
-@app.middleware("http")
 async def journaliser_appel(requete: Request, suite):
     """
-    Journalise CHAQUE appel (type « appel_api » : methode, adresse sans la requete ni le corps, statut, duree) et
-    refuse (413) un corps plus gros que TAILLE_CORPS_MAX_OCTETS avant de le lire.
+    Journalise CHAQUE appel (type « appel_api » : methode, adresse sans la requete ni le corps, statut, duree), refuse (413)
+    un corps annonce plus gros que TAILLE_CORPS_MAX_OCTETS avant de le lire, et transforme toute exception non rattrapee en
+    reponse 500 generique (le detail va au journal) : cette reponse passe ainsi par le CORS, qui est exterieur a ce middleware.
     """
     debut = time.perf_counter()
     statut = 500
@@ -1492,10 +1501,39 @@ async def journaliser_appel(requete: Request, suite):
         reponse = await suite(requete)
         statut = reponse.status_code
         return reponse
-    finally:  # aussi quand une exception passe : le statut reste 500
+    except Exception as erreur:  # noqa: BLE001 : le client ne voit jamais l'exception, le journal la garde
+        journal.enregistrer("erreur_serveur", {"message": f"{type(erreur).__name__} : {erreur}", "source": "api"})
+        return JSONResponse(status_code=500, content={"detail": "Erreur interne du serveur (voir le journal du serveur)."})
+    finally:  # le statut reste 500 si une exception est passee
         if not est_fichier_de_la_page:
             journal.enregistrer("appel_api", {"methode": requete.method, "adresse": requete.url.path, "statut": statut,
                                               "duree_ms": round(1000.0 * (time.perf_counter() - debut), 2)})
+
+
+def installer_middlewares(application, origines):
+    """
+    Pose les middlewares de l'API dans l'ordre voulu, DE L'EXTERIEUR VERS L'INTERIEUR : CORS, journal (avec le 413 et le 500),
+    limiteur de debit, controle de la taille du corps (corps envoyes par morceaux compris), application.
+
+    Le dernier middleware ajoute est le plus exterieur, donc on les ajoute a l'envers. Ainsi un 429 est journalise
+    (« appel_api ») et garde ses en-tetes CORS, et une 500 non rattrapee aussi.
+
+    Parameters
+    ----------
+    application : fastapi.FastAPI
+        L'application.
+    origines : list
+        Les origines CORS autorisees (liste vide : pas de CORS).
+    """
+    application.add_middleware(securite.LimiteCorps, taille_max=TAILLE_CORPS_MAX_OCTETS)
+    application.middleware("http")(securite.appliquer_limite)
+    application.middleware("http")(journaliser_appel)
+    securite.ajouter_cors(application, origines)
+
+
+# Les origines CORS sont lues UNE FOIS ici, au demarrage : changer AERO_PREDICT_ORIGINES_CORS demande de redemarrer le service.
+ORIGINES_CORS = securite.origines_configurees()
+installer_middlewares(app, ORIGINES_CORS)
 
 
 @app.get("/sante", tags=["État"], summary="État du service")
@@ -1556,10 +1594,10 @@ def sante():
             remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
                              f"({', '.join(absents)}) ; {suite}")
     return {"statut": statut, "commit": version_commit(), "version_api": VERSION_API, "modeles": disponibles,
-            "illisibles": illisibles, "remarques": remarques}
+            "illisibles": illisibles, "remarques": remarques, "securite": securite.bloc_securite(ORIGINES_CORS)}
 
 
-@app.get("/modeles", tags=["État"], summary="Modèles disponibles et chiffres de test")
+@app.get("/modeles", tags=["État"], summary="Modèles disponibles et chiffres de test", dependencies=CONSULTATION)
 def liste_modeles():
     """
     Liste, par mode et par sous-jeu, les modeles disponibles et leurs chiffres de test (RMSE et score NASA).
@@ -1598,8 +1636,9 @@ def liste_modeles():
 
 
 # « /predict » : le nom de l'exigence EX-20 (rapport de prototypage), garde comme alias de « /predire », hors documentation
-@app.post("/predict", response_model=ReponsePrediction, include_in_schema=False)
+@app.post("/predict", response_model=ReponsePrediction, include_in_schema=False, dependencies=CONSULTATION)
 @app.post("/predire", response_model=ReponsePrediction, tags=["Prédiction"], summary="Estimer la RUL d'un moteur (JSON)",
+          dependencies=CONSULTATION,
           responses={422: {"description": "Mesures invalides : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
 def predire(demande: DemandePrediction):
@@ -1620,7 +1659,7 @@ def predire(demande: DemandePrediction):
 
 
 @app.post("/predire/fichier", response_model=ReponsePrediction, tags=["Prédiction"],
-          summary="Estimer la RUL d'un moteur (fichier téléversé)",
+          summary="Estimer la RUL d'un moteur (fichier téléversé)", dependencies=CONSULTATION,
           responses={422: {"description": "Fichier invalide : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
 def predire_fichier(
@@ -1642,7 +1681,7 @@ def predire_fichier(
 
 
 @app.post("/expliquer", response_model=ReponseExplication, tags=["Explication"],
-          summary="Expliquer une prédiction : contributions des capteurs",
+          summary="Expliquer une prédiction : contributions des capteurs", dependencies=CONSULTATION,
           responses={422: {"description": "Mesures invalides, sous-jeu, modèle ou nb_variables inconnu : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
 def expliquer(demande: DemandeExplication):
@@ -1673,7 +1712,7 @@ def expliquer(demande: DemandeExplication):
 
 
 @app.get("/explicabilite/importance/{sous_jeu}", tags=["Explication"],
-         summary="Classement global des variables (archive préenregistrée)",
+         summary="Classement global des variables (archive préenregistrée)", dependencies=CONSULTATION,
          responses={404: {"description": "Sous-jeu inconnu."}, 503: {"description": "Archive absente ou illisible."}})
 def importance_globale(sous_jeu: str):
     """
@@ -1706,7 +1745,7 @@ def importance_globale(sous_jeu: str):
 
 
 @app.get("/moteurs-test/{sous_jeu}", response_model=MoteursTest, tags=["Essai"],
-         summary="Numéros des moteurs de test d'un sous-jeu",
+         summary="Numéros des moteurs de test d'un sous-jeu", dependencies=CONSULTATION,
          responses={404: {"description": "Sous-jeu inconnu."}})
 def liste_moteurs_test(sous_jeu: str):
     """
@@ -1726,7 +1765,7 @@ def liste_moteurs_test(sous_jeu: str):
 
 
 @app.get("/moteurs-test/{sous_jeu}/{numero}", response_model=MoteurTest, tags=["Essai"],
-         summary="Mesures brutes d'un moteur de test",
+         summary="Mesures brutes d'un moteur de test", dependencies=CONSULTATION,
          responses={404: {"description": "Moteur ou sous-jeu inconnu."}})
 def moteur_test(
     sous_jeu: str,
@@ -1778,6 +1817,38 @@ def moteur_test(
     reponse["statuts"] = [{"noms": "mesures et RUL vraie", "statut": STATUT_PREENREGISTRE,
                            "source": "jeu de test NASA C-MAPSS, lu dans un fichier : rien n'est simulé"}]
     return reponse
+
+
+@app.get("/supervision/alertes", tags=["Supervision"], summary="Dernières alertes de la boîte de la GMAO simulée",
+         dependencies=SUPERVISION,
+         responses={401: {"description": "Clé de supervision absente ou incorrecte."},
+                    503: {"description": "Clé de supervision non configurée (hors environnement local)."}})
+def supervision_alertes(n: int = Query(50, ge=1, le=NB_MAX_SUPERVISION, description="Nombre d'alertes voulues (les plus récentes).")):
+    """
+    Renvoie les n dernières alertes de la boîte de réception de la GMAO simulée (alertes_gmao.jsonl), de la plus ancienne à la plus récente.
+
+    Le fichier est écrit par le serveur ; la GMAO elle-même est simulée (aucun système de maintenance réel ne reçoit ces alertes).
+    """
+    alertes = journal.lire_derniers(n, journal.chemin_boite_gmao())
+    statuts = [{"noms": "alertes de la boîte de la GMAO", "statut": STATUT_SIMULE,
+                "source": "fichier alertes_gmao.jsonl du serveur : pas de vraie GMAO"}]
+    return {"n": n, "nb": len(alertes), "alertes": alertes, "statuts": statuts}
+
+
+@app.get("/supervision/journal", tags=["Supervision"], summary="Derniers événements du journal du serveur",
+         dependencies=SUPERVISION,
+         responses={401: {"description": "Clé de supervision absente ou incorrecte."},
+                    503: {"description": "Clé de supervision non configurée (hors environnement local)."}})
+def supervision_journal(n: int = Query(50, ge=1, le=NB_MAX_SUPERVISION, description="Nombre d'événements voulus (les plus récents).")):
+    """
+    Renvoie les n derniers événements du journal du serveur (appels, prédictions, alertes, refus), du plus ancien au plus récent.
+
+    Le journal ne contient ni clé d'API ni adresse IP de client.
+    """
+    evenements = journal.lire_derniers(n)
+    statuts = [{"noms": "journal d'événements", "statut": STATUT_REEL,
+                "source": "fichier evenements.jsonl écrit par le serveur à chaque appel"}]
+    return {"n": n, "nb": len(evenements), "evenements": evenements, "statuts": statuts}
 
 
 # ---------------------------------------------------------------------------------------------------
