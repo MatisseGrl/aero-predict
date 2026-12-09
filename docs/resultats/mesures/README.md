@@ -206,3 +206,39 @@ Ce qu'il ne faut pas lire dans ces chiffres :
 - Le temps de la page est un temps de rendu SANS navigateur (`streamlit.testing.v1.AppTest`, comme `tests/test_application.py`) : il ne contient ni le navigateur, ni le réseau, ni le dessin des graphiques. Un chargement dans un vrai navigateur n'est pas mesuré ici.
 - Une seule machine, quelques passages, une charge qui n'est pas contrôlée : ces durées sont des ordres de grandeur, pas des garanties.
 - Les rejeux sont lancés à la suite, chacun dans un processus neuf, avec le même interpréteur que ce script ; le cache disque du système peut déjà contenir les modèles.
+
+<!-- section-api -->
+## Latence HTTP de l'API
+
+Mesure du 2026-12-09 (fin à 07:57:25), faite par `python scripts/mesurer_performances.py --api`. Valeurs : [`api_2026-12-09_0757.json`](api_2026-12-09_0757.json). Une ligne par appel : [`api_2026-12-09_0757_brut.csv.gz`](api_2026-12-09_0757_brut.csv.gz).
+
+- Commit du code mesuré : `2457ce42a5a6f8713751688082dd3e1101ecc4f4`
+- Plateforme : macOS-26.6.2-arm64-arm-64bit-Mach-O, Apple M5 Pro, Python 3.13.9
+- Versions : {"numpy": "2.5.3", "pandas": "3.0.6", "scikit-learn": "1.9.1", "xgboost": "3.4.1", "lightgbm": "4.7.0", "torch": "2.15.0", "joblib": "1.6.0", "httpx": "0.29.0", "uvicorn": "0.54.0", "fastapi": "0.165.2", "starlette": "1.10.0", "pydantic": "2.14.4", "python-multipart": "0.0.33"}
+- Charge de la machine (`os.getloadavg`, 1, 5 et 15 minutes) : [6.52, 6.14, 5.62] au début, [5.6, 5.97, 5.6] à la fin.
+- Protocole : uvicorn, un seul processus, 127.0.0.1, port libre ; client httpx 0.29.0, une connexion réutilisée, appels séquentiels ; 10 appels de chauffe non comptés, puis 240 appels mesurés par cas ; requêtes sur le moteur 1 du jeu de test de FD001 (GET /moteurs-test/FD001/1) ; deux cas de /predire sont refaits sur le moteur de FD001 qui a le plus de cycles ; journal d'accès d'uvicorn désactivé.
+- Démarrage : 7.018 s entre le lancement d'uvicorn et la première réponse 200 de `/sante` (`/sante` lit les modèles au premier appel : leur chargement est compris).
+
+Durée d'un appel, chronométrée côté client, en ms (écart = p95 − 200.0 ms ; négatif = marge) :
+
+| Cas | Appels | Premier appel (ms) | Médiane (ms) | Moyenne (ms) | p95 (ms) | Max (ms) | Écart du p95 | Pour information | Ce qui a répondu | Moteur envoyé |
+|---|---|---|---|---|---|---|---|---|---|---|
+| POST /predire, origine connue | 240 | 124.1538 | 53.5259 | 54.4617 | 68.3639 | 127.3971 | -131.6361 | sous 200.0 ms | FD001, mode origine_connue, 6 modèles : cnn1d, lightgbm, lstm, random_forest, reference_naive, xgboost_phase3 | moteur 1 de FD001, 31 cycles |
+| POST /predire, sans origine, sous-jeu auto | 240 | 55.5939 | 10.0815 | 10.1966 | 11.2631 | 12.6339 | -188.7369 | sous 200.0 ms | FD003, mode sans_origine, 2 modèles : lightgbm_sans_origine, xgboost_sans_origine | moteur 1 de FD001, 31 cycles |
+| POST /predire/fichier, origine connue | 240 | 49.7241 | 46.709 | 49.3003 | 59.4099 | 62.2659 | -140.5901 | sous 200.0 ms | FD001, mode origine_connue, 6 modèles : cnn1d, lightgbm, lstm, random_forest, reference_naive, xgboost_phase3 | moteur 1 de FD001, 31 cycles |
+| GET /sante | 240 | 35.6532 | 32.3104 | 32.6389 | 35.4683 | 37.7852 | -164.5317 | sous 200.0 ms | statut « ok » |  |
+| POST /predire, origine connue, moteur long | 240 | 51.395 | 46.3612 | 46.4381 | 48.4807 | 56.3409 | -151.5193 | sous 200.0 ms | FD001, mode origine_connue, 6 modèles : cnn1d, lightgbm, lstm, random_forest, reference_naive, xgboost_phase3 | moteur 49 de FD001, 303 cycles |
+| POST /predire, sans origine, sous-jeu auto, moteur long | 240 | 18.177 | 16.9663 | 17.1878 | 18.8192 | 20.0117 | -181.1808 | sous 200.0 ms | FD003, mode sans_origine, 2 modèles : lightgbm_sans_origine, xgboost_sans_origine | moteur 49 de FD001, 303 cycles |
+
+Comparaison à l'exigence EX-23 (p95 ≤ 200.0 ms), donnée pour information seulement : EX-23 vise une prédiction au cycle t par modèle (préparation + modèle, tableaux ci-dessus), pas un appel HTTP complet. Un appel de `/predire` fait prédire tous les modèles du mode choisi et construit la réponse.
+
+Ce que la mesure inclut : l'envoi de la requête et la réception complète de la réponse sur la boucle locale (127.0.0.1) ; côté client, l'encodage du corps (JSON pour `/predire`, formulaire multipart pour `/predire/fichier`), sans décodage du JSON de la réponse ; côté serveur, pour les cinq cas de prédiction (routes `/predire` et `/predire/fichier`) : la lecture et la validation de la requête, la préparation des mesures, les prédictions de tous les modèles du mode, les intervalles, la construction et la sérialisation JSON de la réponse et l'écriture du journal de l'API (dossier temporaire). `GET /sante` lit l'état des modèles et lance `git rev-parse` à chaque appel.
+
+Ce qu'elle n'inclut pas :
+
+- Aucun vrai réseau (pas de latence entre deux machines, pas de TLS, pas de pare-feu ni de répartiteur de charge) : un service en ligne ajouterait ces temps.
+- Aucun appel simultané : un seul client, les appels l'un après l'autre ; le serveur calcule sous un verrou, des clients concurrents attendraient leur tour.
+- Aucun démarrage à froid par requête : les modèles sont chargés avant la mesure (par `/sante` au démarrage, puis par les appels de chauffe) ; le premier appel de chaque cas est donné à part.
+- Une seule connexion réutilisée (keep-alive) : l'ouverture d'une connexion par requête n'est pas dans les durées.
+- Deux moteurs seulement, de FD001 : le moteur 1 (31 cycles, le plus court des 100 moteurs de test de FD001, qui en ont de 31 à 303) pour les trois premiers cas de prédiction, et le moteur 49 (303 cycles, le plus long) pour les deux cas « moteur long » de `/predire`. `/predire/fichier` n'est mesuré que sur le moteur court ; aucun moteur de FD002 à FD004 n'est envoyé. En sous-jeu auto, la détection aiguille les moteurs de FD001 (un seul régime) vers les modèles sans origine de FD003 : ce sont eux que mesurent ces deux cas. Les modèles origine connue de FD002 à FD004 et les modèles sans origine de FD002 et FD004 ne sont pas mesurés.
+- Une seule machine, une charge non contrôlée (voir ci-dessus) : des ordres de grandeur, pas des garanties. Pas de conteneur Docker.

@@ -1,0 +1,190 @@
+{
+  "type": "api",
+  "date": "2026-12-09",
+  "heure_fin": "07:57:25",
+  "script": "scripts/mesurer_performances.py --api",
+  "objectif": {
+    "valeur_ms": 200.0,
+    "statistique": "p95",
+    "regle": "la cible est atteinte si p95 <= cible",
+    "commit": "0bf69cd (copie identique : 2dd4a5c)",
+    "date": "2026-11-04 16:02:01 +0100",
+    "auteur": "benassou423",
+    "fichier": "src/demo.py, ligne 76 (module supprime depuis ; present dans la branche phase-04/prototype-ben)",
+    "phrase": "CIBLE_MS_DEFAUT = 200.0  # temps de reponse cible pour UN moteur (exigence non fonctionnelle)",
+    "trace_main_commit": "f2389b8",
+    "trace_main_date": "2026-11-05 00:50:15 +0100",
+    "trace_main_fichier": "docs/STATUS.md",
+    "trace_main_phrase": "préparation + prédiction d'un moteur en 35,6 ms au 95e centile (cible 200 ms), mesuré sous charge."
+  },
+  "conditions": {
+    "systeme": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "processeur": "Apple M5 Pro",
+    "nb_coeurs_logiques": 15,
+    "memoire_totale_go": 24.0,
+    "python": "3.13.9",
+    "paquets": {
+      "numpy": "2.5.3",
+      "pandas": "3.0.6",
+      "scikit-learn": "1.9.1",
+      "xgboost": "3.4.1",
+      "lightgbm": "4.7.0",
+      "torch": "2.15.0",
+      "joblib": "1.6.0",
+      "httpx": "0.29.0",
+      "uvicorn": "0.54.0",
+      "fastapi": "0.165.2",
+      "starlette": "1.10.0",
+      "pydantic": "2.14.4",
+      "python-multipart": "0.0.33"
+    },
+    "commit": "2457ce42a5a6f8713751688082dd3e1101ecc4f4",
+    "arbre_de_travail_propre": true,
+    "calcul": "1 coeur (OMP_NUM_THREADS=1, comme l'application ; src.inference regle PyTorch sur 1 coeur)"
+  },
+  "commit_affiche": "2457ce42a5a6f8713751688082dd3e1101ecc4f4",
+  "charge_systeme": {
+    "debut": [
+      6.52,
+      6.14,
+      5.62
+    ],
+    "fin": [
+      5.6,
+      5.97,
+      5.6
+    ]
+  },
+  "protocole": {
+    "nb_appels": 240,
+    "nb_chauffe": 10,
+    "moteur": "moteur 1 du jeu de test de FD001 (GET /moteurs-test/FD001/1) ; deux cas de /predire sont refaits sur le moteur de FD001 qui a le plus de cycles",
+    "nb_cycles": 31,
+    "moteurs_test": {
+      "nb_moteurs": 100,
+      "cycles_min": 31,
+      "cycles_max": 303,
+      "numero_court": 1,
+      "numero_long": 49
+    },
+    "client": "httpx 0.29.0, une connexion réutilisée, appels séquentiels",
+    "serveur": "uvicorn, un seul processus, 127.0.0.1, port libre"
+  },
+  "demarrage_s": 7.018,
+  "cas": {
+    "POST /predire, origine connue": {
+      "nb": 240,
+      "mediane_ms": 53.5259,
+      "p95_ms": 68.3639,
+      "max_ms": 127.3971,
+      "moyenne_ms": 54.4617,
+      "premier_appel_ms": 124.1538,
+      "ecart_p95_objectif_ms": -131.6361,
+      "objectif_tenu": true,
+      "moteur": 1,
+      "nb_cycles": 31,
+      "sous_jeu_utilise": "FD001",
+      "mode": "origine_connue",
+      "modeles": [
+        "cnn1d",
+        "lightgbm",
+        "lstm",
+        "random_forest",
+        "reference_naive",
+        "xgboost_phase3"
+      ]
+    },
+    "POST /predire, sans origine, sous-jeu auto": {
+      "nb": 240,
+      "mediane_ms": 10.0815,
+      "p95_ms": 11.2631,
+      "max_ms": 12.6339,
+      "moyenne_ms": 10.1966,
+      "premier_appel_ms": 55.5939,
+      "ecart_p95_objectif_ms": -188.7369,
+      "objectif_tenu": true,
+      "moteur": 1,
+      "nb_cycles": 31,
+      "sous_jeu_utilise": "FD003",
+      "mode": "sans_origine",
+      "modeles": [
+        "lightgbm_sans_origine",
+        "xgboost_sans_origine"
+      ]
+    },
+    "POST /predire/fichier, origine connue": {
+      "nb": 240,
+      "mediane_ms": 46.709,
+      "p95_ms": 59.4099,
+      "max_ms": 62.2659,
+      "moyenne_ms": 49.3003,
+      "premier_appel_ms": 49.7241,
+      "ecart_p95_objectif_ms": -140.5901,
+      "objectif_tenu": true,
+      "moteur": 1,
+      "nb_cycles": 31,
+      "sous_jeu_utilise": "FD001",
+      "mode": "origine_connue",
+      "modeles": [
+        "cnn1d",
+        "lightgbm",
+        "lstm",
+        "random_forest",
+        "reference_naive",
+        "xgboost_phase3"
+      ]
+    },
+    "GET /sante": {
+      "nb": 240,
+      "mediane_ms": 32.3104,
+      "p95_ms": 35.4683,
+      "max_ms": 37.7852,
+      "moyenne_ms": 32.6389,
+      "premier_appel_ms": 35.6532,
+      "ecart_p95_objectif_ms": -164.5317,
+      "objectif_tenu": true,
+      "statut": "ok"
+    },
+    "POST /predire, origine connue, moteur long": {
+      "nb": 240,
+      "mediane_ms": 46.3612,
+      "p95_ms": 48.4807,
+      "max_ms": 56.3409,
+      "moyenne_ms": 46.4381,
+      "premier_appel_ms": 51.395,
+      "ecart_p95_objectif_ms": -151.5193,
+      "objectif_tenu": true,
+      "moteur": 49,
+      "nb_cycles": 303,
+      "sous_jeu_utilise": "FD001",
+      "mode": "origine_connue",
+      "modeles": [
+        "cnn1d",
+        "lightgbm",
+        "lstm",
+        "random_forest",
+        "reference_naive",
+        "xgboost_phase3"
+      ]
+    },
+    "POST /predire, sans origine, sous-jeu auto, moteur long": {
+      "nb": 240,
+      "mediane_ms": 16.9663,
+      "p95_ms": 18.8192,
+      "max_ms": 20.0117,
+      "moyenne_ms": 17.1878,
+      "premier_appel_ms": 18.177,
+      "ecart_p95_objectif_ms": -181.1808,
+      "objectif_tenu": true,
+      "moteur": 49,
+      "nb_cycles": 303,
+      "sous_jeu_utilise": "FD003",
+      "mode": "sans_origine",
+      "modeles": [
+        "lightgbm_sans_origine",
+        "xgboost_sans_origine"
+      ]
+    }
+  }
+}
