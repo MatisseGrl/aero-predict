@@ -168,29 +168,29 @@ python scripts/rejouer_pour_le_jury.py        # mesure en direct, moins de 2 min
 <!-- section-demonstration -->
 ## Durées de la démonstration
 
-Mesure du 2026-12-09 (de 01:47:00 à 01:48:04), faite par `python scripts/mesurer_performances.py --demonstration`. Valeurs : [`demonstration_2026-12-09_0148.json`](demonstration_2026-12-09_0148.json). Textes affichés par les rejeux : [`demonstration_2026-12-09_0148_sortie_brute.txt`](demonstration_2026-12-09_0148_sortie_brute.txt).
+Mesure du 2026-12-09 (de 05:37:00 à 05:38:13), faite par `python scripts/mesurer_performances.py --demonstration`. Valeurs : [`demonstration_2026-12-09_0538.json`](demonstration_2026-12-09_0538.json). Textes affichés par les rejeux : [`demonstration_2026-12-09_0538_sortie_brute.txt`](demonstration_2026-12-09_0538_sortie_brute.txt).
 
-- Commit du code mesuré : `380d4116c88f6cfade5e1ada83c7dcbc61d96c63`
+- Commit du code mesuré : `2dc22bb95a58f576dd8e0c52de03c33089b02904`
 - Plateforme : macOS-26.6.2-arm64-arm-64bit-Mach-O, Apple M5 Pro
-- Charge de la machine (`os.getloadavg`, 1, 5 et 15 minutes) : [6.51, 5.57, 5.25] au début, [6.33, 5.73, 5.33] à la fin.
+- Charge de la machine (`os.getloadavg`, 1, 5 et 15 minutes) : [7.56, 10.43, 8.87] au début, [6.1, 9.37, 8.58] à la fin.
 
 | Rejeu | Commande | Durée (s) | Code de sortie | Lignes de verdict affichées |
 |---|---|---|---|---|
-| FD001 (rejeu 1) | `python scripts/rejouer_pour_le_jury.py` | 6.83 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     14.0 ms  14.6 ms  15.7 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               6.9 ms   7.4 ms   8.4 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 6.5 s |
-| FD001 (rejeu 2) | `python scripts/rejouer_pour_le_jury.py` | 6.49 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     14.1 ms  15.8 ms  19.1 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               7.0 ms   8.0 ms  10.4 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 6.1 s |
-| FD001 (rejeu 3) | `python scripts/rejouer_pour_le_jury.py` | 6.5 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     14.1 ms  15.2 ms  16.4 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               7.1 ms   7.9 ms   8.6 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 6.1 s |
-| FD002 | `python scripts/rejouer_pour_le_jury.py --sous-jeu FD002` | 17.75 | 0 | LSTM (5 réseaux)     22.38   22.38   +0.00       3432.5  3432.5    +0.0   identique au fichier de prédictions ; XGBoost              23.60   23.60   +0.00       4394.7  4394.7    +0.0   identique au fichier de prédictions ; LSTM (5 réseaux)     18.3 ms  18.7 ms  19.6 ms   17.5 / 18.3 ms (2026-12-08)     objectif tenu ; XGBoost               9.8 ms  10.2 ms  10.9 ms   9.1 / 9.9 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 17.4 s |
-| FD004 moteur 25 | `python scripts/rejouer_pour_le_jury.py --sous-jeu FD004 --moteur 25` | 20.68 | 0 | LSTM (5 réseaux)     23.75   23.75   +0.00       3529.2  3529.2    +0.0   identique au fichier de prédictions ; XGBoost              24.67   24.67   +0.00       3715.2  3715.2    +0.0   identique au fichier de prédictions ; LSTM (5 réseaux)     24.2 ms  24.7 ms  25.6 ms   23.2 / 23.9 ms (2026-12-08)     objectif tenu ; XGBoost              10.0 ms  10.4 ms  10.9 ms   9.2 / 9.9 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 20.3 s |
+| FD001 (rejeu 1) | `python scripts/rejouer_pour_le_jury.py` | 8.29 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     13.1 ms  13.8 ms  14.3 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               6.1 ms   6.8 ms   7.3 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 7.9 s |
+| FD001 (rejeu 2) | `python scripts/rejouer_pour_le_jury.py` | 8.38 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     13.1 ms  13.9 ms  14.9 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               6.2 ms   6.9 ms   8.0 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 8.0 s |
+| FD001 (rejeu 3) | `python scripts/rejouer_pour_le_jury.py` | 8.22 | 0 | LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport ; XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme ; LSTM (5 réseaux)     13.2 ms  13.7 ms  14.3 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu ; XGBoost               6.3 ms   6.8 ms   7.2 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 7.9 s |
+| FD002 | `python scripts/rejouer_pour_le_jury.py --sous-jeu FD002` | 19.39 | 0 | LSTM (5 réseaux)     22.38   22.38   +0.00       3432.5  3432.5    +0.0   identique au fichier de prédictions ; XGBoost              23.60   23.60   +0.00       4394.7  4394.7    +0.0   identique au fichier de prédictions ; LSTM (5 réseaux)     17.5 ms  18.4 ms  20.8 ms   17.5 / 18.3 ms (2026-12-08)     objectif tenu ; XGBoost               9.0 ms   9.7 ms  12.4 ms   9.1 / 9.9 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 19.0 s |
+| FD004 moteur 25 | `python scripts/rejouer_pour_le_jury.py --sous-jeu FD004 --moteur 25` | 22.98 | 0 | LSTM (5 réseaux)     23.75   23.75   +0.00       3529.2  3529.2    +0.0   identique au fichier de prédictions ; XGBoost              24.67   24.67   +0.00       3715.2  3715.2    +0.0   identique au fichier de prédictions ; LSTM (5 réseaux)     23.0 ms  24.1 ms  33.3 ms   23.2 / 23.9 ms (2026-12-08)     objectif tenu ; XGBoost               9.3 ms  10.2 ms  13.3 ms   9.2 / 9.9 ms (2026-12-08)       objectif tenu ; Aucun écart. Durée totale (imports compris) : 22.6 s |
 
-Rejeu complet de FD001, 3 passages réussis : minimum 6.49 s, médiane 6.5 s, maximum 6.83 s (3 passages ne donnent pas un 95e centile).
+Rejeu complet de FD001, 3 passages réussis : minimum 8.22 s, médiane 8.29 s, maximum 8.38 s (3 passages ne donnent pas un 95e centile).
 
 Ouverture de la page « Tester un moteur » jusqu'à une prédiction (FD001, moteur 1, 5 vols reçus) :
 
 | Ouverture | Imports (s) | Lancer l'application (s) | Choisir le moteur (s) | Prédictions (s) | Total (s) | Prédiction affichée |
 |---|---|---|---|---|---|---|
-| première du processus | 1.658 | 1.214 | 0.105 | 0.299 | 3.276 | True |
-| suivante n° 1 | 0.0 | 0.09 | 0.055 | 0.236 | 0.381 | True |
-| suivante n° 2 | 0.0 | 0.095 | 0.051 | 0.214 | 0.361 | True |
+| première du processus | 1.6 | 1.197 | 0.101 | 0.292 | 3.189 | True |
+| suivante n° 1 | 0.0 | 0.09 | 0.05 | 0.199 | 0.339 | True |
+| suivante n° 2 | 0.0 | 0.088 | 0.048 | 0.199 | 0.336 | True |
 
 Le total de la première ouverture contient l'import des bibliothèques de calcul (colonne « Imports ») et le chargement des modèles de FD001 ; les suivantes, dans le même processus, n'ont ni l'un ni l'autre.
 
@@ -198,8 +198,8 @@ Changement de sous-jeu dans la page déjà ouverte (moteur 1, 5 vols reçus) : l
 
 | Changement | Changer de sous-jeu (s) | Choisir le moteur (s) | Prédictions (s) | Total (s) | Prédiction affichée |
 |---|---|---|---|---|---|
-| vers FD002 | 1.335 | 0.019 | 0.017 | 1.37 | True |
-| vers FD001 | 0.015 | 0.016 | 0.017 | 0.048 | True |
+| vers FD002 | 1.21 | 0.015 | 0.015 | 1.24 | True |
+| vers FD001 | 0.015 | 0.016 | 0.015 | 0.046 | True |
 
 Ce qu'il ne faut pas lire dans ces chiffres :
 
