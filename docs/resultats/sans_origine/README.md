@@ -4,8 +4,8 @@ Fichier GÉNÉRÉ par `scripts/entrainer_sans_origine.py` : ne pas le modifier �
 
 **Règle : le test officiel ne sert jamais à choisir (EX-10).** W et les familles de variables sont choisis en validation croisée sur le train ; le test est lu une seule fois, à la fin, avec les modèles finaux déjà écrits.
 
-- Date : 2026-12-09 ; code : commit c20998b (31 fichier(s) modifié(s) ou non suivi(s) : liste en bas de ce fichier).
-- Sous-jeux traités : FD001, FD002, FD003, FD004 ; durée totale : 2119 s (machine chargée, pas une référence de vitesse).
+- Date : 2026-12-09 ; code : commit aa2e9b8.
+- Sous-jeux traités : FD001, FD002, FD003, FD004 ; durée totale : 2810 s (machine chargée, pas une référence de vitesse).
 - Fichiers : `sans_origine.json` (tout, en valeurs agrégées), CSV bruts (une ligne par essai, par modèle, par moteur) ; modèles dans `models/sans_origine/<SOUS_JEU>__<modele>.joblib` (chemins et empreintes SHA-256 : section « Fichiers des modèles »).
 - Versions : {'python': '3.13.9', 'numpy': '2.5.3', 'pandas': '3.0.6', 'scikit-learn': '1.9.1', 'xgboost': '3.4.1', 'lightgbm': '4.7.0'}.
 
@@ -24,15 +24,16 @@ Variables : seulement les W derniers cycles observés, après la préparation du
 | §2 Références | Fait (validation croisée) ; test : sauf Ridge | Moyenne, médiane, constante 125, tirage uniforme (graine 42), Ridge sur les mêmes variables. Au test : les quatre premières seulement (Ridge n'est pas entraîné au-delà de la validation croisée). |
 | §3 Métriques de régression | Partiel | Validation croisée (`cv_resume.csv`, moyenne ± écart-type entre plis) : RMSE, MAE, R², erreur absolue médiane, erreur max, biais, score NASA (somme et moyenne), surestimés de plus de 20 cycles, MAPE (publiée mais peu informative : la RUL vraie vaut 0 au dernier cycle d'un moteur d'entraînement). Entraînement (`diagnostic_sur_sous_apprentissage.csv`, `diagnostic_par_pli.csv`) : RMSE, MAE, R² seulement. Test (`test_resume.csv`, si lu) : RMSE, MAE, MSE, R², erreur absolue médiane, erreur max, score NASA (somme et moyenne), surestimés, alertes manquées, fausses alertes, biais ; **pas de MAPE au test**. |
 | §3 Erreur par tranche de RUL | Fait | Hors pli (`cv_tranches.csv`) et au test à K = 0 (`test_tranches.csv`). |
-| §4 Classification « panne dans N cycles » | Partiel | Méthode 1 (alerte si RUL prédite ≤ N) pour N = 15, 30, 50, hors pli et au test (`cv_classification.csv`, `test_classification.csv`). Seuil choisi sur la validation (rappel minimal 0,95, précision maximale, `choisir_seuil_alerte`) : **calculé et publié** (`cv_seuil_alerte.csv`), **non adopté** : le seuil d'alerte du produit reste 30 cycles (`SEUIL_ALERTE_DEFAUT`, hors du périmètre de ce lot). **Non fait** : classifieur dédié (méthode 2) ; raison : hors du périmètre demandé pour ce lot, pas une impossibilité technique. |
+| §4 Classification « panne dans N cycles » | Fait | N = 15, 30, 50. Méthode 1 (alerte si RUL prédite ≤ N) hors pli et au test à K = 0 : matrice de confusion, accuracy avec la proportion de positifs, précision, rappel, F1, AUC ROC, précision moyenne (`cv_classification.csv`, `test_classification.csv`). Méthode 2 : classifieur XGBoost dédié, réglages fixés dans le code (aucune recherche), StratifiedGroupKFold par moteur, seuil de probabilité choisi en validation (rappel minimal 0,95, précision maximale), test en rapport seulement (`cv_classifieur.csv`, `test_classifieur.csv`). Comparaison des deux méthodes : `comparaison_methodes_classification.csv`. Seuil choisi sur la validation **calculé et publié** (`cv_seuil_alerte.csv`), **non adopté** : le seuil d'alerte du produit reste 30 cycles (`SEUIL_ALERTE_DEFAUT`). **Limites** : plis du classifieur différents de ceux de la régression ; pas de test de significativité entre les deux méthodes ; classifieur non écrit sur disque (reconstruit à chaque exécution). |
 | §5 Erreur d'entraînement contre validation | Fait, pli par pli | RMSE, MAE et R² d'entraînement et de validation de chacun des 5 plis, et diagnostic par une règle écrite avant la mesure (`diagnostic_par_pli.csv`) ; ainsi que le diagnostic global sur tout le train (`diagnostic_sur_sous_apprentissage.csv`). |
-| §5 Courbe de validation | Fait pour W seulement | Erreur d'entraînement et de validation selon W ∈ {10, 20, 30, 40, 50}, XGBoost, les quatre familles de variables (`courbe_validation_W.csv`). **Non fait** : courbe selon la profondeur ou le nombre d'arbres ; raison : hors du périmètre demandé pour ce lot (la recherche Optuna explore ces réglages, mais ne produit pas la courbe). |
-| §5 Courbe d'apprentissage | Fait (XGBoost seulement) | Erreur selon la part des moteurs d'entraînement (1/8, 1/4, 1/2, 3/4, tous ; 3 tirages), validation sur les mêmes moteurs de chaque pli (`courbe_apprentissage.csv`). LightGBM n'est pas mesuré (coût). |
+| §5 Courbe de validation | Fait (XGBoost) | Erreur d'entraînement et de validation (RMSE, MAE) selon W ∈ {10, 20, 30, 40, 50} (`courbe_validation_W.csv`), selon `max_depth` ∈ {2, 4, 6, 8, 10} puis `n_estimators` ∈ {100, 200, 400, 800} plus la valeur adoptée, un réglage à la fois, les autres réglages étant ceux adoptés (`courbes_validation_reglages.csv`). **Non fait** : courbes de validation de LightGBM ; raison : non demandé pour ce lot (coût : 5 plis × 9 valeurs d'entraînement par sous-jeu en plus). |
+| §5 Courbe d'apprentissage | Fait (XGBoost et LightGBM) | Erreur selon la part des moteurs d'entraînement (1/8, 1/4, 1/2, 3/4, tous ; 3 tirages), validation sur les mêmes moteurs de chaque pli (`courbe_apprentissage.csv`, colonne `modele`). |
 | §6 Optimisation des hyperparamètres | Fait (Optuna seulement) | Recherche TPE, graine 42, 30 essais par modèle et par sous-jeu, validation croisée seulement, réglages finaux du projet en essai 0 ; adoption par une règle écrite avant la mesure (voir « Optimisation des hyperparamètres »). **Non fait** : comparaison à une recherche aléatoire ou en grille au même budget ; validation croisée imbriquée (le gain du meilleur essai est donc optimiste) ; raison : coût de calcul, non demandé pour ce lot. |
 | §7 Choix de variables par ablation | Fait | W ∈ {10, 20, 30, 40, 50} puis familles, en validation croisée (`ablation_choix.csv`). **Non essayé** : EWMA, autres lissages que 5 cycles. |
-| §7 Importance des variables après sélection (gain, permutation) | **Non fait** | Seule l'ablation par famille et par W est faite ; aucune importance par variable n'est calculée. Raison : hors du périmètre demandé pour ce lot (pas une impossibilité technique : les arbres exposent leurs gains par variable). |
+| §7 Importance des variables après sélection (gain, permutation) | Fait, permutation pour XGBoost seulement | Gain total natif du modèle final (XGBoost et LightGBM) et importance par permutation hors pli (XGBoost : un `permutation_importance` par pli de validation, modèle du pli, 5 répétitions, graine 42, score RMSE) dans `importance_variables.csv`. **Non fait** : permutation de LightGBM (coût) ; valeurs de Shapley (Phase 5). |
 | §8 Comparaison significative | Fait, avec correction de Holm au test | Wilcoxon apparié par moteur en validation croisée pour chaque choix ; au test, test apparié (erreur absolue par moteur, K = 0) contre XGBoost et LSTM actuels si leurs prédictions sont présentes (`test_compare_actuels.csv`), avec la p-valeur corrigée de Holm sur toute la famille de comparaisons (`p_wilcoxon_holm`). |
-| §9 Figures (prédite contre vraie, résidus, ROC, matrice de confusion) | **Non fait** | Aucune figure n'est produite par ce script ; seuls des tableaux (CSV, README). Raison : hors du périmètre demandé pour ce lot ; la présentation graphique relève d'un autre travail. |
+| §9 Figures (prédite contre vraie, résidus, entraînement contre validation, courbes de validation et d'apprentissage, matrice de confusion, ROC, précision-rappel) | Fait | Sept figures, XGBoost sans origine, un panneau par sous-jeu traité (section « Figures »). La validation est « hors pli » ; le test est lu à K = 0. |
+| §9 Chaque métrique gardée ou écartée | Fait | Section « Métriques gardées ou écartées » : verdict et raison pour chaque métrique ; chiffre de cette exécution pour celles qui sont écartées (MAPE, accuracy comme critère de choix). |
 | Réseau sans origine (LSTM, CNN 1D) | **Non fait** | Raison : coût d'entraînement, limite assumée. Seuls les arbres sont « sans origine ». |
 | Suivi court (hors protocole : mesure demandée par le second jeu blanc) | Fait | Erreur et rappel des alertes quand on ne garde que les L derniers vols, en validation croisée ; règle écrite avant la mesure ; balayage du test archivé tel quel si le test est lu (voir « Suivi court »). |
 
@@ -115,37 +116,63 @@ Espace de recherche (protocole §6, `ESPACE_OPTUNA`) :
 | FD004 | xgboost_sans_origine | 1,27 – 1,99 | 0,958 – 0,966 | 3 / 2 / 0 |
 | FD004 | lightgbm_sans_origine | 1,03 – 1,65 | 0,936 – 0,950 | 3 / 2 / 0 |
 
-## Courbe d'apprentissage (XGBoost)
+## Courbe d'apprentissage (XGBoost et LightGBM)
 
 **Règle de lecture (écrite avant la mesure).** Pour chaque pli, le modele est entraine sur une part (1/8, 1/4, 1/2, 3/4, tout) des moteurs d'entrainement du pli (3 tirages par taille sauf a 100 %) et mesure sur les memes moteurs de validation. Lecture : si le RMSE de validation baisse encore d'au moins 0,3 cycle entre 3/4 et la totalite des moteurs, plus de moteurs aideraient ; sinon la courbe est plate et la limite vient des variables ou du modele.
 
-| Sous-jeu | Part des moteurs | Moteurs d'entraînement (moyenne) | RMSE entraînement | RMSE validation |
-|---|---|---|---|---|
-| FD001 | 0,125 | 10,0 | 1,23 | 14,71 |
-| FD001 | 0,250 | 20,0 | 1,67 | 12,57 |
-| FD001 | 0,500 | 40,0 | 2,40 | 11,26 |
-| FD001 | 0,750 | 60,0 | 2,99 | 10,80 |
-| FD001 | 1,000 | 80,0 | 3,49 | 10,53 |
-| FD002 | 0,125 | 26,0 | 2,74 | 13,97 |
-| FD002 | 0,250 | 52,0 | 3,97 | 13,08 |
-| FD002 | 0,500 | 104,0 | 5,61 | 12,64 |
-| FD002 | 0,750 | 156,0 | 6,71 | 12,34 |
-| FD002 | 1,000 | 208,0 | 7,34 | 12,22 |
-| FD003 | 0,125 | 10,0 | 1,70 | 15,50 |
-| FD003 | 0,250 | 20,0 | 2,34 | 12,78 |
-| FD003 | 0,500 | 40,0 | 3,49 | 11,80 |
-| FD003 | 0,750 | 60,0 | 4,21 | 10,98 |
-| FD003 | 1,000 | 80,0 | 4,76 | 10,57 |
-| FD004 | 0,125 | 25,0 | 3,84 | 14,50 |
-| FD004 | 0,250 | 50,0 | 5,19 | 13,88 |
-| FD004 | 0,500 | 100,0 | 6,56 | 13,07 |
-| FD004 | 0,750 | 149,2 | 7,32 | 12,86 |
-| FD004 | 1,000 | 199,2 | 7,99 | 12,52 |
+| Sous-jeu | Modèle | Part des moteurs | Moteurs d'entraînement (moyenne) | RMSE entraînement | RMSE validation |
+|---|---|---|---|---|---|
+| FD001 | XGBoost | 0,125 | 10,0 | 1,23 | 14,71 |
+| FD001 | XGBoost | 0,250 | 20,0 | 1,67 | 12,57 |
+| FD001 | XGBoost | 0,500 | 40,0 | 2,40 | 11,26 |
+| FD001 | XGBoost | 0,750 | 60,0 | 2,99 | 10,80 |
+| FD001 | XGBoost | 1,000 | 80,0 | 3,49 | 10,53 |
+| FD001 | LightGBM | 0,125 | 10,0 | 0,48 | 14,20 |
+| FD001 | LightGBM | 0,250 | 20,0 | 0,90 | 12,22 |
+| FD001 | LightGBM | 0,500 | 40,0 | 1,81 | 11,00 |
+| FD001 | LightGBM | 0,750 | 60,0 | 2,72 | 10,60 |
+| FD001 | LightGBM | 1,000 | 80,0 | 3,45 | 10,45 |
+| FD002 | XGBoost | 0,125 | 26,0 | 2,74 | 13,97 |
+| FD002 | XGBoost | 0,250 | 52,0 | 3,97 | 13,08 |
+| FD002 | XGBoost | 0,500 | 104,0 | 5,61 | 12,64 |
+| FD002 | XGBoost | 0,750 | 156,0 | 6,71 | 12,34 |
+| FD002 | XGBoost | 1,000 | 208,0 | 7,34 | 12,22 |
+| FD002 | LightGBM | 0,125 | 26,0 | 3,43 | 14,12 |
+| FD002 | LightGBM | 0,250 | 52,0 | 3,80 | 13,13 |
+| FD002 | LightGBM | 0,500 | 104,0 | 5,60 | 12,68 |
+| FD002 | LightGBM | 0,750 | 156,0 | 6,83 | 12,34 |
+| FD002 | LightGBM | 1,000 | 208,0 | 7,61 | 12,22 |
+| FD003 | XGBoost | 0,125 | 10,0 | 1,70 | 15,50 |
+| FD003 | XGBoost | 0,250 | 20,0 | 2,34 | 12,78 |
+| FD003 | XGBoost | 0,500 | 40,0 | 3,49 | 11,80 |
+| FD003 | XGBoost | 0,750 | 60,0 | 4,21 | 10,98 |
+| FD003 | XGBoost | 1,000 | 80,0 | 4,76 | 10,57 |
+| FD003 | LightGBM | 0,125 | 10,0 | 0,57 | 15,12 |
+| FD003 | LightGBM | 0,250 | 20,0 | 0,90 | 12,61 |
+| FD003 | LightGBM | 0,500 | 40,0 | 1,77 | 11,66 |
+| FD003 | LightGBM | 0,750 | 60,0 | 2,53 | 10,90 |
+| FD003 | LightGBM | 1,000 | 80,0 | 3,19 | 10,52 |
+| FD004 | XGBoost | 0,125 | 25,0 | 3,84 | 14,50 |
+| FD004 | XGBoost | 0,250 | 50,0 | 5,19 | 13,88 |
+| FD004 | XGBoost | 0,500 | 100,0 | 6,56 | 13,07 |
+| FD004 | XGBoost | 0,750 | 149,2 | 7,32 | 12,86 |
+| FD004 | XGBoost | 1,000 | 199,2 | 7,99 | 12,52 |
+| FD004 | LightGBM | 0,125 | 25,0 | 8,33 | 14,62 |
+| FD004 | LightGBM | 0,250 | 50,0 | 8,48 | 13,84 |
+| FD004 | LightGBM | 0,500 | 100,0 | 8,81 | 13,08 |
+| FD004 | LightGBM | 0,750 | 149,2 | 9,33 | 12,88 |
+| FD004 | LightGBM | 1,000 | 199,2 | 9,86 | 12,59 |
 
-- FD001 : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,27 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
-- FD002 : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,12 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
-- FD003 : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,41 cycle : plus de moteurs aideraient.
-- FD004 : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,34 cycle : plus de moteurs aideraient.
+- FD001, XGBoost : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,27 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
+- FD001, LightGBM : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,15 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
+- FD002, XGBoost : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,12 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
+- FD002, LightGBM : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,12 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
+- FD003, XGBoost : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,41 cycle : plus de moteurs aideraient.
+- FD003, LightGBM : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,38 cycle : plus de moteurs aideraient.
+- FD004, XGBoost : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,34 cycle : plus de moteurs aideraient.
+- FD004, LightGBM : baisse du RMSE de validation entre 3/4 et tous les moteurs = +0,29 cycle : plus de moteurs n'aideraient pas (courbe plate au sens de la règle).
+
+Contrairement à l'ablation, la courbe d'apprentissage compare des tailles d'entraînement : elle ne choisit rien. Elle est dans `courbe_apprentissage.csv` (une ligne par pli, taille et tirage) et `courbe_apprentissage_resume.csv`.
 
 ## Seuil d'alerte choisi sur la validation (protocole §4), non adopté
 
@@ -177,6 +204,242 @@ Règle du protocole : parmi les seuils qui donnent un rappel d'au moins 0,95 en 
 | FD004 | lightgbm_sans_origine | 15 | 23,8 | 69,0 % | 95,0 % | 75,4 % | 89,2 % |
 | FD004 | lightgbm_sans_origine | 30 | 37,8 | 82,7 % | 95,0 % | 83,1 % | 92,4 % |
 | FD004 | lightgbm_sans_origine | 50 | 60,2 | 84,7 % | 95,0 % | 87,0 % | 92,7 % |
+
+## Courbes de validation selon la complexité (protocole §5)
+
+XGBoost sans origine, W et familles retenus, réglages adoptés pour tout le reste ; un seul réglage varie à la fois (`max_depth` ∈ {2, 4, 6, 8, 10}, puis `n_estimators` ∈ {100, 200, 400, 800} plus la valeur adoptée). Mêmes 5 plis que le reste ; erreur d'entraînement et de validation (RMSE, MAE), moyennes entre plis. Pour `n_estimators`, un seul entraînement à 800 arbres par pli, puis arbres tronqués (`iteration_range`) : les n premiers arbres sont ceux d'un modèle à n arbres (vérifié par `tests/test_sans_origine.py`). Cette courbe décrit, elle ne choisit rien : les réglages viennent d'Optuna. Détail par pli : `courbes_validation_reglages.csv`. Marque ★ : valeur des réglages adoptés.
+
+| Sous-jeu | Réglage | Valeur | RMSE entraînement | RMSE validation ± écart-type | MAE entraînement | MAE validation |
+|---|---|---|---|---|---|---|
+| FD001 | max_depth | 2 | 11,00 | 12,44 ± 0,53 | 8,32 | 9,48 |
+| FD001 | max_depth | 4 | 7,96 | 10,93 ± 0,46 | 5,64 | 7,92 |
+| FD001 | max_depth | 6 | 5,50 | 10,59 ± 0,54 | 3,72 | 7,50 |
+| FD001 | max_depth | 8 ★ | 3,49 | 10,53 ± 0,57 | 2,28 | 7,41 |
+| FD001 | max_depth | 10 | 2,30 | 10,52 ± 0,58 | 1,45 | 7,39 |
+| FD001 | n_estimators | 100 | 8,99 | 12,21 ± 0,55 | 7,65 | 10,21 |
+| FD001 | n_estimators | 200 | 5,90 | 10,67 ± 0,58 | 4,09 | 7,70 |
+| FD001 | n_estimators | 400 | 4,01 | 10,52 ± 0,57 | 2,63 | 7,42 |
+| FD001 | n_estimators | 467 ★ | 3,49 | 10,53 ± 0,57 | 2,28 | 7,41 |
+| FD001 | n_estimators | 800 | 1,97 | 10,55 ± 0,57 | 1,29 | 7,41 |
+| FD002 | max_depth | 2 | 13,86 | 14,40 ± 0,58 | 10,52 | 10,95 |
+| FD002 | max_depth | 4 | 11,46 | 12,83 ± 0,52 | 8,28 | 9,31 |
+| FD002 | max_depth | 6 | 9,50 | 12,33 ± 0,51 | 6,60 | 8,67 |
+| FD002 | max_depth | 8 ★ | 7,34 | 12,22 ± 0,48 | 4,97 | 8,50 |
+| FD002 | max_depth | 10 | 5,26 | 12,18 ± 0,48 | 3,51 | 8,45 |
+| FD002 | n_estimators | 100 | 17,94 | 19,05 ± 0,20 | 16,29 | 17,28 |
+| FD002 | n_estimators | 200 | 11,24 | 13,57 ± 0,40 | 9,34 | 11,09 |
+| FD002 | n_estimators | 400 | 8,49 | 12,30 ± 0,49 | 5,92 | 8,68 |
+| FD002 | n_estimators | 626 ★ | 7,34 | 12,22 ± 0,48 | 4,97 | 8,50 |
+| FD002 | n_estimators | 800 | 6,66 | 12,22 ± 0,47 | 4,48 | 8,48 |
+| FD003 | max_depth | 2 | 11,55 | 13,01 ± 0,69 | 8,06 | 9,07 |
+| FD003 | max_depth | 4 | 8,28 | 11,13 ± 0,59 | 5,48 | 7,36 |
+| FD003 | max_depth | 6 | 5,81 | 10,62 ± 0,55 | 3,69 | 6,78 |
+| FD003 | max_depth | 8 | 3,81 | 10,57 ± 0,50 | 2,35 | 6,66 |
+| FD003 | max_depth | 10 | 2,54 | 10,60 ± 0,53 | 1,52 | 6,67 |
+| FD003 | n_estimators | 100 | 13,62 | 15,78 ± 0,57 | 12,04 | 13,83 |
+| FD003 | n_estimators | 200 | 7,49 | 11,43 ± 0,62 | 5,77 | 8,39 |
+| FD003 | n_estimators | 400 | 5,39 | 10,63 ± 0,57 | 3,39 | 6,76 |
+| FD003 | n_estimators | 530 ★ | 4,76 | 10,57 ± 0,52 | 2,97 | 6,69 |
+| FD003 | n_estimators | 800 | 3,58 | 10,56 ± 0,50 | 2,25 | 6,67 |
+| FD004 | max_depth | 2 | 13,72 | 14,26 ± 1,68 | 9,25 | 9,66 |
+| FD004 | max_depth | 4 | 11,73 | 13,02 ± 1,85 | 7,68 | 8,56 |
+| FD004 | max_depth | 6 | 9,86 | 12,63 ± 1,87 | 6,28 | 8,07 |
+| FD004 | max_depth | 8 ★ | 7,99 | 12,52 ± 1,84 | 5,00 | 7,88 |
+| FD004 | max_depth | 10 | 6,39 | 12,51 ± 1,84 | 3,92 | 7,83 |
+| FD004 | n_estimators | 100 | 13,09 | 14,78 ± 1,20 | 10,82 | 12,03 |
+| FD004 | n_estimators | 200 | 9,76 | 12,74 ± 1,76 | 6,54 | 8,46 |
+| FD004 | n_estimators | 400 | 8,18 | 12,52 ± 1,85 | 5,12 | 7,88 |
+| FD004 | n_estimators | 430 ★ | 7,99 | 12,52 ± 1,84 | 5,00 | 7,88 |
+| FD004 | n_estimators | 800 | 6,01 | 12,56 ± 1,82 | 3,72 | 7,90 |
+
+- FD001, max_depth : RMSE de validation le plus bas à 10 (10,52) ; valeur adoptée 8 (10,53).
+- FD001, n_estimators : RMSE de validation le plus bas à 400 (10,52) ; valeur adoptée 467 (10,53).
+- FD002, max_depth : RMSE de validation le plus bas à 10 (12,18) ; valeur adoptée 8 (12,22).
+- FD002, n_estimators : RMSE de validation le plus bas à 800 (12,22) ; valeur adoptée 626 (12,22).
+- FD003, max_depth : RMSE de validation le plus bas à 8 (10,57) ; la valeur adoptée n'est pas dans la grille.
+- FD003, n_estimators : RMSE de validation le plus bas à 800 (10,56) ; valeur adoptée 530 (10,57).
+- FD004, max_depth : RMSE de validation le plus bas à 10 (12,51) ; valeur adoptée 8 (12,52).
+- FD004, n_estimators : RMSE de validation le plus bas à 400 (12,52) ; valeur adoptée 430 (12,52).
+
+## Classification « panne dans N cycles » (protocole §4)
+
+Classe positive : RUL vraie ≤ N (validation : RUL plafonnée à 125 ; test : RUL vraie non plafonnée). N = 15, 30, 50. Matrices de confusion (lignes = vrai, colonnes = prédit : vn, fp, fn, vp), accuracy avec la proportion de positifs, précision, rappel, F1, AUC ROC et précision moyenne sont dans `cv_classification.csv` et `test_classification.csv` (méthode 1, seuil = N), `cv_classifieur.csv` et `test_classifieur.csv` (méthode 2). La comparaison des deux méthodes est dans `comparaison_methodes_classification.csv`.
+
+**Méthode 2 (classifieur dédié).** Un XGBClassifier par horizon N (15, 30, 50), étiquette 1 si la RUL vraie plafonnée est ≤ N, sur les mêmes variables que la régression, réglages fixés dans le code (`REGLAGES_CLASSIFIEUR`), validation par StratifiedGroupKFold (5 plis, mélange, graine 42, groupes = moteurs : un moteur n'est jamais des deux côtés). Le seuil de probabilité est choisi sur les probabilités hors pli de la validation SEULEMENT : rappel minimal 0,95, précision maximale (même règle que `choisir_seuil_alerte`). Au test, le seuil est celui de la validation et le test est un rapport. La méthode 1 (régression, alerte si RUL prédite ≤ seuil) est lue de la même façon, avec son seuil choisi par la même règle sur les prédictions hors pli.
+
+Réglages du classifieur (fixés dans le code, aucune recherche) : {"colsample_bytree": 0.8, "eval_metric": "logloss", "learning_rate": 0.05, "max_depth": 4, "min_child_weight": 5.0, "n_estimators": 300, "n_jobs": 4, "random_state": 42, "reg_lambda": 10.0, "subsample": 0.8}.
+
+Limites. (1) Les plis du classifieur (StratifiedGroupKFold) ne sont pas ceux de la régression (GroupKFold) : les deux méthodes sont comparées sur les mêmes lignes d'entraînement, mais pas avec le même découpage. (2) En validation, le seuil est choisi et les métriques sont calculées sur les mêmes prédictions hors pli : précision et rappel au seuil choisi sont légèrement optimistes ; seul le test est indépendant du choix. (3) Le seuil d'alerte du produit reste 30 cycles : le seuil choisi est publié, pas adopté.
+
+### Méthode 1 (alerte si RUL prédite ≤ N), XGBoost sans origine
+
+| Sous-jeu | Partie | N | Positifs | vn | fp | fn | vp | Accuracy | Précision | Rappel | F1 | AUC ROC | Précision moyenne |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| FD001 | validation | 15 | 7,8 % | 18914 | 117 | 177 | 1423 | 98,6 % | 92,4 % | 88,9 % | 0,906 | 0,997 | 0,974 |
+| FD001 | validation | 30 | 15,0 % | 17337 | 194 | 356 | 2744 | 97,3 % | 93,4 % | 88,5 % | 0,909 | 0,996 | 0,980 |
+| FD001 | validation | 50 | 24,7 % | 15315 | 216 | 475 | 4625 | 96,7 % | 95,5 % | 90,7 % | 0,930 | 0,996 | 0,987 |
+| FD001 | test K = 0 | 15 | 10,0 % | 88 | 2 | 2 | 8 | 96,0 % | 80,0 % | 80,0 % | 0,800 | 0,991 | 0,923 |
+| FD001 | test K = 0 | 30 | 25,0 % | 75 | 0 | 3 | 22 | 97,0 % | 100,0 % | 88,0 % | 0,936 | 0,996 | 0,990 |
+| FD001 | test K = 0 | 50 | 33,0 % | 65 | 2 | 4 | 29 | 94,0 % | 93,5 % | 87,9 % | 0,906 | 0,990 | 0,981 |
+| FD002 | validation | 15 | 7,7 % | 49313 | 286 | 479 | 3681 | 98,6 % | 92,8 % | 88,5 % | 0,906 | 0,998 | 0,976 |
+| FD002 | validation | 30 | 15,0 % | 45345 | 354 | 911 | 7149 | 97,6 % | 95,3 % | 88,7 % | 0,919 | 0,997 | 0,983 |
+| FD002 | validation | 50 | 24,7 % | 39813 | 686 | 1461 | 11799 | 96,0 % | 94,5 % | 89,0 % | 0,917 | 0,993 | 0,981 |
+| FD002 | test K = 0 | 15 | 17,8 % | 211 | 2 | 9 | 37 | 95,8 % | 94,9 % | 80,4 % | 0,871 | 0,995 | 0,977 |
+| FD002 | test K = 0 | 30 | 23,6 % | 196 | 2 | 1 | 60 | 98,8 % | 96,8 % | 98,4 % | 0,976 | 0,999 | 0,997 |
+| FD002 | test K = 0 | 50 | 34,0 % | 169 | 2 | 4 | 84 | 97,7 % | 97,7 % | 95,5 % | 0,966 | 0,996 | 0,993 |
+| FD003 | validation | 15 | 6,5 % | 23026 | 94 | 184 | 1416 | 98,9 % | 93,8 % | 88,5 % | 0,911 | 0,998 | 0,975 |
+| FD003 | validation | 30 | 12,5 % | 21503 | 117 | 330 | 2770 | 98,2 % | 95,9 % | 89,4 % | 0,925 | 0,998 | 0,986 |
+| FD003 | validation | 50 | 20,6 % | 19385 | 235 | 546 | 4554 | 96,8 % | 95,1 % | 89,3 % | 0,921 | 0,996 | 0,985 |
+| FD003 | test K = 0 | 15 | 10,0 % | 90 | 0 | 2 | 8 | 98,0 % | 100,0 % | 80,0 % | 0,889 | 0,997 | 0,973 |
+| FD003 | test K = 0 | 30 | 20,0 % | 78 | 2 | 1 | 19 | 97,0 % | 90,5 % | 95,0 % | 0,927 | 0,999 | 0,995 |
+| FD003 | test K = 0 | 50 | 29,0 % | 68 | 3 | 2 | 27 | 95,0 % | 90,0 % | 93,1 % | 0,915 | 0,990 | 0,978 |
+| FD004 | validation | 15 | 6,5 % | 56887 | 378 | 934 | 3050 | 97,9 % | 89,0 % | 76,6 % | 0,823 | 0,993 | 0,908 |
+| FD004 | validation | 30 | 12,6 % | 52967 | 563 | 1264 | 6455 | 97,0 % | 92,0 % | 83,6 % | 0,876 | 0,993 | 0,944 |
+| FD004 | validation | 50 | 20,7 % | 47664 | 886 | 1652 | 11047 | 95,9 % | 92,6 % | 87,0 % | 0,897 | 0,990 | 0,954 |
+| FD004 | test K = 0 | 15 | 14,5 % | 211 | 1 | 16 | 20 | 93,1 % | 95,2 % | 55,6 % | 0,702 | 0,987 | 0,937 |
+| FD004 | test K = 0 | 30 | 21,4 % | 191 | 4 | 7 | 46 | 95,6 % | 92,0 % | 86,8 % | 0,893 | 0,991 | 0,972 |
+| FD004 | test K = 0 | 50 | 32,3 % | 167 | 1 | 7 | 73 | 96,8 % | 98,6 % | 91,2 % | 0,948 | 0,997 | 0,993 |
+
+### Méthode 2 (classifieur dédié), seuil de probabilité choisi en validation
+
+| Sous-jeu | Partie | N | Seuil de probabilité | Positifs | vn | fp | fn | vp | Accuracy | Précision | Rappel | F1 | AUC ROC | Précision moyenne |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| FD001 | validation | 15 | 0,275 | 7,8 % | 18822 | 209 | 79 | 1521 | 98,6 % | 87,9 % | 95,1 % | 0,914 | 0,998 | 0,980 |
+| FD001 | validation | 30 | 0,424 | 15,0 % | 17290 | 241 | 154 | 2946 | 98,1 % | 92,4 % | 95,0 % | 0,937 | 0,998 | 0,987 |
+| FD001 | validation | 50 | 0,366 | 24,7 % | 15195 | 336 | 253 | 4847 | 97,1 % | 93,5 % | 95,0 % | 0,943 | 0,996 | 0,989 |
+| FD001 | test K = 0 | 15 | 0,275 | 10,0 % | 88 | 2 | 1 | 9 | 97,0 % | 81,8 % | 90,0 % | 0,857 | 0,994 | 0,954 |
+| FD001 | test K = 0 | 30 | 0,424 | 25,0 % | 74 | 1 | 5 | 20 | 94,0 % | 95,2 % | 80,0 % | 0,870 | 0,996 | 0,987 |
+| FD001 | test K = 0 | 50 | 0,366 | 33,0 % | 63 | 4 | 4 | 29 | 92,0 % | 87,9 % | 87,9 % | 0,879 | 0,987 | 0,977 |
+| FD002 | validation | 15 | 0,305 | 7,7 % | 49067 | 532 | 208 | 3952 | 98,6 % | 88,1 % | 95,0 % | 0,914 | 0,998 | 0,979 |
+| FD002 | validation | 30 | 0,302 | 15,0 % | 44813 | 886 | 403 | 7657 | 97,6 % | 89,6 % | 95,0 % | 0,922 | 0,997 | 0,984 |
+| FD002 | validation | 50 | 0,295 | 24,7 % | 38950 | 1549 | 663 | 12597 | 95,9 % | 89,0 % | 95,0 % | 0,919 | 0,994 | 0,982 |
+| FD002 | test K = 0 | 15 | 0,305 | 17,8 % | 210 | 3 | 8 | 38 | 95,8 % | 92,7 % | 82,6 % | 0,874 | 0,996 | 0,979 |
+| FD002 | test K = 0 | 30 | 0,302 | 23,6 % | 194 | 4 | 1 | 60 | 98,1 % | 93,8 % | 98,4 % | 0,960 | 0,999 | 0,998 |
+| FD002 | test K = 0 | 50 | 0,295 | 34,0 % | 163 | 8 | 1 | 87 | 96,5 % | 91,6 % | 98,9 % | 0,951 | 0,996 | 0,994 |
+| FD003 | validation | 15 | 0,330 | 6,5 % | 22956 | 164 | 80 | 1520 | 99,0 % | 90,3 % | 95,0 % | 0,926 | 0,999 | 0,984 |
+| FD003 | validation | 30 | 0,456 | 12,5 % | 21398 | 222 | 155 | 2945 | 98,5 % | 93,0 % | 95,0 % | 0,940 | 0,998 | 0,989 |
+| FD003 | validation | 50 | 0,344 | 20,6 % | 19217 | 403 | 255 | 4845 | 97,3 % | 92,3 % | 95,0 % | 0,936 | 0,997 | 0,988 |
+| FD003 | test K = 0 | 15 | 0,330 | 10,0 % | 89 | 1 | 0 | 10 | 99,0 % | 90,9 % | 100,0 % | 0,952 | 0,998 | 0,981 |
+| FD003 | test K = 0 | 30 | 0,456 | 20,0 % | 78 | 2 | 1 | 19 | 97,0 % | 90,5 % | 95,0 % | 0,927 | 0,998 | 0,993 |
+| FD003 | test K = 0 | 50 | 0,344 | 29,0 % | 65 | 6 | 1 | 28 | 93,0 % | 82,4 % | 96,6 % | 0,889 | 0,991 | 0,980 |
+| FD004 | validation | 15 | 0,240 | 6,5 % | 56427 | 838 | 199 | 3785 | 98,3 % | 81,9 % | 95,0 % | 0,880 | 0,997 | 0,946 |
+| FD004 | validation | 30 | 0,291 | 12,6 % | 52406 | 1124 | 383 | 7336 | 97,5 % | 86,7 % | 95,0 % | 0,907 | 0,995 | 0,965 |
+| FD004 | validation | 50 | 0,260 | 20,7 % | 46638 | 1912 | 634 | 12065 | 95,8 % | 86,3 % | 95,0 % | 0,905 | 0,991 | 0,967 |
+| FD004 | test K = 0 | 15 | 0,240 | 14,5 % | 211 | 1 | 7 | 29 | 96,8 % | 96,7 % | 80,6 % | 0,879 | 0,997 | 0,982 |
+| FD004 | test K = 0 | 30 | 0,291 | 21,4 % | 188 | 7 | 2 | 51 | 96,4 % | 87,9 % | 96,2 % | 0,919 | 0,996 | 0,986 |
+| FD004 | test K = 0 | 50 | 0,260 | 32,3 % | 160 | 8 | 0 | 80 | 96,8 % | 90,9 % | 100,0 % | 0,952 | 0,996 | 0,992 |
+
+### Méthode 1 contre méthode 2 (seuils choisis en validation : rappel minimal 0,95, précision maximale)
+
+| Sous-jeu | Partie | N | AUC (1 / 2) | Précision moyenne (1 / 2) | Rappel au seuil (1 / 2) | Précision au seuil (1 / 2) | Seuil (1, cycles / 2, probabilité) |
+|---|---|---|---|---|---|---|---|
+| FD001 | validation | 15 | 0,997 / 0,998 | 0,974 / 0,980 | 95,0 % / 95,1 % | 86,1 % / 87,9 % | 17,3 / 0,275 |
+| FD001 | validation | 30 | 0,996 / 0,998 | 0,980 / 0,987 | 95,0 % / 95,0 % | 87,2 % / 92,4 % | 34,7 / 0,424 |
+| FD001 | validation | 50 | 0,996 / 0,996 | 0,987 / 0,989 | 95,0 % / 95,0 % | 92,5 % / 93,5 % | 54,3 / 0,366 |
+| FD001 | test K = 0 | 15 | 0,991 / 0,994 | 0,923 / 0,954 | 100,0 % / 90,0 % | 83,3 % / 81,8 % | 17,3 / 0,275 |
+| FD001 | test K = 0 | 30 | 0,996 / 0,996 | 0,990 / 0,987 | 92,0 % / 80,0 % | 88,5 % / 95,2 % | 34,7 / 0,424 |
+| FD001 | test K = 0 | 50 | 0,990 / 0,987 | 0,981 / 0,977 | 90,9 % / 87,9 % | 90,9 % / 87,9 % | 54,3 / 0,366 |
+| FD002 | validation | 15 | 0,998 / 0,998 | 0,976 / 0,979 | 95,0 % / 95,0 % | 87,3 % / 88,1 % | 17,3 / 0,305 |
+| FD002 | validation | 30 | 0,997 / 0,997 | 0,983 / 0,984 | 95,0 % / 95,0 % | 88,9 % / 89,6 % | 34,8 / 0,302 |
+| FD002 | validation | 50 | 0,993 / 0,994 | 0,981 / 0,982 | 95,0 % / 95,0 % | 88,0 % / 89,0 % | 57,5 / 0,295 |
+| FD002 | test K = 0 | 15 | 0,995 / 0,996 | 0,977 / 0,979 | 89,1 % / 82,6 % | 91,1 % / 92,7 % | 17,3 / 0,305 |
+| FD002 | test K = 0 | 30 | 0,999 / 0,999 | 0,997 / 0,998 | 98,4 % / 98,4 % | 96,8 % / 93,8 % | 34,8 / 0,302 |
+| FD002 | test K = 0 | 50 | 0,996 / 0,996 | 0,993 / 0,994 | 96,6 % / 98,9 % | 91,4 % / 91,6 % | 57,5 / 0,295 |
+| FD003 | validation | 15 | 0,998 / 0,999 | 0,975 / 0,984 | 95,0 % / 95,0 % | 88,1 % / 90,3 % | 17,2 / 0,330 |
+| FD003 | validation | 30 | 0,998 / 0,998 | 0,986 / 0,989 | 95,0 % / 95,0 % | 89,9 % / 93,0 % | 34,1 / 0,456 |
+| FD003 | validation | 50 | 0,996 / 0,997 | 0,985 / 0,988 | 95,0 % / 95,0 % | 90,4 % / 92,3 % | 56,0 / 0,344 |
+| FD003 | test K = 0 | 15 | 0,997 / 0,998 | 0,973 / 0,981 | 90,0 % / 100,0 % | 90,0 % / 90,9 % | 17,2 / 0,330 |
+| FD003 | test K = 0 | 30 | 0,999 / 0,998 | 0,995 / 0,993 | 100,0 % / 95,0 % | 90,9 % / 90,5 % | 34,1 / 0,456 |
+| FD003 | test K = 0 | 50 | 0,990 / 0,991 | 0,978 / 0,980 | 96,6 % / 96,6 % | 77,8 % / 82,4 % | 56,0 / 0,344 |
+| FD004 | validation | 15 | 0,993 / 0,997 | 0,908 / 0,946 | 95,0 % / 95,0 % | 66,5 % / 81,9 % | 24,5 / 0,240 |
+| FD004 | validation | 30 | 0,993 / 0,995 | 0,944 / 0,965 | 95,0 % / 95,0 % | 81,6 % / 86,7 % | 38,1 / 0,291 |
+| FD004 | validation | 50 | 0,990 / 0,991 | 0,954 / 0,967 | 95,0 % / 95,0 % | 84,8 % / 86,3 % | 60,4 / 0,260 |
+| FD004 | test K = 0 | 15 | 0,987 / 0,997 | 0,937 / 0,982 | 94,4 % / 80,6 % | 77,3 % / 96,7 % | 24,5 / 0,240 |
+| FD004 | test K = 0 | 30 | 0,991 / 0,996 | 0,972 / 0,986 | 94,3 % / 96,2 % | 79,4 % / 87,9 % | 38,1 / 0,291 |
+| FD004 | test K = 0 | 50 | 0,997 / 0,996 | 0,993 / 0,992 | 100,0 % / 100,0 % | 90,9 % / 90,9 % | 60,4 / 0,260 |
+
+Lecture, sur 24 comparaisons (sous-jeu, partie, N) : l'AUC de la méthode 2 est strictement supérieure à celle de la méthode 1 dans 20 cas, la précision moyenne dans 20 cas. Aucun test de significativité n'est fait entre les deux méthodes (les plis ne sont pas les mêmes) : ces comptes décrivent, ils ne concluent pas.
+
+## Importance des variables après sélection (protocole §7)
+
+Deux mesures, dans `importance_variables.csv` (toutes les variables). **Gain natif** du modèle final (celui qui est écrit) : gain total de chaque variable (XGBoost `total_gain`, LightGBM `gain`), en part du gain total. **Permutation hors pli** (XGBoost seulement) : sur chaque pli, `sklearn.inspection.permutation_importance` sur les moteurs de validation avec le modèle du pli, 5 répétitions, graine 42, score RMSE ; valeur = hausse du RMSE (cycles) quand la variable est mélangée, moyenne entre les 5 plis. Des variables corrélées (une même grandeur peut apparaître par plusieurs capteurs et par deux familles) se partagent l'information : mélanger l'une laisse les autres la porter, donc la permutation peut sous-estimer des variables redondantes. **Non fait** : permutation pour LightGBM (coût : une prédiction par variable, répétition et pli) ; valeurs de Shapley (Phase 5).
+
+Dix premières variables de XGBoost sans origine, classées par permutation :
+
+| Sous-jeu | Rang | Variable | Hausse du RMSE par permutation ± écart-type entre plis | Part du gain total | Rang par gain |
+|---|---|---|---|---|---|
+| FD001 | 1 | `sensor_12_pente50` | 1,830 ± 0,207 | 3,6 % | 7 |
+| FD001 | 2 | `sensor_11_pente50` | 1,826 ± 0,222 | 5,9 % | 4 |
+| FD001 | 3 | `sensor_4_derniere` | 1,712 ± 0,168 | 28,6 % | 1 |
+| FD001 | 4 | `sensor_4_pente50` | 1,573 ± 0,332 | 3,3 % | 9 |
+| FD001 | 5 | `sensor_11_derniere` | 1,557 ± 0,387 | 14,5 % | 2 |
+| FD001 | 6 | `sensor_9_derniere` | 1,319 ± 0,098 | 4,3 % | 6 |
+| FD001 | 7 | `sensor_7_pente50` | 1,251 ± 0,433 | 2,2 % | 11 |
+| FD001 | 8 | `sensor_14_pente50` | 1,154 ± 0,396 | 1,2 % | 18 |
+| FD001 | 9 | `sensor_2_pente50` | 1,097 ± 0,278 | 1,5 % | 15 |
+| FD001 | 10 | `sensor_9_pente50` | 0,978 ± 0,377 | 1,0 % | 22 |
+| FD002 | 1 | `sensor_11_derniere` | 3,740 ± 0,230 | 32,4 % | 1 |
+| FD002 | 2 | `sensor_11_pente50` | 3,602 ± 0,424 | 8,6 % | 4 |
+| FD002 | 3 | `sensor_15_pente50` | 1,674 ± 0,111 | 4,1 % | 6 |
+| FD002 | 4 | `sensor_4_pente50` | 1,585 ± 0,155 | 4,0 % | 7 |
+| FD002 | 5 | `sensor_4_derniere` | 1,541 ± 0,097 | 20,0 % | 2 |
+| FD002 | 6 | `sensor_17_pente50` | 0,743 ± 0,128 | 1,6 % | 9 |
+| FD002 | 7 | `sensor_15_derniere` | 0,738 ± 0,105 | 8,9 % | 3 |
+| FD002 | 8 | `sensor_14_pente50` | 0,604 ± 0,184 | 1,1 % | 13 |
+| FD002 | 9 | `sensor_9_pente50` | 0,497 ± 0,207 | 1,2 % | 11 |
+| FD002 | 10 | `sensor_12_pente50` | 0,449 ± 0,071 | 1,1 % | 12 |
+| FD003 | 1 | `sensor_11_derniere` | 4,038 ± 0,617 | 42,1 % | 1 |
+| FD003 | 2 | `sensor_11_pente40` | 3,619 ± 0,642 | 9,0 % | 3 |
+| FD003 | 3 | `sensor_12_pente40` | 2,244 ± 0,798 | 3,3 % | 6 |
+| FD003 | 4 | `sensor_4_pente40` | 1,406 ± 0,120 | 2,4 % | 8 |
+| FD003 | 5 | `sensor_9_pente40` | 1,190 ± 0,480 | 3,0 % | 7 |
+| FD003 | 6 | `sensor_9_derniere` | 1,113 ± 0,204 | 7,1 % | 5 |
+| FD003 | 7 | `sensor_7_pente40` | 1,042 ± 0,387 | 1,7 % | 11 |
+| FD003 | 8 | `sensor_14_pente40` | 0,896 ± 0,394 | 1,7 % | 10 |
+| FD003 | 9 | `sensor_17_derniere` | 0,701 ± 0,211 | 9,5 % | 2 |
+| FD003 | 10 | `sensor_13_pente40` | 0,687 ± 0,262 | 1,1 % | 14 |
+| FD004 | 1 | `sensor_11_derniere` | 5,255 ± 0,943 | 34,6 % | 1 |
+| FD004 | 2 | `sensor_11_pente50` | 3,053 ± 0,642 | 8,4 % | 4 |
+| FD004 | 3 | `sensor_4_pente50` | 1,711 ± 0,529 | 4,3 % | 7 |
+| FD004 | 4 | `sensor_4_derniere` | 1,410 ± 0,383 | 10,4 % | 3 |
+| FD004 | 5 | `sensor_14_pente50` | 1,057 ± 0,567 | 2,2 % | 10 |
+| FD004 | 6 | `sensor_9_pente50` | 0,963 ± 0,505 | 2,4 % | 9 |
+| FD004 | 7 | `sensor_17_derniere` | 0,798 ± 0,331 | 6,4 % | 6 |
+| FD004 | 8 | `sensor_9_derniere` | 0,762 ± 0,283 | 7,0 % | 5 |
+| FD004 | 9 | `sensor_2_pente50` | 0,622 ± 0,139 | 1,1 % | 11 |
+| FD004 | 10 | `sensor_15_pente50` | 0,603 ± 0,192 | 1,0 % | 14 |
+
+Cinq premières variables par gain natif de LightGBM sans origine :
+
+| Sous-jeu | Rang | Variable | Part du gain total |
+|---|---|---|---|
+| FD001 | 1 | `sensor_4_derniere` | 24,3 % |
+| FD001 | 2 | `sensor_11_derniere` | 15,3 % |
+| FD001 | 3 | `sensor_15_derniere` | 10,4 % |
+| FD001 | 4 | `sensor_11_pente50` | 5,6 % |
+| FD001 | 5 | `sensor_21_derniere` | 4,8 % |
+| FD002 | 1 | `sensor_11_derniere` | 31,3 % |
+| FD002 | 2 | `sensor_4_derniere` | 24,2 % |
+| FD002 | 3 | `sensor_11_pente50` | 9,8 % |
+| FD002 | 4 | `sensor_15_derniere` | 7,9 % |
+| FD002 | 5 | `sensor_15_pente50` | 4,4 % |
+| FD003 | 1 | `sensor_11_derniere` | 38,8 % |
+| FD003 | 2 | `sensor_17_derniere` | 12,8 % |
+| FD003 | 3 | `sensor_3_derniere` | 8,8 % |
+| FD003 | 4 | `sensor_11_pente40` | 8,0 % |
+| FD003 | 5 | `sensor_9_derniere` | 6,8 % |
+| FD004 | 1 | `sensor_11_derniere` | 30,7 % |
+| FD004 | 2 | `sensor_3_derniere` | 15,8 % |
+| FD004 | 3 | `sensor_4_derniere` | 10,6 % |
+| FD004 | 4 | `sensor_11_pente50` | 9,5 % |
+| FD004 | 5 | `sensor_9_derniere` | 6,8 % |
+
+Variable en tête de XGBoost, par permutation puis par gain :
+
+- FD001 : permutation `sensor_12_pente50`, gain `sensor_4_derniere` : les deux mesures désignent des variables différentes.
+- FD002 : permutation `sensor_11_derniere`, gain `sensor_11_derniere` : les deux mesures désignent la même variable.
+- FD003 : permutation `sensor_11_derniere`, gain `sensor_11_derniere` : les deux mesures désignent la même variable.
+- FD004 : permutation `sensor_11_derniere`, gain `sensor_11_derniere` : les deux mesures désignent la même variable.
 
 ## Validation croisée (hors pli) et références
 
@@ -524,6 +787,39 @@ Modèle de FD003 sur les moteurs d'ENTRAÎNEMENT de FD001 (jamais vus), de FD004
 
 **Limites de la règle.** (1) Moins de 10 cycles : impossible de compter les régimes, la détection est ambiguë et FD004 est proposé. (2) Elle ne voit que les réglages de vol : le mode de panne (HPC ou ventilateur) n'est pas détectable, donc FD001 et FD002 (un seul mode de panne) ne sont jamais proposés, au profit de FD003 et FD004 qui contiennent les deux modes. (3) Un moteur de FD002 ou FD004 qui n'a visité qu'un régime sur plus de 10 cycles serait pris pour FD003 : la probabilité est négligeable avec des régimes tirés au hasard (6 × (1/6)^10), mais non nulle si un moteur reste longtemps dans un régime. (4) Les centres viennent de FD004 : des réglages d'un autre appareil sortent des six régimes (lignes « inconnues »). (5) La vérification porte sur les moteurs d'entraînement (cible plafonnée à 125, tous les cycles), pas sur le test officiel. (6) La comparaison n'est pas tout à fait équitable : le modèle de FD003 (ou de FD004) est entraîné sur tous les moteurs de son train (100 pour FD003), alors que la référence « modèle du sous-jeu hors pli » l'est sur environ 80 % des moteurs du sien : le coût du choix automatique est donc légèrement SOUS-estimé.
 
+## Figures (protocole §9)
+
+XGBoost sans origine, titres et axes en français, un panneau par sous-jeu traité, sans date dans l'image (le script les réécrit à l'identique à données égales).
+
+- [`rul_predite_contre_vraie.png`](../../figures/sans_origine/rul_predite_contre_vraie.png) : RUL prédite contre RUL vraie, diagonale idéale : validation hors pli (ligne 1) et test à K = 0 (ligne 2).
+- [`residus_selon_rul_vraie.png`](../../figures/sans_origine/residus_selon_rul_vraie.png) : résidus (prédite moins vraie) selon la RUL vraie : validation hors pli et test à K = 0, avec la moyenne par tranche de 10 cycles.
+- [`entrainement_contre_validation_par_pli.png`](../../figures/sans_origine/entrainement_contre_validation_par_pli.png) : RMSE d'entraînement contre RMSE de validation, pli par pli.
+- [`courbes_de_validation.png`](../../figures/sans_origine/courbes_de_validation.png) : courbes de validation : selon W, selon max_depth, selon n_estimators.
+- [`courbe_d_apprentissage.png`](../../figures/sans_origine/courbe_d_apprentissage.png) : courbe d'apprentissage (nombre de moteurs d'entraînement), XGBoost et LightGBM.
+- [`matrice_de_confusion_N30.png`](../../figures/sans_origine/matrice_de_confusion_N30.png) : matrice de confusion de l'alerte « RUL ≤ 30 » (seuil = 30) : validation hors pli et test à K = 0.
+- [`courbes_roc_et_precision_rappel_N30.png`](../../figures/sans_origine/courbes_roc_et_precision_rappel_N30.png) : courbes ROC et précision-rappel de l'alerte « RUL ≤ 30 », méthodes 1 et 2, validation et test, avec la référence aléatoire.
+
+## Métriques gardées ou écartées (protocole §9)
+
+Toutes les métriques ci-dessous ont été calculées avant d'être gardées ou écartées. Les chiffres cités viennent de cette exécution.
+
+| Métrique | Verdict | Pourquoi |
+|---|---|---|
+| RMSE | Gardée | Standard de la littérature C-MAPSS, critère de choix de toutes les règles de ce dossier. |
+| MAE | Gardée | Erreur moyenne en cycles, lisible : « on se trompe de N vols en moyenne ». |
+| MSE | Gardée comme étape du RMSE | Publiée au test (`test_resume.csv`), non publiée pli par pli en validation croisée : redondante avec le RMSE. |
+| R² | Gardée | Part de variation expliquée ; 0 = aussi bon que prédire la moyenne (`cv_resume.csv`). |
+| Erreur absolue médiane, erreur maximale | Gardées | La médiane montre l'erreur typique, le maximum le pire moteur (`cv_resume.csv`, `test_resume.csv`). |
+| Biais moyen | Gardé | Positif = surestimation moyenne, le sens dangereux ; figure des résidus. |
+| Score NASA | Gardé, en somme ET en moyenne par prédiction | La somme ne se compare pas entre validation (milliers de lignes) et test (un moteur par ligne) ; la moyenne par prédiction, oui. |
+| Surestimations de plus de 20 cycles | Gardées | Nombre de cas dangereux, lisible par un non-spécialiste. |
+| MAPE | **Écartée** | Divise par la RUL vraie, qui vaut 0 au dernier cycle d'un moteur d'entraînement : la valeur explose. MAPE de XGBoost sans origine en validation croisée (fraction, 1 = 100 %) : FD001 4,7e+13, FD002 6,65e+13, FD003 4,91e+13, FD004 9,21e+13. |
+| Accuracy | Gardée à titre d'information, **écartée comme critère de choix** | Les positifs sont minoritaires : une règle qui ne déclenche jamais d'alerte aurait une accuracy de 1 moins la proportion de positifs. Validation, N = 30, XGBoost sans origine contre « jamais d'alerte » : FD001 97,3 % contre 85,0 %, FD002 97,6 % contre 85,0 %, FD003 98,2 % contre 87,5 %, FD004 97,0 % contre 87,4 %. La proportion de positifs est affichée à côté dans les tableaux. |
+| Précision, rappel, F1 | Gardés ; le **rappel** est prioritaire | Le faux négatif (moteur laissé en vol alors qu'il allait tomber en panne) est le cas grave ; le seuil se choisit sous contrainte de rappel. |
+| AUC ROC | Gardée | Classe les moteurs du plus au moins urgent, indépendamment du seuil ; avec des positifs rares, elle peut rester élevée alors que la précision est faible : à lire avec la précision moyenne. |
+| Précision moyenne et courbe précision-rappel | Gardées | Plus informatives que la ROC quand les positifs sont rares ; la référence aléatoire est la proportion de positifs. |
+| Matrice de confusion | Gardée | Donne les quatre cas, dont le faux négatif. |
+
 ## Fichiers des modèles
 
 Cette exécution a écrit ses modèles directement dans `models/sans_origine/` : l'empreinte « écrite » et l'empreinte « versionnée » sont celles du même fichier.
@@ -532,58 +828,26 @@ Vérifier un modèle versionné : `shasum -a 256 models/sans_origine/<fichier>` 
 
 | Fichier (relatif au dépôt) | Taille écrite | SHA-256 écrit | SHA-256 versionné | Identiques |
 |---|---|---|---|---|
-| `models/sans_origine/FD001__xgboost_sans_origine.joblib` | 2,09 Mo | `fa77a17d1fe1dcd9baa2254e3a4742e8873b8bb3f754458cf469c7bd5ce42737` | `fa77a17d1fe1dcd9baa2254e3a4742e8873b8bb3f754458cf469c7bd5ce42737` | oui |
-| `models/sans_origine/FD001__lightgbm_sans_origine.joblib` | 0,95 Mo | `a6337a7f626fa12ff8d5bc4f6b25e61f1d5b80ca899bd9cbd3e65f19879ec018` | `a6337a7f626fa12ff8d5bc4f6b25e61f1d5b80ca899bd9cbd3e65f19879ec018` | oui |
-| `models/sans_origine/FD002__xgboost_sans_origine.joblib` | 2,97 Mo | `235d7c687cc718b5caadea5855476af2c78e4f3cc369c5d9f5b03d6504964fe5` | `235d7c687cc718b5caadea5855476af2c78e4f3cc369c5d9f5b03d6504964fe5` | oui |
-| `models/sans_origine/FD002__lightgbm_sans_origine.joblib` | 1,86 Mo | `214634db3c4d12610c3e1ded32c34f7dd9600fe8c723db0b151dbac40f932c10` | `214634db3c4d12610c3e1ded32c34f7dd9600fe8c723db0b151dbac40f932c10` | oui |
-| `models/sans_origine/FD003__xgboost_sans_origine.joblib` | 1,36 Mo | `61a9b6e258c476ac7375ad0c2d3149db86ba0c8ea0586df5d7fefb8a784fbbe0` | `61a9b6e258c476ac7375ad0c2d3149db86ba0c8ea0586df5d7fefb8a784fbbe0` | oui |
-| `models/sans_origine/FD003__lightgbm_sans_origine.joblib` | 0,90 Mo | `4ed6d27e8dd692888ca1f34ab83289af8d56446a5086bd0104085da3fdd06487` | `4ed6d27e8dd692888ca1f34ab83289af8d56446a5086bd0104085da3fdd06487` | oui |
-| `models/sans_origine/FD004__xgboost_sans_origine.joblib` | 2,09 Mo | `6f2501b20655b50593e2cb5843c50e8a5204618a6d590084b802593324d7c78a` | `6f2501b20655b50593e2cb5843c50e8a5204618a6d590084b802593324d7c78a` | oui |
-| `models/sans_origine/FD004__lightgbm_sans_origine.joblib` | 0,55 Mo | `e40f06c67698fef70ffa700df6f458920f26a38e67d6830fa2f331f856068097` | `e40f06c67698fef70ffa700df6f458920f26a38e67d6830fa2f331f856068097` | oui |
+| `models/sans_origine/FD001__xgboost_sans_origine.joblib` | 2,09 Mo | `6d954d1e3a8eb11f793442fe639fb835d797ec741c5eaa7d1bfcd304eaa6d1d4` | `6d954d1e3a8eb11f793442fe639fb835d797ec741c5eaa7d1bfcd304eaa6d1d4` | oui |
+| `models/sans_origine/FD001__lightgbm_sans_origine.joblib` | 0,95 Mo | `5d9b4d323980199583febf83fca440b4773226284ba5eb2aee151235ea607e43` | `5d9b4d323980199583febf83fca440b4773226284ba5eb2aee151235ea607e43` | oui |
+| `models/sans_origine/FD002__xgboost_sans_origine.joblib` | 2,97 Mo | `75a1370a4bb25b27151c72b97d16c26505ed37d930317867c1146faf5ddb9752` | `75a1370a4bb25b27151c72b97d16c26505ed37d930317867c1146faf5ddb9752` | oui |
+| `models/sans_origine/FD002__lightgbm_sans_origine.joblib` | 1,86 Mo | `5015148cdf09b4de7e63dc4c0245bb6da4c52f3c5c3673398a0c0dad3d30f7e7` | `5015148cdf09b4de7e63dc4c0245bb6da4c52f3c5c3673398a0c0dad3d30f7e7` | oui |
+| `models/sans_origine/FD003__xgboost_sans_origine.joblib` | 1,36 Mo | `6053da7615c3eb7abefdd5a0d12537557445ad5956c7d0a1918ac2dc4678645f` | `6053da7615c3eb7abefdd5a0d12537557445ad5956c7d0a1918ac2dc4678645f` | oui |
+| `models/sans_origine/FD003__lightgbm_sans_origine.joblib` | 0,90 Mo | `fcf7a81d2e51a23b6cdb62ec610c74198413f34f763184735634c5fef0a820a4` | `fcf7a81d2e51a23b6cdb62ec610c74198413f34f763184735634c5fef0a820a4` | oui |
+| `models/sans_origine/FD004__xgboost_sans_origine.joblib` | 2,09 Mo | `b3593fbd3030bf4728630ecd4015e6830ca6d52d5270c54dcc6f138762fe9b91` | `b3593fbd3030bf4728630ecd4015e6830ca6d52d5270c54dcc6f138762fe9b91` | oui |
+| `models/sans_origine/FD004__lightgbm_sans_origine.joblib` | 0,55 Mo | `ee95d0a00d1d360f03015216cc927e692591d9c1feec8db91707bb87f0956387` | `ee95d0a00d1d360f03015216cc927e692591d9c1feec8db91707bb87f0956387` | oui |
 
-État de l'arbre git à la génération (`git status --porcelain`) :
+État de l'arbre git au lancement du script, avant toute écriture (`git status --porcelain`) :
 
-```text
- M docs/resultats/sans_origine/ablation_choix.csv
- M docs/resultats/sans_origine/cv_classification.csv
- M docs/resultats/sans_origine/cv_resume.csv
- M docs/resultats/sans_origine/cv_tranches.csv
- M docs/resultats/sans_origine/diagnostic_sur_sous_apprentissage.csv
- M docs/resultats/sans_origine/test_brut.csv.gz
- M docs/resultats/sans_origine/test_classification.csv
- M docs/resultats/sans_origine/test_compare_actuels.csv
- M docs/resultats/sans_origine/test_intervalles.csv
- M docs/resultats/sans_origine/test_resume.csv
- M docs/resultats/sans_origine/test_tranches.csv
- M docs/resultats/sans_origine/verification_choix_sous_jeu.csv
- M models/sans_origine/FD001__lightgbm_sans_origine.joblib
- M models/sans_origine/FD001__xgboost_sans_origine.joblib
- M models/sans_origine/FD002__lightgbm_sans_origine.joblib
- M models/sans_origine/FD002__xgboost_sans_origine.joblib
- M models/sans_origine/FD003__lightgbm_sans_origine.joblib
- M models/sans_origine/FD003__xgboost_sans_origine.joblib
- M models/sans_origine/FD004__lightgbm_sans_origine.joblib
- M models/sans_origine/FD004__xgboost_sans_origine.joblib
-?? docs/resultats/sans_origine/courbe_apprentissage.csv
-?? docs/resultats/sans_origine/courbe_apprentissage_resume.csv
-?? docs/resultats/sans_origine/courbe_validation_W.csv
-?? docs/resultats/sans_origine/cv_seuil_alerte.csv
-?? docs/resultats/sans_origine/cv_suivi_court.csv
-?? docs/resultats/sans_origine/diagnostic_par_pli.csv
-?? docs/resultats/sans_origine/empreintes_modeles.csv
-?? docs/resultats/sans_origine/optuna_essais.csv
-?? docs/resultats/sans_origine/optuna_resume.csv
-?? docs/resultats/sans_origine/test_suivi_court.csv
-?? docs/resultats/sans_origine/test_suivi_court_brut.csv.gz
-```
+arbre propre (aucune modification, aucun fichier non suivi).
 
 ## Limites et ce qui n'est pas fait
 
 - Un suivi de moins de W + 4 cycles donne des fenêtres incomplètes ; `predire_sans_origine` l'écrit dans `avertissements` et dans `fiabilite` (« peu fiable » sous `NB_VOLS_MIN_FIABLE` vols). À l'entraînement les fenêtres incomplètes n'existent qu'en début de vie : un moteur déjà usé observé depuis 3 cycles est hors de ce que le modèle a vu ; aucun entraînement sur des suivis coupés n'a été essayé.
 - **Coût du W retenu en robustesse au suivi tardif.** Le choix de W en validation croisée (FD001 W = 50, FD002 W = 50, FD003 W = 40, FD004 W = 50) baisse le RMSE de validation, mais un W plus grand exige plus de vols : un suivi qui commence tard laisse des fenêtres incomplètes. Au test, à moteurs constants, le RMSE d'un même modèle à K > 0 s'écarte de son RMSE à K = 0 d'au plus 1,884 cycle (K = 100, FD001, xgboost_sans_origine) ; par K, écart maximal : K = 10 : 0,196, K = 25 : 0,843, K = 50 : 0,452, K = 100 : 1,884. Avec W = 30 (publication du commit 34155c4), cet écart maximal était 0,116 cycle : le gain de validation croisée se paie donc en robustesse au suivi tardif. Moteurs dont le suivi tombe sous W + 4 cycles après troncature (fenêtre incomplète) : FD001 (K = 0 : 8/100, K = 10 : 8/96, K = 25 : 13/90, K = 50 : 8/77, K = 100 : 22/56); FD002 (K = 0 : 28/259, K = 10 : 31/247, K = 25 : 40/229, K = 50 : 25/188, K = 100 : 36/134); FD003 (K = 0 : 2/100, K = 10 : 3/99, K = 25 : 6/96, K = 50 : 6/86, K = 100 : 6/60); FD004 (K = 0 : 22/248, K = 10 : 15/232, K = 25 : 19/225, K = 50 : 22/206, K = 100 : 27/151). Décision d'équipe à prendre : garder ce W, ou revenir à W = 30 en attendant ; la règle de choix de W n'est pas réécrite après coup.
 - Le test à K > 0 ne couvre que les suivis d'au moins 30 cycles ; le suivi plus court est couvert par le balayage « suivi court » (si le test a été lu).
-- Aucun réseau (LSTM, CNN 1D) sans origine ; pas de comparaison de l'optimisation à une recherche aléatoire ou en grille ; pas de validation croisée imbriquée ; pas de courbe de validation selon la profondeur ou le nombre d'arbres ; pas de classifieur d'alerte dédié ; pas de figure ; pas d'importance des variables.
-- La courbe d'apprentissage ne porte que sur XGBoost. Le seuil d'alerte choisi en validation est calculé mais non adopté (le produit garde 30 cycles).
+- Aucun réseau (LSTM, CNN 1D) sans origine ; pas de comparaison de l'optimisation à une recherche aléatoire ou en grille ; pas de validation croisée imbriquée ; pas de courbes de validation de LightGBM ; pas de permutation pour LightGBM ; pas de test de significativité entre la méthode 1 et la méthode 2 de classification.
+- Le seuil d'alerte choisi en validation (régression comme classifieur) est calculé mais non adopté (le produit garde 30 cycles). Le classifieur dédié n'est pas écrit sur disque : il est entraîné à chaque exécution, avec des réglages fixés sans recherche.
 - Le choix de W et des familles est fait avec XGBoost seul puis appliqué à LightGBM ; il est fait sous-jeu par sous-jeu, une seule fois, W avant les familles. L'optimisation des hyperparamètres vient après ce choix (variables d'abord, réglages ensuite).
 - À K = 0 le sans origine perd face aux modèles actuels (voir le tableau « Ce que le sans origine perd ») : c'est le prix de ne pas connaître l'état neuf. La couverture de l'intervalle au test est inférieure à 90 % dans plusieurs sous-jeux (surtout quand la vraie RUL dépasse 125).
 - Les modèles XGBoost peuvent donner des chiffres légèrement différents selon la machine et le nombre de coeurs (sous-échantillonnage ; voir le commentaire de `configuration_version_retenue` dans `scripts/generer_predictions_arbres.py`).
