@@ -573,13 +573,125 @@ def modeles_sans_origine(sous_jeu):
     dossier = so.dossier_artefacts()
     cle = (sous_jeu, dossier)
     if cle not in MODELES_SANS_ORIGINE:
-        modeles = so.charger_modeles_sans_origine(sous_jeu, dossier)
+        modeles = charger_sans_origine_journalise(sous_jeu, dossier)
         if len(modeles["modeles"]) == 0:
             journal.enregistrer("erreur_serveur", {"mode": MODE_SANS_ORIGINE, "sous_jeu": sous_jeu,
                                                    "indisponibles": modeles["indisponibles"]})
             raise ModelesIndisponibles(f"Modèles sans origine indisponibles pour {sous_jeu}.")
         MODELES_SANS_ORIGINE[cle] = modeles
     return MODELES_SANS_ORIGINE[cle]
+
+
+def charger_sans_origine_journalise(sous_jeu, dossier):
+    """
+    Lit les modeles sans origine d'un sous-jeu et ecrit la ligne « chargement_modeles » (comme en origine connue).
+
+    Appelee par /predire et par /sante : quel que soit l'appel qui charge le premier, le chargement est journalise
+    et le detail brut des modeles indisponibles y figure (jamais envoye au client).
+
+    Returns
+    -------
+    dict
+        Le resultat de `src.sans_origine.charger_modeles_sans_origine`.
+    """
+    modeles = so.charger_modeles_sans_origine(sous_jeu, dossier)
+    journal.enregistrer("chargement_modeles", {
+        "sous_jeu": sous_jeu, "mode": MODE_SANS_ORIGINE, "modeles_charges": list(modeles["modeles"].keys()),
+        "modeles_indisponibles": modeles["indisponibles"],
+        "duree_ms": round(1000.0 * modeles["duree_chargement_s"], 1)})
+    return modeles
+
+
+def raison_sans_chemin(raison):
+    """
+    Resume une raison d'indisponibilite en une phrase fixe : ni chemin, ni nom d'exception, ni morceau du fichier.
+
+    Le detail brut (qui peut citer un chemin ou le contenu du fichier) reste dans le journal du serveur
+    (ligne « chargement_modeles ») ; le client n'en voit jamais le texte.
+
+    Parameters
+    ----------
+    raison : str
+        La raison donnee par le chargement des modeles.
+
+    Returns
+    -------
+    str
+        « fichier absent », « fichier illisible » ou « fichier inutilisable (...) », suivi de
+        « détail dans le journal du serveur ».
+    """
+    texte = str(raison)
+    if "absent" in texte:
+        resume = "fichier absent"
+    elif "illisible" in texte:
+        resume = "fichier illisible"
+    else:
+        resume = "fichier inutilisable (autre format, autre sous-jeu ou préparation différente)"
+    return resume + ", détail dans le journal du serveur"
+
+
+def nom_du_modele(mode, cle):
+    """Nom affiche d'un modele selon le mode (la cle elle-meme si le nom est inconnu)."""
+    if mode == MODE_SANS_ORIGINE:
+        return so.LIBELLES.get(cle, cle)
+    try:
+        return inf.nom_modele(cle)
+    except (KeyError, ValueError):
+        return cle
+
+
+def avertissements_indisponibles(mode, charges):
+    """
+    Un avertissement par modele indisponible (absent ou illisible), avec sa raison sans chemin de fichier.
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    charges : dict
+        Le resultat du chargement des modeles (cle "indisponibles" : cle du modele -> raison).
+
+    Returns
+    -------
+    list de str
+        Par exemple « Modèle indisponible, absent de cette réponse : XGBoost sans origine (le fichier du modèle est illisible (EOFError)). ».
+    """
+    messages = []
+    for cle in charges.get("indisponibles", {}):
+        raison = raison_sans_chemin(charges["indisponibles"][cle])
+        messages.append(f"Modèle indisponible, absent de cette réponse : {nom_du_modele(mode, cle)} ({raison}).")
+    return messages
+
+
+def charges_pour_sante(mode, sous_jeu):
+    """
+    Les modeles d'un mode et d'un sous-jeu, depuis la memoire ou en les lisant (sans lever d'erreur, sans entrainer).
+
+    Sert a /sante : un fichier present mais illisible n'apparait qu'a la lecture. Un chargement non vide rejoint la memoire
+    commune, comme pour une prediction.
+
+    Returns
+    -------
+    dict
+        Le resultat du chargement (cle "indisponibles" : cle du modele -> raison).
+    """
+    if mode == MODE_SANS_ORIGINE:
+        dossier = so.dossier_artefacts()
+        memoire = MODELES_SANS_ORIGINE
+    else:
+        dossier = inf.dossier_modeles()
+        memoire = MODELES_ORIGINE
+    cle = (sous_jeu, dossier)
+    with VERROU_CALCUL:
+        if cle in memoire:
+            return memoire[cle]
+        if mode == MODE_SANS_ORIGINE:
+            charges = charger_sans_origine_journalise(sous_jeu, dossier)
+        else:
+            charges = inf.charger_modeles(sous_jeu, dossier=dossier, entrainer_si_absent=False, sauvegarder=False)
+        if len(charges["modeles"]) > 0:
+            memoire[cle] = charges
+        return charges
 
 
 def construire_reponse(sous_jeu, raison, detecte, mode, mesures, calcul, noms, seuil, temps_total_ms, informations=None):
@@ -643,6 +755,7 @@ def construire_reponse(sous_jeu, raison, detecte, mode, mesures, calcul, noms, s
     reponse["nb_modeles_en_alerte"] = en_alerte
     reponse["message_intervalle"] = str(calcul.get("message_intervalle", ""))
     reponse["avertissements"] = avertissements
+    reponse["fiabilite"] = calcul.get("fiabilite")  # mode sans origine seulement (None : pas de regle de longueur de suivi)
     reponse["temps_ms"] = float(temps_total_ms)
     return reponse
 
@@ -713,7 +826,8 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
     dict
         La reponse : "sous_jeu", "sous_jeu_detecte", "raison_sous_jeu", "mode", "nb_cycles_recus", "cycle_final",
         "seuil_alerte", "modeles" (cle -> {"nom", "rul", "intervalle", "alerte"}), "nb_modeles_en_alerte",
-        "message_intervalle", "avertissements", "temps_ms", "statuts".
+        "message_intervalle", "avertissements" (dont un par modele indisponible), "fiabilite" (mode sans origine : voir
+        `src.sans_origine.evaluer_fiabilite` ; None en origine connue), "temps_ms", "statuts".
 
     Raises
     ------
@@ -756,6 +870,8 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
 
     informations = informations_intervalles(mode, utilise, calcul, charges)
     reponse = construire_reponse(utilise, raison, detecte, mode, mesures, calcul, noms, seuil, temps_ms, informations)
+    for message in avertissements_indisponibles(mode, charges):  # panne partielle : jamais silencieuse
+        reponse["avertissements"].append(message)
     lieu = "local"
     if source == "api":
         lieu = "API"
@@ -823,6 +939,15 @@ class ModelePredit(BaseModel):
     alerte: bool = Field(description="Vrai si la RUL prédite est inférieure ou égale au seuil d'alerte.")
 
 
+class Fiabilite(BaseModel):
+    """Longueur du suivi du moteur : l'estimation sans origine est mesuree sur des suivis d'au moins nb_vols_min vols."""
+
+    fiable: bool = Field(description="Faux si le fichier contient moins de nb_vols_min vols : estimation faite quand même, à ne pas croire.")
+    nb_vols: int = Field(description="Nombre de vols observés dans le fichier.")
+    nb_vols_min: int = Field(description="Nombre minimal de vols pour une estimation jugée fiable (src/sans_origine.py, NB_VOLS_MIN_FIABLE).")
+    raison: str = Field(description="Phrase qui dit pourquoi, sans chemin de fichier.")
+
+
 class ElementStatut(BaseModel):
     """Statut d'un groupe d'elements montres : reel, simule, preenregistre ou fourni par un tiers."""
 
@@ -844,7 +969,8 @@ class ReponsePrediction(BaseModel):
     modeles: Dict[str, ModelePredit] = Field(description="Une entrée par modèle disponible (clé du modèle).")
     nb_modeles_en_alerte: int
     message_intervalle: str = Field(description="Vide, ou pourquoi les arbres n'ont pas d'intervalle.")
-    avertissements: List[str]
+    avertissements: List[str] = Field(description="Fichier et calcul, plus un avertissement par modèle indisponible (absent ou illisible).")
+    fiabilite: Optional[Fiabilite] = Field(None, description="Mode sans origine : « fiable » est faux sous nb_vols_min vols observés. Null en mode origine connue.")
     temps_ms: float = Field(description="Durée du calcul des modèles, en millisecondes.")
     statuts: List[ElementStatut]
 
@@ -961,29 +1087,63 @@ async def journaliser_appel(requete: Request, suite):
 
 @app.get("/sante", tags=["État"], summary="État du service")
 def sante():
-    """Dit si le service repond, quel commit tourne et quels modeles existent, par mode et par sous-jeu."""
+    """
+    Dit si le service repond, quel commit tourne et quels modeles existent, par mode et par sous-jeu.
+
+    Le statut est « degrade » si un mode n'a aucun modele OU si un fichier de modele present est illisible (il est alors
+    liste dans « illisibles », sans chemin, avec sa raison). Le premier appel lit les modeles (quelques secondes).
+    """
     disponibles = modeles_disponibles()
     nb_origine = 0
     nb_sans = 0
     for sous_jeu in SOUS_JEUX:
         nb_origine = nb_origine + len(disponibles[MODE_ORIGINE_CONNUE][sous_jeu])
         nb_sans = nb_sans + len(disponibles[MODE_SANS_ORIGINE][sous_jeu])
-    statut = "ok"
-    if nb_origine == 0 or nb_sans == 0:
-        statut = "degrade"  # le service repond mais un mode n'a aucun modele
-    # dire ce qui manque : les modeles a arbres « origine connue » (.joblib non versionnes) sont absents d'une image
-    # construite depuis le depot ; le mode origine connue sert alors les seuls reseaux (poids versionnes)
+    # un fichier present peut etre illisible : on le sait seulement en le lisant (modeles gardes en memoire apres le 1er appel)
+    illisibles = {MODE_ORIGINE_CONNUE: {}, MODE_SANS_ORIGINE: {}}
     remarques = []
+    for mode in illisibles:
+        for sous_jeu in SOUS_JEUX:
+            if len(disponibles[mode][sous_jeu]) == 0:
+                remarques.append(f"{sous_jeu} ({mode}) : aucun modèle disponible ; les prédictions de ce couple répondent 503.")
+                continue  # rien a lire
+            charges = charges_pour_sante(mode, sous_jeu)
+            for cle in disponibles[mode][sous_jeu]:
+                if cle in charges["indisponibles"]:
+                    if sous_jeu not in illisibles[mode]:
+                        illisibles[mode][sous_jeu] = {}
+                    illisibles[mode][sous_jeu][cle] = raison_sans_chemin(charges["indisponibles"][cle])
+                    remarques.append(f"{sous_jeu} ({mode}) : modèle {nom_du_modele(mode, cle)} présent mais illisible "
+                                     f"({illisibles[mode][sous_jeu][cle]}) ; il manque dans les réponses.")
+    for sous_jeu in SOUS_JEUX:  # un modele sans origine absent (le couple n'etant pas vide) est dit aussi
+        absents_sans = []
+        for cle in so.MODELES_SANS_ORIGINE:
+            if cle not in disponibles[MODE_SANS_ORIGINE][sous_jeu]:
+                absents_sans.append(nom_du_modele(MODE_SANS_ORIGINE, cle))
+        if 0 < len(absents_sans) < len(so.MODELES_SANS_ORIGINE):
+            remarques.append(f"{sous_jeu} ({MODE_SANS_ORIGINE}) : modèle absent ({', '.join(absents_sans)}) ; "
+                             "il manque dans les réponses.")
+    statut = "ok"
+    if nb_origine == 0 or nb_sans == 0 or len(remarques) > 0:
+        statut = "degrade"  # le service repond mais un mode n'a aucun modele, ou un modele present est illisible
+    # dire ce qui manque : les modeles a arbres « origine connue » (.joblib non versionnes) sont absents d'une image
+    # construite depuis le depot ; le mode origine connue sert alors les seuls modeles restants (reseaux versionnes)
     for sous_jeu in SOUS_JEUX:
         absents = []
         for cle in inf.MODELES_ARBRES:
             if cle not in disponibles[MODE_ORIGINE_CONNUE][sous_jeu]:
                 absents.append(cle)
         if len(absents) > 0:
+            restants = []
+            for cle in disponibles[MODE_ORIGINE_CONNUE][sous_jeu]:
+                restants.append(cle)
+            suite = "le mode origine connue n'a aucun modèle."
+            if len(restants) > 0:
+                suite = f"le mode origine connue utilise les modèles présents ({', '.join(restants)})."
             remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
-                             f"({', '.join(absents)}) ; le mode origine connue utilise les réseaux disponibles.")
+                             f"({', '.join(absents)}) ; {suite}")
     return {"statut": statut, "commit": version_commit(), "version_api": VERSION_API, "modeles": disponibles,
-            "remarques": remarques}
+            "illisibles": illisibles, "remarques": remarques}
 
 
 @app.get("/modeles", tags=["État"], summary="Modèles disponibles et chiffres de test")

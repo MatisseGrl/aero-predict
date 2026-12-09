@@ -43,6 +43,9 @@ from src import contrat_predictions as contrat  # noqa: E402
 from src import explicabilite  # noqa: E402
 from src import inference as inf  # noqa: E402  (xgboost avant torch, voir src/deep_learning.py)
 
+sys.path.insert(0, os.path.join(RACINE_DEPOT, "scripts"))
+import essayer_remplacement as er  # noqa: E402
+
 SOUS_JEU = "FD001"
 CLE = "xgboost_phase3"  # la cle dont on remplace le modele
 NB_MOTEURS_CONTRAT = 2  # moteurs de test dont on ecrit tous les cycles pour verifier le contrat
@@ -302,3 +305,86 @@ def test_une_rul_negative_est_ramenee_a_zero_et_non_refusee(monkeypatch, tmp_pat
     moteurs = inf.lister_moteurs_test(SOUS_JEU)
     resultat = predire_dernier_cycle(inference, moteurs[0])
     assert resultat["predictions"][CLE] == 0.0
+
+
+# ---------------------------------------------------------------------------------------------------
+# Rapport de scripts/essayer_remplacement.py : aucun chemin absolu, arbre non propre dit (aucun artefact necessaire)
+# ---------------------------------------------------------------------------------------------------
+
+def test_le_rapport_ne_contient_aucun_chemin_absolu_ni_dossier_temporaire():
+    """Copie temporaire, depot, interpreteur et dossier personnel sont remplaces par des chemins relatifs ou un nom generique."""
+    copie = os.path.join(er.tempfile.gettempdir(), "essai_remplacement_abc", "depot")
+    journal = os.path.join(er.tempfile.gettempdir(), "journal_essai_remplacement_xyz")
+    rapport = {}
+    rapport["commande"] = er.sys.executable + " -m pytest --junitxml " + os.path.join(copie, "junit_base.xml") + " tests"
+    rapport["sortie"] = ["File \"" + os.path.join(copie, "scripts", "generer_predictions_arbres.py") + "\", line 3",
+                         "journal " + os.path.join(journal, "evenements.jsonl"),
+                         "depot " + os.path.join(RACINE_DEPOT, "src", "inference.py"),
+                         "paquet " + os.path.join(er.sys.prefix, "lib", "site-packages", "httpx", "_client.py")]
+    rapport["nombre"] = 3
+    propre = er.neutraliser_rapport(rapport, copie, journal)
+    assert propre["nombre"] == 3
+    assert propre["commande"].startswith("python -m pytest")
+    assert "<copie temporaire du dépôt>/junit_base.xml" in propre["commande"]
+    assert "<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py" in propre["sortie"][0]
+    assert "<dossier temporaire du journal>/evenements.jsonl" in propre["sortie"][1]
+    assert propre["sortie"][2] == "depot src/inference.py"
+    assert "<environnement Python>/lib/site-packages/httpx/_client.py" in propre["sortie"][3]
+    texte = str(propre)
+    assert er.tempfile.gettempdir() not in texte
+    assert os.path.expanduser("~") not in texte
+    assert RACINE_DEPOT not in texte
+    # l'original n'est pas modifie
+    assert er.sys.executable in rapport["commande"]
+
+
+MOTIFS_DE_CHEMIN_ABSOLU = ["/Users/", "/private/", "/var/folders/", "/home/", "/tmp/"]
+
+
+@pytest.mark.xfail(strict=True, reason="docs/resultats/remplacement/ est a regenerer avec la version actuelle de scripts/essayer_remplacement.py "
+                                       "(python scripts/essayer_remplacement.py) ; retirer ce marqueur apres la regeneration")
+def test_le_rapport_archive_versionne_sans_chemin_absolu():
+    """Le rapport versionne (resultats.json ET README.md) ne contient aucun chemin absolu ; seul un fichier absent saute le test."""
+    dossier = er.DOSSIER_RAPPORT_DEFAUT
+    for nom in ["resultats.json", "README.md"]:
+        chemin = os.path.join(dossier, nom)
+        if not os.path.exists(chemin):
+            pytest.skip("rapport absent ; le fabriquer avec : python scripts/essayer_remplacement.py")
+        with open(chemin, "r", encoding="utf-8") as fichier:
+            texte = fichier.read()
+        motifs = list(MOTIFS_DE_CHEMIN_ABSOLU)
+        motifs.append(RACINE_DEPOT)
+        motifs.append(os.path.expanduser("~"))
+        for motif in motifs:
+            assert motif not in texte, f"{nom} contient « {motif} »"
+
+
+def test_chemins_courts_et_mots_voisins_ne_sont_pas_remplaces(monkeypatch):
+    """HOME=/ et TMPDIR=/tmp : ni « / » ni « sorties/tmp/x » ne sont abimes ; le vrai dossier temporaire l'est toujours."""
+    monkeypatch.setattr(er.os.path, "expanduser", lambda chemin: "/")
+    monkeypatch.setattr(er.tempfile, "gettempdir", lambda: "/tmp")
+    copie = "/tmp/essai_abc/depot"
+    texte = "python scripts/a.py ; tests/test_api.py::test_x ; sorties/tmp/x ; ecrit dans /tmp/journal/e.jsonl (" + copie + "/b.py)"
+    propre = er.neutraliser_chemins(texte, copie, None)
+    assert "python scripts/a.py ; tests/test_api.py::test_x ; sorties/tmp/x" in propre
+    assert "<dossier temporaire>/journal/e.jsonl" in propre
+    assert "<copie temporaire du dépôt>/b.py" in propre
+
+
+def test_la_bibliotheque_standard_de_l_interpreteur_de_base_est_neutralisee(monkeypatch):
+    """sys.base_prefix (bibliotheque standard hors environnement virtuel) est remplace par un nom generique."""
+    monkeypatch.setattr(er.sys, "base_prefix", "/opt/pythons/py312")
+    propre = er.neutraliser_chemins('File "/opt/pythons/py312/lib/python3.12/json/__init__.py", line 9', "/tmp/zzz/depot", None)
+    assert "/opt/pythons" not in propre
+    assert "<Python de base>/lib/python3.12/json/__init__.py" in propre
+
+
+def test_arbre_non_propre_donne_la_liste_de_git_status():
+    """Arbre propre : rien a dire. Arbre non propre : la liste exacte de git status --porcelain, une ligne par fichier."""
+    assert er.lignes_arbre_non_propre({"arbre_propre": True, "statut_git": []}) == []
+    origine = {"arbre_propre": False, "statut_git": [" M scripts/a.py", "?? tests/b.py"]}
+    lignes = er.lignes_arbre_non_propre(origine)
+    assert lignes[0] == "- Arbre de travail NON propre au départ, `git status --porcelain` :"
+    assert "```text" in lignes
+    assert " M scripts/a.py" in lignes
+    assert "?? tests/b.py" in lignes

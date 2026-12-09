@@ -35,7 +35,10 @@ Le numero de cycle n'est jamais lu : seul l'ORDRE des lignes compte (elles sont 
 LIMITES (dites, pas cachees) :
 - Un suivi de moins de W + 4 cycles donne des fenetres incompletes. A l'entrainement, les fenetres incompletes
   n'existent qu'en tout debut de vie (moteur sain) : un moteur use observe depuis 3 cycles seulement est hors de ce
-  que le modele a vu. La fonction `predire_sans_origine` le signale dans « avertissements ».
+  que le modele a vu. La fonction `predire_sans_origine` le signale dans « avertissements » ET dans « fiabilite » :
+  sous NB_VOLS_MIN_FIABLE vols observes, l'estimation est marquee « peu fiable ». Cette valeur est MESUREE en
+  validation croisee par une regle ecrite avant la mesure (`choisir_nb_vols_min` et les constantes qui la precedent) ;
+  le balayage sur le test officiel est ensuite archive tel quel, sans rien en choisir (docs/resultats/sans_origine/).
 - Moins d'informations qu'avec l'origine : le modele actuel connait l'ecart a l'etat neuf. Le cout est mesure
   (scripts/entrainer_sans_origine.py, docs/resultats/sans_origine/).
 - Un modele par sous-jeu : il faut savoir quel sous-jeu s'applique. `detecter_sous_jeu` compte les regimes de vol
@@ -44,7 +47,7 @@ LIMITES (dites, pas cachees) :
 Interface (utilisee par d'autres lots) :
 - charger_modeles_sans_origine(sous_jeu, dossier=None) -> dict (modeles disponibles et indisponibles + raison) ;
 - predire_sans_origine(mesures, sous_jeu, modeles=None) -> dict "sous_jeu", "nb_cycles_recus", "predictions",
-  "intervalles", "alertes", "avertissements", "mode" ;
+  "intervalles", "alertes", "avertissements", "fiabilite" ({"fiable", "nb_vols", "nb_vols_min", "raison"}), "mode" ;
 - detecter_sous_jeu(mesures) -> dict "sous_jeu", "nb_regimes", "raison" (et "ambigu").
 """
 
@@ -75,7 +78,9 @@ from src.sous_jeux import (
     DESCRIPTION_SOUS_JEUX,
     appliquer_preparation,
     apprendre_regimes,
+    attribuer_regimes,
     charger_sous_jeu,
+    normaliser_par_regime,
     positions_par_moteur,
     preparer_sous_jeu_train,
     verifier_sous_jeu,
@@ -88,7 +93,7 @@ from src.sous_jeux import (
 MODE = "sans_origine"  # valeur de la cle "mode" du resultat de predire_sans_origine
 FENETRE_LISSAGE = 5  # cycles de la moyenne mobile causale (meme valeur que le reste du projet)
 PLAFOND_RUL = 125  # plafond de la RUL (Phase 2)
-FENETRES_CANDIDATES = (10, 20, 30)  # tailles W comparees par l'ablation (la plus simple d'abord)
+FENETRES_CANDIDATES = (10, 20, 30, 40, 50)  # tailles W comparees par l'ablation (la plus simple d'abord) ; 40 et 50 ajoutees le 2026-12-09 : W = 30 etait au bord de la grille
 FAMILLES_FACULTATIVES = ("moyenne", "ecart_type", "pente")  # la derniere valeur lissee est toujours presente
 NB_COEURS_ENTRAINEMENT = 4  # coeurs de XGBoost / LightGBM a l'entrainement (vitesse ; ne change pas la definition)
 
@@ -102,6 +107,32 @@ LIBELLES = {
     "xgboost_sans_origine": "XGBoost sans origine",
     "lightgbm_sans_origine": "LightGBM sans origine",
 }
+
+# ---------------------------------------------------------------------------------------------------
+# Suivi court : REGLE ECRITE AVANT LA MESURE (2026-12-09), appliquee par scripts/entrainer_sans_origine.py
+# ---------------------------------------------------------------------------------------------------
+# Question : en dessous de combien de vols observes une estimation sans origine est-elle « peu fiable » ?
+# Mesure (validation croisee par moteur, train seulement) : chaque moteur de validation est coupe a ses L derniers vols
+# observes (on predit au cycle t avec seulement les cycles t - L + 1 a t, tout le reste du suivi est inconnu), pour
+# chaque cycle t >= L, et chaque prediction est comparee a celle de la fenetre complete (tout le suivi) sur les MEMES lignes.
+# Regle, pour une taille L de la grille VOLS_CANDIDATS (une valeur par sous-jeu, avec XGBoost) :
+#   (a) rappel des alertes au seuil par defaut (alerte si RUL predite <= SEUIL_ALERTE_DEFAUT, positif si RUL vraie
+#       plafonnee <= SEUIL_ALERTE_DEFAUT) >= min(RAPPEL_MIN_PROTOCOLE, rappel de la fenetre complete - TOLERANCE_RAPPEL) ;
+#       le plafond RAPPEL_MIN_PROTOCOLE = 0,95 est l'exemple de docs/protocole_evaluation.md section 4 (« par exemple
+#       >= 0,95 ») ; le terme « fenetre complete - TOLERANCE_RAPPEL » evite l'impossible : si le modele lui-meme,
+#       avec tout le suivi, n'atteint pas 0,95, aucune taille de suivi ne pourrait jamais le faire ;
+#   (b) RMSE <= (1 + ECART_RELATIF_RMSE_MAX) x RMSE de la fenetre complete.
+# Le plus petit L tel que (a) et (b) valent pour L ET POUR TOUTES les tailles plus grandes de la grille (une valeur
+# isolee qui passe par hasard ne compte pas). NB_VOLS_MIN_FIABLE = le plus grand des quatre L de sous-jeu (le plus
+# prudent). Le test officiel ne sert pas a choisir : il est balaye ensuite, une fois, et archive tel quel.
+VOLS_CANDIDATS = (3, 5, 10, 15, 20, 25, 30, 34, 40, 44, 54, 60)  # L : 34, 44, 54 = W + 4 pour W = 30, 40, 50
+RAPPEL_MIN_PROTOCOLE = 0.95  # docs/protocole_evaluation.md section 4 (exemple ; l'equipe n'a pas tranche : voir ADR-0012)
+TOLERANCE_RAPPEL = 0.02  # le rappel peut etre inferieur de 0,02 a celui de la fenetre complete
+ECART_RELATIF_RMSE_MAX = 0.10  # le RMSE peut depasser de 10 % celui de la fenetre complete
+# VALEUR MESUREE en validation croisee le 2026-12-09 par scripts/entrainer_sans_origine.py (etape « suivi court », sans lire
+# le test) : L minimal par sous-jeu FD001 44, FD002 54, FD003 44, FD004 54 (XGBoost) ; la constante est le plus grand, 54
+# (= W + 4 pour W = 50). Ecrite ICI avant la lecture du test officiel ; le script verifie que la constante redonne la mesure.
+NB_VOLS_MIN_FIABLE = 54
 
 VERSION_FORMAT_SANS_ORIGINE = 1  # change si le contenu d'un artefact change
 SOUS_DOSSIER_MODELES = "sans_origine"  # models/sans_origine/<SOUS_JEU>__<modele>.joblib
@@ -296,6 +327,211 @@ def calculer_variables(lisses, capteurs, fenetre, derniers_seulement=False):
     return resultat
 
 
+def normaliser_sans_lissage(contexte, brut):
+    """
+    Les mesures BRUTES, normalisees par regime comme `appliquer_preparation` (etapes 2 a 4), mais NON lissees.
+
+    Sert a simuler un suivi coupe (`variables_apres_coupe`) : le lissage causal doit alors repartir du debut du suivi
+    coupe, ce qu'une colonne deja lissee sur tout le moteur ne permet pas. Rien n'est reappris : capteurs retires,
+    regimes et scalers sont ceux du train du sous-jeu.
+
+    Parameters
+    ----------
+    contexte : dict
+        Le contexte de `preparer_contexte_sans_origine` (ou le contexte leger d'un artefact).
+    brut : pandas.DataFrame
+        Des mesures brutes (colonnes de src/preprocessing.COLUMNS), index sans doublon, cycles dans l'ordre par moteur.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Les lignes de `brut` (meme ordre et meme index), capteurs normalises non lisses.
+    """
+    colonnes_a_retirer = []
+    for capteur in contexte["capteurs_retires"]:
+        if capteur in brut.columns:
+            colonnes_a_retirer.append(capteur)
+    donnees = brut.drop(columns=colonnes_a_retirer)
+    position_regime = list(donnees.columns).index("op_setting_3") + 1
+    donnees.insert(position_regime, "regime", attribuer_regimes(donnees, contexte["kmeans"]))
+    return normaliser_par_regime(donnees, contexte["capteurs"], contexte["scalers"])
+
+
+def lisser_apres_coupe(bloc, fenetre_lissage=FENETRE_LISSAGE):
+    """
+    Moyenne mobile CAUSALE d'un bloc de cycles, comme si le bloc etait tout ce que l'on connaissait du moteur.
+
+    Meme definition que `lisser_par_moteur` de src/sous_jeux.py (rolling(fenetre, min_periods=1).mean()) : la ligne j
+    est la moyenne des lignes max(0, j - fenetre + 1) a j. Ecrite avec des sommes cumulees pour aller vite.
+
+    Parameters
+    ----------
+    bloc : numpy.ndarray
+        Tableau (nombre de cycles x nombre de capteurs) de mesures normalisees, non lissees, cycles dans l'ordre.
+    fenetre_lissage : int, optionnel
+        Longueur de la moyenne mobile (5 cycles).
+
+    Returns
+    -------
+    numpy.ndarray
+        Le bloc lisse, meme forme.
+    """
+    sommes = np.cumsum(bloc, axis=0)
+    lisse = np.zeros(bloc.shape)
+    for ligne in range(bloc.shape[0]):
+        if ligne < fenetre_lissage:
+            lisse[ligne] = sommes[ligne] / float(ligne + 1)  # le debut du bloc : moins de cycles que la fenetre
+        else:
+            lisse[ligne] = (sommes[ligne] - sommes[ligne - fenetre_lissage]) / float(fenetre_lissage)
+    return lisse
+
+
+def variables_apres_coupe(normalisees, capteurs, fenetre, nb_vols):
+    """
+    Variables « W derniers cycles » de TOUS les suivis qui se terminent en un cycle t et ne gardent que les nb_vols derniers vols.
+
+    Pour chaque cycle t >= nb_vols - 1 (position, a partir de 0) d'UN moteur, on fait comme `predire_sans_origine` sur
+    un suivi qui ne contiendrait que les lignes t - nb_vols + 1 a t : le lissage causal repart du debut de ce suivi
+    (les premieres lignes sont lissees sur moins de 5 cycles), puis les statistiques portent sur les W derniers cycles
+    lisses (ou tous ceux qui existent). Si nb_vols >= W + 4, le resultat est identique aux variables de
+    `calculer_variables` (prouve par tests/test_sans_origine.py).
+
+    Parameters
+    ----------
+    normalisees : pandas.DataFrame
+        Les mesures d'UN moteur, NORMALISEES par regime mais NON lissees (cycles dans l'ordre), colonnes capteurs.
+    capteurs : list de str
+        Les capteurs gardes.
+    fenetre : int
+        W.
+    nb_vols : int
+        Nombre de vols observes gardes (>= 1).
+
+    Returns
+    -------
+    (numpy.ndarray, pandas.DataFrame)
+        Les positions t (dans `normalisees`) et les quatre familles de variables, une ligne par position.
+
+    Raises
+    ------
+    ValueError
+        Si nb_vols ou fenetre est inferieur a 1.
+    """
+    if int(nb_vols) < 1 or int(fenetre) < 1:
+        raise ValueError(f"nb_vols et fenetre doivent etre >= 1, recu {nb_vols!r} et {fenetre!r}.")
+    nb_vols = int(nb_vols)
+    fenetre = int(fenetre)
+    valeurs = normalisees[capteurs].to_numpy(dtype=float)
+    nb_cycles = valeurs.shape[0]
+    nb_capteurs = len(capteurs)
+    positions = np.arange(nb_vols - 1, nb_cycles)
+    sortie = np.zeros((len(positions), 4 * nb_capteurs))
+    cycles_utiles = fenetre + FENETRE_LISSAGE - 1  # au-dela, les premiers cycles du suivi ne changent plus rien
+    for rang in range(len(positions)):
+        fin = int(positions[rang])
+        debut = max(fin - nb_vols + 1, fin - cycles_utiles + 1)
+        lisse = lisser_apres_coupe(valeurs[debut:fin + 1])
+        derniere, moyenne, ecart_type, pente = statistiques_fenetre(lisse[-fenetre:])
+        sortie[rang, 0:nb_capteurs] = derniere
+        sortie[rang, nb_capteurs:2 * nb_capteurs] = moyenne
+        sortie[rang, 2 * nb_capteurs:3 * nb_capteurs] = ecart_type
+        sortie[rang, 3 * nb_capteurs:4 * nb_capteurs] = pente
+    noms = colonnes_variables(capteurs, fenetre, FAMILLES_FACULTATIVES)
+    return positions, pd.DataFrame(sortie, columns=noms)
+
+
+def condition_fiable(ligne):
+    """
+    Les deux conditions de la regle du suivi court pour UNE taille L : rappel (a) et RMSE (b).
+
+    Parameters
+    ----------
+    ligne : dict
+        "rappel", "rappel_complet", "rmse", "rmse_complet" pour cette taille L (rappel NaN : aucun positif).
+
+    Returns
+    -------
+    bool
+        Vrai si (a) et (b) valent.
+    """
+    rappel = float(ligne["rappel"])
+    rappel_complet = float(ligne["rappel_complet"])
+    if np.isnan(rappel) or np.isnan(rappel_complet):
+        return False  # aucun positif mesure : rien ne prouve que les alertes sont detectees
+    cible_rappel = min(RAPPEL_MIN_PROTOCOLE, rappel_complet - TOLERANCE_RAPPEL)
+    rappel_ok = rappel >= cible_rappel
+    rmse_ok = float(ligne["rmse"]) <= (1.0 + ECART_RELATIF_RMSE_MAX) * float(ligne["rmse_complet"])
+    return bool(rappel_ok and rmse_ok)
+
+
+def choisir_nb_vols_min(lignes):
+    """
+    REGLE du nombre minimal de vols fiable pour UN sous-jeu : le plus petit L tel que (a) et (b) valent pour L et pour tous les L plus grands.
+
+    (a) rappel >= min(RAPPEL_MIN_PROTOCOLE, rappel de la fenetre complete - TOLERANCE_RAPPEL) ;
+    (b) RMSE <= (1 + ECART_RELATIF_RMSE_MAX) x RMSE de la fenetre complete.
+    Le rappel et le RMSE de la fenetre complete sont mesures sur les MEMES lignes que ceux de L.
+
+    PORTEE : des W + 4 vols (W + FENETRE_LISSAGE - 1), la prediction du suivi coupe est identique a celle de la fenetre complete ;
+    (a) et (b) valent alors par construction, donc le resultat ne depasse jamais W + 4 (la plus petite taille de la grille qui
+    est >= W + 4 convient toujours). Le plafond RAPPEL_MIN_PROTOCOLE ne joue que si le rappel de la fenetre complete est au moins
+    RAPPEL_MIN_PROTOCOLE + TOLERANCE_RAPPEL ; sinon c'est « rappel complet - TOLERANCE_RAPPEL » qui s'applique. « Fiable » veut donc
+    dire « proche de la fenetre complete », PAS « rappel du protocole atteint ».
+
+    Parameters
+    ----------
+    lignes : list de dict
+        Une ligne par taille L testee : "nb_vols", "rappel", "rappel_complet", "rmse", "rmse_complet".
+
+    Returns
+    -------
+    int ou None
+        Le plus petit L qui convient ; None si meme la plus grande taille testee ne convient pas.
+    """
+    ordonnees = sorted(lignes, key=_cle_nb_vols)
+    resultat = None
+    position = len(ordonnees) - 1
+    while position >= 0:
+        if not condition_fiable(ordonnees[position]):
+            break  # une taille plus grande qui echoue : les plus petites ne comptent plus
+        resultat = int(ordonnees[position]["nb_vols"])
+        position = position - 1
+    return resultat
+
+
+def _cle_nb_vols(ligne):
+    """Cle de tri d'une ligne de la regle du suivi court : sa taille L."""
+    return int(ligne["nb_vols"])
+
+
+def evaluer_fiabilite(nb_vols):
+    """
+    Dit si un suivi de nb_vols vols est assez long pour une estimation « fiable » (mesure : NB_VOLS_MIN_FIABLE).
+
+    Parameters
+    ----------
+    nb_vols : int
+        Nombre de vols (lignes) effectivement recus.
+
+    Returns
+    -------
+    dict
+        "fiable" (bool), "nb_vols" (int), "nb_vols_min" (int, NB_VOLS_MIN_FIABLE), "raison" (phrase).
+    """
+    fiabilite = {}
+    fiabilite["nb_vols"] = int(nb_vols)
+    fiabilite["nb_vols_min"] = int(NB_VOLS_MIN_FIABLE)
+    fiabilite["fiable"] = bool(int(nb_vols) >= int(NB_VOLS_MIN_FIABLE))
+    if fiabilite["fiable"]:
+        fiabilite["raison"] = (f"{int(nb_vols)} vols observés, au moins {int(NB_VOLS_MIN_FIABLE)} : suivi assez long "
+                               f"(seuil mesuré en validation croisée).")
+    else:
+        fiabilite["raison"] = (f"Estimation peu fiable : {int(nb_vols)} vols observés, moins de {int(NB_VOLS_MIN_FIABLE)} "
+                               f"(seuil mesuré en validation croisée). Ne pas décider d'un retrait sur cette estimation seule : "
+                               f"attendre plus de vols.")
+    return fiabilite
+
+
 # ---------------------------------------------------------------------------------------------------
 # Preparation et entrainement (a partir du train du sous-jeu)
 # ---------------------------------------------------------------------------------------------------
@@ -319,14 +555,17 @@ def preparer_contexte_sans_origine(sous_jeu):
     return preparer_sous_jeu_train(sous_jeu, fenetre=FENETRE_LISSAGE, plafond=PLAFOND_RUL)
 
 
-def configuration_sans_origine(modele):
+def configuration_sans_origine(modele, hyperparametres=None):
     """
-    Configuration d'un des deux modeles : les reglages FINAUX du projet, avec 4 coeurs.
+    Configuration d'un des deux modeles : les reglages FINAUX du projet, avec 4 coeurs, ou des reglages adoptes.
 
     Parameters
     ----------
     modele : str
         "xgboost_sans_origine" ou "lightgbm_sans_origine".
+    hyperparametres : dict ou None, optionnel
+        Hyperparametres qui REMPLACENT ceux du projet (recherche Optuna adoptee par la regle du script
+        d'entrainement) ; seules les cles donnees changent. None : les reglages finaux du projet, tels quels.
 
     Returns
     -------
@@ -341,6 +580,9 @@ def configuration_sans_origine(modele):
     if modele not in CONFIGS_SANS_ORIGINE:
         raise ValueError(f"Modele inconnu : {modele!r} (possibles : {list(MODELES_SANS_ORIGINE)}).")
     config = copy.deepcopy(CONFIGS_SANS_ORIGINE[modele])  # la configuration d'origine reste intacte
+    if hyperparametres is not None:
+        for cle in hyperparametres:
+            config["hyperparametres"][cle] = hyperparametres[cle]
     config["hyperparametres"]["n_jobs"] = NB_COEURS_ENTRAINEMENT
     return config
 
@@ -373,7 +615,8 @@ def calibrer_intervalle(predictions_hors_pli, vrais):
     return calibration
 
 
-def construire_artefact(contexte, modele, fenetre, familles, estimateur, calibration, duree_entrainement, metriques_cv):
+def construire_artefact(contexte, modele, fenetre, familles, estimateur, calibration, duree_entrainement, metriques_cv,
+                        hyperparametres=None):
     """
     Rassemble tout ce qu'il faut pour predire sans le train : modele, colonnes, preparation apprise, intervalle.
 
@@ -395,13 +638,15 @@ def construire_artefact(contexte, modele, fenetre, familles, estimateur, calibra
         Secondes d'entrainement du modele final.
     metriques_cv : dict
         Resume des mesures de validation croisee a garder dans l'artefact (types simples).
+    hyperparametres : dict ou None, optionnel
+        Hyperparametres adoptes en remplacement de ceux du projet (None : ceux du projet).
 
     Returns
     -------
     dict
         L'artefact (cle "modele" : l'estimateur ; le reste en types simples ou en objets scikit-learn).
     """
-    config = configuration_sans_origine(modele)
+    config = configuration_sans_origine(modele, hyperparametres)
     colonnes = colonnes_variables(contexte["capteurs"], fenetre, familles)
     artefact = {}
     artefact["version_format_sans_origine"] = VERSION_FORMAT_SANS_ORIGINE
@@ -424,7 +669,7 @@ def construire_artefact(contexte, modele, fenetre, familles, estimateur, calibra
     return artefact
 
 
-def entrainer_estimateur(modele, X, y):
+def entrainer_estimateur(modele, X, y, hyperparametres=None):
     """
     Entraine un modele neuf sur toutes les lignes de X (le train du sous-jeu).
 
@@ -436,13 +681,15 @@ def entrainer_estimateur(modele, X, y):
         Les variables (colonnes de `colonnes_variables`).
     y : pandas.Series
         La RUL plafonnee.
+    hyperparametres : dict ou None, optionnel
+        Hyperparametres adoptes en remplacement de ceux du projet (None : ceux du projet).
 
     Returns
     -------
     (estimateur, float)
         Le modele entraine et la duree de l'entrainement en secondes.
     """
-    fabrique = construire_fabrique_depuis_config(configuration_sans_origine(modele))
+    fabrique = construire_fabrique_depuis_config(configuration_sans_origine(modele, hyperparametres))
     estimateur = fabrique()
     debut = time.perf_counter()
     estimateur.fit(X, y)
@@ -858,7 +1105,8 @@ def predire_sans_origine(mesures, sous_jeu, modeles=None):
     dict
         "sous_jeu", "nb_cycles_recus" (int), "predictions" (cle -> RUL en cycles), "intervalles" (cle ->
         {"bas", "haut", "nature": "calibre"}), "alertes" (cle -> bool : RUL predite <= SEUIL_ALERTE_DEFAUT, 30 cycles),
-        "avertissements" (list de str), "mode" ("sans_origine"), et "temps_ms" (float).
+        "avertissements" (list de str), "fiabilite" ({"fiable", "nb_vols", "nb_vols_min", "raison"} : « peu fiable »
+        sous NB_VOLS_MIN_FIABLE vols observes, voir `evaluer_fiabilite`), "mode" ("sans_origine"), et "temps_ms" (float).
 
     Raises
     ------
@@ -923,6 +1171,9 @@ def predire_sans_origine(mesures, sous_jeu, modeles=None):
             f"{FENETRE_LISSAGE}) demandent {cycles_utiles} cycles pour être complètes. Avec un suivi aussi court, "
             f"un moteur déjà usé est hors de ce que le modèle a vu : prudence."
         )
+    fiabilite = evaluer_fiabilite(nb_cycles)
+    if not fiabilite["fiable"]:
+        avertissements.append(fiabilite["raison"])  # le texte reste dans « avertissements » : les lecteurs actuels le voient
     for message in avertissements_regimes(propres, sous_jeu):
         avertissements.append(message)
 
@@ -933,6 +1184,7 @@ def predire_sans_origine(mesures, sous_jeu, modeles=None):
     resultat["intervalles"] = intervalles
     resultat["alertes"] = alertes
     resultat["avertissements"] = avertissements
+    resultat["fiabilite"] = fiabilite
     resultat["mode"] = MODE
     resultat["temps_ms"] = float(1000.0 * (time.perf_counter() - debut))
     return resultat

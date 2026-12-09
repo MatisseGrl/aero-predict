@@ -38,6 +38,7 @@ import difflib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -457,6 +458,97 @@ def empreinte_zone_surveillee():
     zone["models"] = photographier(os.path.join(RACINE_DEPOT, "models"))
     zone["sorties"] = photographier(os.path.join(RACINE_DEPOT, "sorties"))
     return zone
+
+
+def neutraliser_chemins(texte, copie, dossier_journal=None):
+    """
+    Remplace dans un texte les chemins absolus de cette machine par des chemins relatifs au depot ou un nom generique.
+
+    Un rapport versionne ne doit contenir ni le dossier personnel de la personne qui l'a genere, ni le dossier temporaire
+    de la copie (qui n'existe plus une fois l'essai fini). Les remplacements vont du plus long au plus court, avec le
+    chemin tel quel ET sa forme resolue (sous macOS, /var/folders est /private/var/folders).
+
+    Parameters
+    ----------
+    texte : str
+        Le texte a nettoyer (commande, sortie de commande, message de test).
+    copie : str
+        Le dossier de la copie temporaire du depot.
+    dossier_journal : str ou None, optionnel
+        Le dossier temporaire du journal de l'essai.
+
+    Returns
+    -------
+    str
+        Le texte sans chemin absolu de cette machine : « <copie temporaire du dépôt> » pour la copie, des chemins relatifs
+        a la racine du depot pour le depot, « python » pour l'interpreteur, « <environnement Python> » pour son dossier.
+    """
+    # (chemin a remplacer, remplacement) ; le separateur final est traite a part pour obtenir des chemins relatifs
+    remplacements = []
+    remplacements.append((copie, "<copie temporaire du dépôt>"))
+    if dossier_journal is not None:
+        remplacements.append((dossier_journal, "<dossier temporaire du journal>"))
+    remplacements.append((RACINE_DEPOT, "."))
+    remplacements.append((sys.executable, "python"))
+    remplacements.append((sys.prefix, "<environnement Python>"))
+    remplacements.append((sys.base_prefix, "<Python de base>"))
+    remplacements.append((tempfile.gettempdir(), "<dossier temporaire>"))
+    remplacements.append((os.path.expanduser("~"), "~"))
+    # chaque chemin est aussi remplace sous sa forme resolue (liens symboliques) ; un chemin vide ou d'un seul caractere
+    # (HOME=/ par exemple) est ecarte : il remplacerait chaque « / » du texte
+    avec_formes = []
+    for chemin, nom in remplacements:
+        if len(chemin) <= 1:
+            continue
+        avec_formes.append((chemin, nom))
+        resolu = os.path.realpath(chemin)
+        if resolu != chemin and len(resolu) > 1:
+            avec_formes.append((resolu, nom))
+    avec_formes.sort(key=lambda couple: len(couple[0]), reverse=True)
+    resultat = texte
+    for chemin, nom in avec_formes:
+        # un chemin n'est remplace que s'il est un chemin entier : pas colle a la fin d'un mot ou d'un autre chemin
+        # (« sorties/tmp/x » n'est pas « /tmp/x »), et suivi d'un separateur, d'une marque de ponctuation ou de la fin
+        debut_chemin = r"(?<![\w.~-])" + re.escape(chemin)
+        fin_chemin = r"(?=[/\s\"'`:),;\]]|$)"
+        if nom == ".":
+            # le depot : « <racine>/src/x.py » devient « src/x.py », « <racine> » seul devient « . »
+            resultat = re.sub(debut_chemin + "/", "", resultat)
+        resultat = re.sub(debut_chemin + fin_chemin, lambda _: nom, resultat)
+    return resultat
+
+
+def neutraliser_rapport(valeur, copie, dossier_journal=None):
+    """
+    Applique `neutraliser_chemins` a toutes les chaines d'un rapport (dict, list, str), sans modifier l'original.
+
+    Parameters
+    ----------
+    valeur : dict, list, str ou autre
+        Le rapport, ou un de ses morceaux.
+    copie : str
+        Le dossier de la copie temporaire du depot.
+    dossier_journal : str ou None, optionnel
+        Le dossier temporaire du journal de l'essai.
+
+    Returns
+    -------
+    dict, list, str ou autre
+        Une copie du meme type ; les valeurs qui ne sont pas des chaines sont gardees telles quelles.
+    """
+    if isinstance(valeur, str):
+        return neutraliser_chemins(valeur, copie, dossier_journal)
+    if isinstance(valeur, dict):
+        copie_dict = {}
+        for cle in valeur:
+            copie_dict[cle] = neutraliser_rapport(valeur[cle], copie, dossier_journal)
+        return copie_dict
+    if isinstance(valeur, list):
+        copie_liste = []
+        for element in valeur:
+            copie_liste.append(neutraliser_rapport(element, copie, dossier_journal))
+        return copie_liste
+    return valeur
 
 
 def lire_git(dossier, arguments):
@@ -1032,6 +1124,33 @@ def lignes_sonde(rapport):
     return lignes
 
 
+def lignes_arbre_non_propre(origine):
+    """
+    Lignes du README qui donnent `git status --porcelain` quand l'arbre n'etait pas propre au depart.
+
+    Parameters
+    ----------
+    origine : dict
+        Le bloc "origine" du rapport ("arbre_propre" et "statut_git").
+
+    Returns
+    -------
+    list de str
+        Aucune ligne si l'arbre etait propre ; sinon une phrase et la liste exacte des lignes du statut.
+    """
+    lignes = []
+    if origine["arbre_propre"]:
+        return lignes
+    lignes.append("- Arbre de travail NON propre au départ, `git status --porcelain` :")
+    lignes.append("")
+    lignes.append("```text")
+    for ligne_statut in origine["statut_git"]:
+        lignes.append(ligne_statut)
+    lignes.append("```")
+    lignes.append("")
+    return lignes
+
+
 def ecrire_readme(rapport, chemin):
     """
     Ecrit le README.md du rapport a partir du dictionnaire des resultats.
@@ -1062,6 +1181,7 @@ def ecrire_readme(rapport, chemin):
     lignes.append("## Conditions de l'essai")
     lignes.append("")
     lignes.append(f"- Commit d'origine : `{origine['commit']}`, arbre de travail propre au départ : {origine['arbre_propre']}.")
+    lignes.extend(lignes_arbre_non_propre(origine))
     lignes.append(f"- Date : {origine['date']}.")
     lignes.append(f"- Plateforme : {origine['plateforme']}, Python {origine['python']}, {origine['nb_coeurs']} cœurs.")
     lignes.append(f"- Charge de la machine au départ (moyenne sur 1 minute) : {origine['charge_1_min']}. "
@@ -1401,6 +1521,7 @@ def main(argv=None):
     rapport["origine"] = {
         "commit": lire_git(RACINE_DEPOT, ["rev-parse", "HEAD"]),
         "arbre_propre": len(statut_avant) == 0,
+        "statut_git": list(statut_avant),
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "plateforme": platform.platform(),
         "python": platform.python_version(),
@@ -1438,6 +1559,8 @@ def main(argv=None):
     rapport["statut_git_identique"] = bool(statut_avant == statut_git(RACINE_DEPOT))
     rapport["duree_totale_s"] = round(time.perf_counter() - debut, 1)
 
+    # le rapport versionne ne contient aucun chemin absolu de cette machine ni dossier temporaire
+    rapport = neutraliser_rapport(rapport, copie, dossier_journal)
     os.makedirs(arguments.sortie, exist_ok=True)
     with open(os.path.join(arguments.sortie, "resultats.json"), "w", encoding="utf-8") as fichier:
         json.dump(rapport, fichier, ensure_ascii=False, indent=2)

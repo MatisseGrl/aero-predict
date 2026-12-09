@@ -9,7 +9,7 @@ retrouver. Ici, en moins de deux minutes et sur un seul ecran, on refait le chem
    ne lit que les mesures des cycles 1..t ;
 3. on RECALCULE le RMSE et le score NASA avec les fonctions de src/evaluation.py, et on les compare aux chiffres
    publies (LSTM : 11,16 / 227,2 ; XGBoost : 12,73 / 223,5) ;
-4. on MESURE la latence de 100 predictions (meme protocole que scripts/mesurer_performances.py) et on la compare a la
+4. on MESURE la latence de 240 predictions (une serie de l'archive : 12 moteurs x 20 cycles ; meme protocole que scripts/mesurer_performances.py) et on la compare a la
    derniere mesure archivee dans docs/resultats/mesures/ et a l'objectif de 200 ms au 95e centile.
 
 Verdicts (RMSE et score NASA, ecart a la valeur publiee) :
@@ -36,8 +36,15 @@ XGBoost la regle de plateforme s'applique toujours : sur une plateforme absente 
 script affiche les chiffres sans verdict ni code d'erreur.
 
 Latence : la mesure en direct est comparee a la derniere archive (rapport direct / archive pour la mediane et le p95, et, si
-l'archive contient plusieurs series, la plage du p95 entre series). Le verdict reste celui de l'objectif de 200 ms au p95 :
-ces rapports sont de l'information, ils ne declenchent jamais un ECART.
+l'archive contient plusieurs series, la plage du p95 entre series). Le verdict reste celui de l'objectif de 200 ms au p95.
+Une PLAGE DE COHERENCE s'y ajoute, par modele ayant des series archivees : « cohérent » si le p95 en direct est au plus
+FACTEUR_COHERENCE_P95 fois le plus grand p95 des series archivees, sinon « hors plage : relancer sur une machine au calme » ;
+« sans objet » sans series archivees. La charge de la machine (os.getloadavg) est affichee a cote. La coherence est une
+information : elle n'entre ni dans les ECART ni dans le code de sortie. Difference avec l'archive : celle-ci appelle
+predire_au_cycle avec les 7 modeles de demonstration (preparation commune comprise), le rejeu avec 2 modeles seulement ; seul
+l'echantillon (planifier_appels, 12 x 20) est identique. Essai du 2026-12-09 (FD001, 2 passages chacun, machine chargee) : p95 XGBoost 14.0 / 14.1 ms avec 2 modeles, 15.1 / 14.8 ms avec
+les 7 ; p95 LSTM 25.3 / 26.0 ms contre 27.7 / 29.6 ms. Le sens (un peu plus haut avec 7 modeles) est compatible avec le bruit entre
+passages : l'ecart de protocole n'est pas etabli ; s'il existe, il rendrait le rejeu un peu plus bas que l'archive (donc plus indulgent).
 
 Un numero de moteur (--moteur) hors de la liste des moteurs de test du sous-jeu est refuse AVANT le rejeu des 100 moteurs.
 
@@ -101,10 +108,29 @@ origine_xgboost = ATTENDU_FD001_FINAL[("xgboost_phase3", JEU_CANDIDAT)]
 PUBLIE["FD001"]["xgboost_phase3"] = {"nom": "XGBoost", "rmse": origine_xgboost["rmse"], "score_nasa": origine_xgboost["score_nasa"],
                                       "par_plateforme": REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME}
 
-# modeles rejoues (cles de src.inference) et nombre de predictions de la mesure de latence : 10 moteurs x 10 cycles
+# modeles rejoues (cles de src.inference)
 MODELES_REJEU = ["lstm", "xgboost_phase3"]
-NB_MOTEURS_LATENCE = 10
-NB_CYCLES_LATENCE = 10
+
+# echantillon de la mesure de latence : CELUI D'UNE SERIE de l'archive (scripts/mesurer_performances.py : 12 moteurs x 20 cycles
+# = 240 appels), repris de ses constantes pour ne pas les recopier. Le rejeu fait UNE serie (l'archive en compte 3).
+NB_MOTEURS_LATENCE = mesures.NB_MOTEURS_DEFAUT
+NB_CYCLES_LATENCE = mesures.NB_CYCLES_DEFAUT
+
+# PLAGE DE COHERENCE direct / archive, ECRITE AVANT toute mesure faite avec l'echantillon aligne (2026-12-09) :
+#   « coherent » si, pour chaque modele ayant des series archivees, p95 en direct <= FACTEUR_COHERENCE_P95 x (plus grand p95 des
+#   series archivees) ; sinon « hors plage : relancer sur une machine au calme ».
+# Pourquoi 1.5 : dans l'archive docs/resultats/mesures/performances_2026-12-08_2153.json, le p95 d'une serie varie d'une serie a
+# l'autre de x1.004 a x1.169 (max / min ; FD001 : jusqu'a x1.169 pour lstm_1_reseau et x1.153 pour XGBoost ; FD002 a FD004 : au
+# plus x1.025). D'une archive a l'autre (1951 / 2153), le p95 varie de x1.00 a x1.02 pour FD001 et jusqu'a x1.04 sur les 4 sous-jeux.
+# La limite part du plus GRAND p95 de serie, qui contient deja la dispersion entre series ; F = 1.5 ajoute 50 % au-dessus de ce
+# maximum, soit environ x1.28 (1.5 / 1.169) au-dela de la plus grande dispersion max / min observee, pour ce qu'une archive de
+# 3 series ne montre pas (un rejeu = une seule serie, dans un autre processus, sur un ordinateur parfois un peu occupe).
+# C'est une CONVENTION de coherence, pas une borne statistique (3 series seulement), et jamais un verdict sur l'objectif de
+# 200 ms (celui-ci reste juge a part). La regle n'a qu'une borne haute : un p95 direct tres bas passerait pour « coherent ».
+FACTEUR_COHERENCE_P95 = 1.5
+VERDICT_COHERENT = "cohérent"
+VERDICT_HORS_PLAGE = "hors plage : relancer sur une machine au calme"
+VERDICT_COHERENCE_SANS_OBJET = "sans objet (pas de séries archivées)"
 
 VERDICT_IDENTIQUE = "identique au rapport"
 VERDICT_PLATEFORME = "identique à la référence de cette plateforme"
@@ -262,7 +288,10 @@ def predire_derniers_cycles(inference, sous_jeu, modeles):
 
 def mesurer_latence(inference, sous_jeu, modeles):
     """
-    Mesure la latence de 100 predictions (meme protocole que scripts/mesurer_performances.py) pour chaque modele.
+    Mesure la latence d'une serie de l'archive (12 moteurs x 20 cycles = 240 appels, memes constantes que
+    scripts/mesurer_performances.py) pour chaque modele.
+
+    Comme dans l'archive, un premier appel (a froid) est fait avant la serie et n'entre pas dans les chiffres.
 
     Parameters
     ----------
@@ -282,6 +311,8 @@ def mesurer_latence(inference, sous_jeu, modeles):
     latences = {}
     for modele in modeles:
         latences[modele] = []
+    # appel a froid (le premier apres le chargement), comme l'archive : fait, mais non compte
+    inf.predire_au_cycle(inference, mesures_par_moteur[appels[0][0]], appels[0][1], modeles=modeles)
     for appel in appels:
         prediction = inf.predire_au_cycle(inference, mesures_par_moteur[appel[0]], appel[1], modeles=modeles)
         for modele in modeles:
@@ -290,6 +321,39 @@ def mesurer_latence(inference, sous_jeu, modeles):
     for modele in modeles:
         resumes[modele] = mesures.resumer_valeurs(latences[modele])
     return resumes
+
+
+def verdict_coherence(mesure, archivee, facteur=FACTEUR_COHERENCE_P95):
+    """
+    Juge si le p95 en direct est dans la plage de coherence fixee par rapport aux series archivees.
+
+    Parameters
+    ----------
+    mesure : dict
+        La mesure en direct ("p95", en ms).
+    archivee : dict ou None
+        Les chiffres archives du modele ; il faut la cle "series" avec "p95_max_ms".
+    facteur : float, optionnel
+        Le facteur F de la regle (FACTEUR_COHERENCE_P95 par defaut).
+
+    Returns
+    -------
+    dict
+        "verdict" (VERDICT_COHERENT, VERDICT_HORS_PLAGE ou VERDICT_COHERENCE_SANS_OBJET) ; si juge, aussi "limite_ms"
+        (facteur x plus grand p95 archive) et "rapport_au_max" (p95 direct / plus grand p95 archive).
+    """
+    resultat = {}
+    if archivee is None or archivee.get("series") is None or archivee["series"]["p95_max_ms"] <= 0:
+        resultat["verdict"] = VERDICT_COHERENCE_SANS_OBJET
+        return resultat
+    maximum_archive = archivee["series"]["p95_max_ms"]
+    resultat["limite_ms"] = facteur * maximum_archive
+    resultat["rapport_au_max"] = mesure["p95"] / maximum_archive
+    if mesure["p95"] <= resultat["limite_ms"]:
+        resultat["verdict"] = VERDICT_COHERENT
+    else:
+        resultat["verdict"] = VERDICT_HORS_PLAGE
+    return resultat
 
 
 def archivee_du_modele(archive, sous_jeu, modele):
@@ -500,15 +564,16 @@ def main(argv=None):
             afficher_ligne(f"      {publie['nom']} : référence d'origine d'une autre machine (colonne « publié ») {publie['rmse']:.2f} / "
                            f"{publie['score_nasa']:.1f}.")
 
-    # 3. latence de 100 predictions, comparee a l'objectif et a la derniere mesure archivee
+    # 3. latence d'une serie de l'archive (12 x 20 = 240 appels), comparee a l'objectif et a la derniere mesure archivee
     if arguments.sans_latence:
         afficher_ligne("\n[3/3] Latence : non mesurée (option --sans-latence).")
     else:
-        afficher_ligne(f"\n[3/3] Latence de {NB_MOTEURS_LATENCE * NB_CYCLES_LATENCE} prédictions (préparation + modèle) ...")
+        afficher_ligne(f"\n[3/3] Latence de {NB_MOTEURS_LATENCE * NB_CYCLES_LATENCE} prédictions, une série de l'archive (préparation + modèle) ...")
         latences = mesurer_latence(inference, sous_jeu, modeles_rejoues)
         archive = lire_derniere_archive()
         objectif = mesures.OBJECTIF["valeur_ms"]
         afficher_ligne("")
+        coherences = []
         afficher_ligne(f"      {'modèle':<18}{'médiane':>10}{'p95':>9}{'max':>9}   {'archive médiane / p95':<32}verdict (objectif {objectif:.0f} ms au p95)")
         for modele in modeles_rejoues:
             mesure = latences[modele]
@@ -524,6 +589,22 @@ def main(argv=None):
                            f"{texte_archive:<32}{verdict}")
             # information, jamais un verdict : rapport direct / archive et plage entre series de l'archive
             afficher_ligne(f"      {'':<18}{texte_rapport_archive(mesure, archivee)}")
+            coherence = verdict_coherence(mesure, archivee)
+            if "limite_ms" in coherence:
+                afficher_ligne(f"      {'':<18}cohérence (règle : p95 direct <= {FACTEUR_COHERENCE_P95} x plus grand p95 des séries archivées, "
+                               f"soit {coherence['limite_ms']:.1f} ms ; ici x{coherence['rapport_au_max']:.2f}) : {coherence['verdict']}")
+            else:
+                afficher_ligne(f"      {'':<18}cohérence : {coherence['verdict']}")
+            coherences.append(coherence["verdict"])
+        charge = os.getloadavg()
+        afficher_ligne(f"      charge de la machine (os.getloadavg, 1 / 5 / 15 min) : {charge[0]:.2f} / {charge[1]:.2f} / {charge[2]:.2f} "
+                       f"pour {os.cpu_count()} coeurs logiques")
+        if VERDICT_HORS_PLAGE in coherences:
+            afficher_ligne(f"      COHÉRENCE DIRECT / ARCHIVE : {VERDICT_HORS_PLAGE} (n'est pas un écart à l'objectif de {objectif:.0f} ms)")
+        elif VERDICT_COHERENT in coherences:
+            afficher_ligne("      COHÉRENCE DIRECT / ARCHIVE : cohérent")
+        else:
+            afficher_ligne(f"      COHÉRENCE DIRECT / ARCHIVE : {VERDICT_COHERENCE_SANS_OBJET}")
 
     # option : le jury choisit un moteur ; sa RUL vraie est connue (RUL_FD00X.txt), on la montre a cote des predictions
     if arguments.moteur is not None:

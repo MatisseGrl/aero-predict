@@ -12,6 +12,7 @@ le journal. Un test qui depend d'un modele absent se saute avec la commande qui 
 
 import math
 import os
+import shutil
 import sys
 
 import pytest
@@ -447,3 +448,125 @@ def test_chaque_adresse_appelee_est_journalisee():
                 ("GET", "/moteurs-test/FD001/9999", 404), ("POST", "/predire", 422)]
     for attendu in attendus:
         assert attendu in appels, (attendu, appels)
+
+
+MODELE_ILLISIBLE = "xgboost_sans_origine"  # le modele sans origine remplace par du texte dans les tests de panne partielle
+
+
+def installer_un_modele_illisible(tmp_path, monkeypatch):
+    """
+    Prepare un deploiement de test ou le XGBoost sans origine de FD001 est un fichier texte (les autres modeles sont intacts).
+
+    Les fichiers de models/ sont reliés par des liens (rien n'est copie sauf models/sans_origine, 12 Mo) ; le journal va
+    dans tmp_path. Saute le test si les modeles sans origine de FD001 manquent.
+
+    Returns
+    -------
+    str
+        Le chemin du fichier remplace (pour verifier qu'il n'apparait dans aucune reponse).
+    """
+    sauter_si_sans_origine_absente("FD001")
+    source = os.path.join(RACINE_DEPOT, "models")
+    for nom in os.listdir(source):
+        if nom != "sans_origine":
+            os.symlink(os.path.join(source, nom), os.path.join(str(tmp_path), nom))
+    shutil.copytree(os.path.join(source, "sans_origine"), os.path.join(str(tmp_path), "sans_origine"))
+    chemin = so.chemin_artefact("FD001", MODELE_ILLISIBLE, os.path.join(str(tmp_path), "sans_origine"))
+    with open(chemin, "w", encoding="utf-8") as fichier:
+        fichier.write("ceci n'est pas un modele")
+    monkeypatch.setenv(inf.VARIABLE_ENV_DOSSIER_MODELES, str(tmp_path))
+    monkeypatch.setenv(journal.VARIABLE_ENV_DOSSIER, os.path.join(str(tmp_path), "journal"))
+    monkeypatch.setattr(principal, "MODELES_SANS_ORIGINE", {})  # chargement a refaire dans ce dossier
+    monkeypatch.setattr(principal, "MODELES_ORIGINE", {})
+    return chemin
+
+
+def test_un_modele_sans_origine_illisible_donne_200_avec_avertissement_et_journal(tmp_path, monkeypatch):
+    """Un .joblib sans origine remplace par du texte : 200 avec l'autre modele, un avertissement qui nomme le modele, une ligne de journal."""
+    chemin = installer_un_modele_illisible(tmp_path, monkeypatch)
+    texte = principal.mesures_en_texte(mesures_du_moteur("FD001", 3))
+    reponse = client().post("/predire", json={"sous_jeu": "FD001", "texte": texte})
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert list(corps["modeles"].keys()) == ["lightgbm_sans_origine"]  # le modele valide repond seul
+    nomme = []
+    for message in corps["avertissements"]:
+        if so.LIBELLES[MODELE_ILLISIBLE] in message:
+            nomme.append(message)
+    assert len(nomme) == 1, corps["avertissements"]
+    assert "illisible" in nomme[0]
+    for interdit in ["Error", "Exception", "lancer", "le fichier du le fichier", "git checkout"]:  # jamais le texte d'une exception
+        assert interdit not in nomme[0], nomme[0]
+    assert nomme[0].count("(") == nomme[0].count(")")  # phrase correctement fermee
+    assert str(tmp_path) not in reponse.text and ".joblib" not in reponse.text and RACINE_DEPOT not in reponse.text
+    assert os.path.basename(chemin) not in reponse.text
+    lignes = []
+    for evenement in journal.lire_derniers(50):
+        if evenement["type"] == "chargement_modeles":
+            lignes.append(evenement)
+    assert len(lignes) == 1, lignes
+    assert lignes[0]["sous_jeu"] == "FD001"
+    assert MODELE_ILLISIBLE in lignes[0]["modeles_indisponibles"]
+    assert lignes[0]["modeles_charges"] == ["lightgbm_sans_origine"]
+
+
+def test_sante_est_degrade_quand_un_modele_present_est_illisible(tmp_path, monkeypatch):
+    """/sante : « ok » avec les modeles intacts, « degrade » des qu'un fichier present est illisible, listé sans chemin."""
+    chemin = installer_un_modele_illisible(tmp_path, monkeypatch)
+    corps = client().get("/sante").json()
+    illisibles = corps["illisibles"][principal.MODE_SANS_ORIGINE]
+    assert list(illisibles["FD001"].keys()) == [MODELE_ILLISIBLE]
+    assert corps["statut"] == "degrade"
+    texte = str(corps)
+    assert str(tmp_path) not in texte and ".joblib" not in texte and RACINE_DEPOT not in texte
+    assert os.path.basename(chemin) not in texte
+    # le meme deploiement, fichier remis en etat : plus rien d'illisible (la reponse ne depend pas d'un etat garde)
+    original = so.chemin_artefact("FD001", MODELE_ILLISIBLE, os.path.join(RACINE_DEPOT, "models", "sans_origine"))
+    shutil.copy(original, chemin)
+    monkeypatch.setattr(principal, "MODELES_SANS_ORIGINE", {})
+    sain = client().get("/sante").json()
+    assert sain["illisibles"][principal.MODE_SANS_ORIGINE] == {}
+    assert sain["statut"] == "ok"
+
+
+def test_sante_puis_predire_journalise_une_seule_fois_le_chargement_sans_origine(tmp_path, monkeypatch):
+    """/sante charge en premier (cas du HEALTHCHECK) : la ligne « chargement_modeles » existe quand meme, une seule fois, et nomme le modele."""
+    installer_un_modele_illisible(tmp_path, monkeypatch)
+    client().get("/sante")
+    texte = principal.mesures_en_texte(mesures_du_moteur("FD001", 3))
+    assert client().post("/predire", json={"sous_jeu": "FD001", "texte": texte}).status_code == 200
+    lignes = []
+    for evenement in journal.lire_derniers(100):
+        if evenement["type"] == "chargement_modeles" and evenement.get("mode") == principal.MODE_SANS_ORIGINE \
+                and evenement["sous_jeu"] == "FD001":
+            lignes.append(evenement)
+    assert len(lignes) == 1, lignes
+    assert MODELE_ILLISIBLE in lignes[0]["modeles_indisponibles"]
+
+
+def test_sante_est_degrade_quand_un_couple_est_vide(tmp_path, monkeypatch):
+    """Les deux modeles sans origine de FD002 retires : /sante « degrade » avec une remarque, et /predire repond 503."""
+    installer_un_modele_illisible(tmp_path, monkeypatch)
+    copie = os.path.join(str(tmp_path), "sans_origine")
+    for modele in so.MODELES_SANS_ORIGINE:
+        chemin = so.chemin_artefact("FD002", modele, copie)
+        if os.path.exists(chemin):
+            os.remove(chemin)
+    corps = client().get("/sante").json()
+    assert corps["statut"] == "degrade"
+    assert any("FD002" in remarque and "aucun modèle" in remarque for remarque in corps["remarques"]), corps["remarques"]
+
+
+def test_un_fichier_de_10_vols_est_marque_peu_fiable():
+    """Sans origine, 10 vols : « fiabilite » dit peu fiable (10 vus, NB_VOLS_MIN_FIABLE demandes) ; un long suivi est fiable."""
+    sauter_si_sans_origine_absente("FD001")
+    court = principal.mesures_en_texte(mesures_du_moteur("FD001", 3)[:10])
+    corps = client().post("/predire", json={"sous_jeu": "FD001", "texte": court}).json()
+    assert corps["fiabilite"]["fiable"] is False
+    assert corps["fiabilite"]["nb_vols"] == 10
+    assert corps["fiabilite"]["nb_vols_min"] == so.NB_VOLS_MIN_FIABLE
+    assert "peu fiable" in corps["fiabilite"]["raison"]
+    long = principal.mesures_en_texte(mesures_du_moteur("FD001", 3))
+    corps_long = client().post("/predire", json={"sous_jeu": "FD001", "texte": long}).json()
+    assert corps_long["fiabilite"]["fiable"] is True
+    assert corps_long["fiabilite"]["nb_vols"] == 126

@@ -110,6 +110,13 @@ RACINES_DE_SELECTION = [
     ("scripts/generer_predictions_arbres.py", "choisir_jeux_features"),  # choix du jeu de features (CV sur le train)
     ("scripts/entrainer_deep_learning.py", "etape_choix_entrees"),  # choix des entrees des reseaux
     ("scripts/entrainer_sans_origine.py", "etape_choix"),  # choix de la fenetre W et des variables (modele sans origine)
+    ("scripts/entrainer_sans_origine.py", "etape_optuna_sans_origine"),  # recherche des reglages (sans origine)
+    ("scripts/entrainer_sans_origine.py", "objectif_optuna_sans_origine"),  # fonction minimisee par Optuna (sans origine)
+    ("scripts/entrainer_sans_origine.py", "etape_courbe_apprentissage_sans_origine"),  # courbe d'apprentissage
+    ("scripts/entrainer_sans_origine.py", "etape_suivi_court_validation_sans_origine"),  # seuil de fiabilite (CV)
+    ("scripts/entrainer_sans_origine.py", "mesurer_nb_vols_min_global"),  # nombre minimal de vols, tous sous-jeux
+    ("scripts/entrainer_sans_origine.py", "traiter_sous_jeu"),  # enchainement des choix d'un sous-jeu (sans le test)
+    ("src/sans_origine.py", "choisir_nb_vols_min"),  # regle du nombre minimal de vols observes
 ]
 
 

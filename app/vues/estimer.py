@@ -5,8 +5,8 @@ Dans la vraie vie, on ne sait pas toujours quand le moteur a commence a voler : 
 143, pas au cycle 1. La page demande donc un fichier (format C-MAPSS ou CSV), un sous-jeu (ou la detection
 automatique) et une seule question : « le premier vol de ce moteur est-il connu ? ».
 - Case decochee (par defaut, fichier inconnu) : seuls les modeles « sans origine » repondent ; ils ne lisent que les
-  derniers cycles et leur erreur change a peine quand le suivi commence tard (ecart d'au plus 0,12 de RMSE entre un
-  suivi depuis le debut et un suivi qui commence 100 cycles plus tard, sur les memes moteurs ; src/sans_origine.py).
+  derniers cycles et leur erreur change a peine quand le suivi commence tard (ecart de RMSE d'au plus 1,9 entre un
+  suivi depuis le debut et un suivi qui commence jusqu'a 100 cycles plus tard, sur les memes moteurs ; docs/resultats/sans_origine/).
   En contrepartie ils sont un peu moins precis quand le fichier commence au cycle 1.
 - Case cochee : le fichier doit commencer au cycle 1 et les six modeles de l'evaluation repondent.
 
@@ -30,13 +30,28 @@ DELAI_API_S = 120.0  # delai maximal d'un appel a l'API distante (le premier app
 CLE_RESULTAT = "est_resultat"  # session : {"resultat": dict, "lieu": str} ou {"erreur": str}
 OPTIONS_SOUS_JEU = [principal.SOUS_JEU_AUTO] + list(sj.SOUS_JEUX)
 
-# l'exemple a telecharger : un moteur de test (premiere ligne de la liste deroulante) ; le sous-jeu est celui du fichier
+# l'exemple a telecharger : un moteur de test ; le sous-jeu est celui du fichier
 EXEMPLE_SOUS_JEU = "FD001"
-EXEMPLE_MOTEUR = 1
+EXEMPLE_MOTEUR = 3  # 126 cycles : assez long pour une estimation fiable (le moteur 1, 31 cycles, serait « peu fiable »)
 
 
 class ErreurApiDistante(Exception):
     """L'API distante est injoignable ou a repondu par une erreur du serveur (pas un refus du fichier)."""
+
+
+def oublier_resultat():
+    """
+    Efface le resultat affiche : appele quand un reglage change (fichier, sous-jeu, case du premier vol, seuil).
+
+    Le resultat a l'ecran decrit l'ancien reglage ; le garder laisserait un chiffre perime a cote du nouveau reglage.
+    Il faut cliquer de nouveau sur « Estimer la RUL ».
+
+    Returns
+    -------
+    None
+    """
+    if CLE_RESULTAT in st.session_state:
+        del st.session_state[CLE_RESULTAT]
 
 
 def libelle_sous_jeu(valeur):
@@ -312,8 +327,16 @@ def afficher_resultat(sauvegarde):
     else:
         st.success(f"Aucune alerte : aucun modèle ne prédit une RUL inférieure ou égale à {seuil_texte} cycles.",
                    icon=":material/check_circle:")
+    fiabilite = resultat.get("fiabilite")  # absent d'une API plus ancienne ; None en origine connue
+    raison_fiabilite = ""
+    if fiabilite is not None and not fiabilite["fiable"]:
+        raison_fiabilite = fiabilite["raison"]
+        st.error(f"Estimation peu fiable : {fiabilite['nb_vols']} vols observés, au moins {fiabilite['nb_vols_min']} "
+                 f"demandés.", icon=":material/report:")
+        st.caption(raison_fiabilite)  # la consigne qui suit (ne pas decider sur cette seule estimation)
     for message in resultat["avertissements"]:
-        st.warning(message, icon=":material/info:")
+        if message != raison_fiabilite:  # la raison de fiabilite est deja affichee ci-dessus
+            st.warning(message, icon=":material/info:")
     if resultat["message_intervalle"] != "":
         st.caption(resultat["message_intervalle"])
 
@@ -359,19 +382,21 @@ with st.expander("Format attendu et fichier d'exemple", icon=":material/help:"):
     except (ValueError, OSError):  # data/ absent : l'exemple manque, la page reste utilisable
         st.caption("Exemple indisponible : les fichiers de données du dépôt sont introuvables.")
 
-fichier = st.file_uploader("Mesures du moteur (format C-MAPSS ou CSV)", type=["txt", "csv"], key="est_fichier")
+fichier = st.file_uploader("Mesures du moteur (format C-MAPSS ou CSV)", type=["txt", "csv"], key="est_fichier",
+                           on_change=oublier_resultat)
 
 colonnes_choix = st.columns([1, 2, 1])
 with colonnes_choix[0]:
     sous_jeu_choisi = st.selectbox("Sous-jeu", OPTIONS_SOUS_JEU, format_func=libelle_sous_jeu, key="est_sous_jeu",
+                                   on_change=oublier_resultat,
                                    help="Jeu de données dont les modèles et les plages de contrôle sont utilisés. "
                                         "La détection automatique propose FD003 (un régime de vol) ou FD004 (plusieurs).")
 with colonnes_choix[1]:
     origine_connue = st.checkbox("Le premier vol de ce moteur est connu (le fichier commence au cycle 1)", value=False,
-                                 key="est_origine")
+                                 key="est_origine", on_change=oublier_resultat)
 with colonnes_choix[2]:
     seuil_alerte = st.number_input("Seuil d'alerte (cycles)", min_value=1.0, max_value=1000.0, value=30.0, step=1.0,
-                                   key="est_seuil", help="Alerte si la RUL prédite est inférieure ou égale à ce seuil.")
+                                   key="est_seuil", on_change=oublier_resultat, help="Alerte si la RUL prédite est inférieure ou égale à ce seuil.")
 
 if origine_connue:
     st.info("Mode **origine connue** : les six modèles de l'évaluation répondent (arbres, LSTM, CNN 1D). Ils lisent l'âge "
@@ -382,8 +407,8 @@ else:
             "commence tard. Dans nos essais de robustesse (docs/resultats/robustesse/README.md), un suivi qui commence "
             "100 cycles après le début de vie fait passer l'erreur (RMSE) de l'ensemble LSTM de 6,09 à 18,04 sur FD001 "
             "(56 moteurs de test assez longs). Les modèles sans origine ne lisent que les derniers cycles : leur erreur "
-            "change à peine quand le suivi commence tard (au plus 0,12 de RMSE d'écart sur les mêmes moteurs). En "
-            "contrepartie, ils sont un peu moins précis quand le fichier commence au cycle 1 (FD001 : RMSE 13,8 "
+            "change peu quand le suivi commence tard (au plus 1,9 de RMSE d'écart sur les mêmes moteurs, docs/resultats/sans_origine/). En "
+            "contrepartie, ils sont un peu moins précis quand le fichier commence au cycle 1 (FD001 : RMSE 13,7 "
             "contre 12,8 pour le XGBoost de l'évaluation).", icon=":material/help_clinic:")
 
 if st.button("Estimer la RUL", key="est_estimer", type="primary", disabled=fichier is None, icon=":material/play_arrow:"):

@@ -26,6 +26,7 @@ from src import inference as inf  # noqa: E402  (xgboost avant torch, voir src/d
 from src import journal  # noqa: E402
 from src import sans_origine as so  # noqa: E402
 from api import principal  # noqa: E402
+from tests.test_api import installer_un_modele_illisible, MODELE_ILLISIBLE  # noqa: E402  (deploiement de test a un modele illisible)
 from tests.test_entrees_invalides import texte_moteur  # noqa: E402  (ecrit un moteur de test en texte C-MAPSS)
 
 CHEMIN_APPLICATION = os.path.join(RACINE_DEPOT, "app", "tableau_de_bord.py")
@@ -100,7 +101,7 @@ def test_un_fichier_de_moteur_de_test_donne_une_rul():
     sauter_si_modeles_absents(False)
     application = ouvrir_page()
     application.selectbox(key="est_sous_jeu").select("FD001").run()
-    envoyer_fichier(application, texte_moteur("FD001", 1))
+    envoyer_fichier(application, texte_moteur("FD001", 3))
     assert len(application.exception) == 0
     assert lire_erreurs(application) == []
     resultat = application.session_state["est_resultat"]["resultat"]
@@ -157,7 +158,7 @@ def test_avec_une_api_distante_le_calcul_passe_par_l_api(monkeypatch):
     monkeypatch.setenv("AERO_PREDICT_API_URL", "http://api.test")
     application = ouvrir_page()
     application.selectbox(key="est_sous_jeu").select("FD001").run()
-    envoyer_fichier(application, texte_moteur("FD001", 1))
+    envoyer_fichier(application, texte_moteur("FD001", 3))
     assert len(application.exception) == 0
     assert lire_erreurs(application) == []
     assert appels == ["http://api.test/predire/fichier"]
@@ -221,6 +222,64 @@ def test_une_reponse_inattendue_de_l_api_donne_un_message(monkeypatch):
     envoyer_fichier(application, texte_moteur("FD001", 1))
     assert len(application.exception) == 0
     assert any_contient(lire_erreurs(application), "Réponse inattendue")
+
+
+def textes_des_avertissements(application):
+    """Les textes des avertissements (st.warning) affiches par la page."""
+    textes = []
+    for avertissement in application.warning:
+        textes.append(avertissement.value)
+    return textes
+
+
+def test_un_modele_illisible_est_dit_a_l_ecran(tmp_path, monkeypatch):
+    """Un modele sans origine illisible : la page affiche un avertissement qui le nomme, sans chemin, et « 1 modele(s) sur 1 »."""
+    installer_un_modele_illisible(tmp_path, monkeypatch)
+    application = ouvrir_page()
+    application.selectbox(key="est_sous_jeu").select("FD001").run()
+    envoyer_fichier(application, texte_moteur("FD001", 3))
+    assert len(application.exception) == 0
+    assert lire_erreurs(application) == []
+    avertissements = textes_des_avertissements(application)
+    assert any_contient(avertissements, so.LIBELLES[MODELE_ILLISIBLE]), avertissements
+    assert not any_contient(avertissements, ".joblib")
+    assert len(application.metric) == 1  # le modele valide repond seul, et la page ne le cache plus
+
+
+def test_un_suivi_court_est_marque_peu_fiable_a_l_ecran():
+    """Un moteur de 31 vols (sous NB_VOLS_MIN_FIABLE) : message d'erreur visible « peu fiable : N vols, au moins M », estimation quand meme."""
+    sauter_si_modeles_absents(False)
+    application = ouvrir_page()
+    application.selectbox(key="est_sous_jeu").select("FD001").run()
+    envoyer_fichier(application, texte_moteur("FD001", 1))  # le moteur 1 du test FD001 a 31 cycles
+    assert len(application.exception) == 0
+    messages = lire_erreurs(application)
+    assert any_contient(messages, "Estimation peu fiable : 31 vols observés, au moins " + str(so.NB_VOLS_MIN_FIABLE)), messages
+    assert len(application.metric) == len(so.MODELES_SANS_ORIGINE)  # l'estimation reste affichee, avec la marque
+    envoyer_fichier(application, texte_moteur("FD001", 3))  # 126 vols : plus de marque
+    assert not any_contient(lire_erreurs(application), "peu fiable")
+
+
+def test_changer_un_reglage_efface_le_resultat_affiche():
+    """Apres un calcul, changer le seuil, la case du premier vol ou le sous-jeu efface le resultat : aucun chiffre perime a l'ecran."""
+    sauter_si_modeles_absents(False)
+    application = ouvrir_page()
+    application.selectbox(key="est_sous_jeu").select("FD001").run()
+    envoyer_fichier(application, texte_moteur("FD001", 3))
+    assert len(application.metric) == len(so.MODELES_SANS_ORIGINE)
+    application.number_input(key="est_seuil").set_value(2.0).run()  # le seuil change : l'ancien « alerte » ne vaut plus
+    assert "est_resultat" not in application.session_state
+    assert len(application.metric) == 0
+    application.button(key="est_estimer").click().run()  # on recalcule : le resultat revient avec le nouveau seuil
+    assert application.session_state["est_resultat"]["resultat"]["seuil_alerte"] == 2.0
+    assert len(application.metric) == len(so.MODELES_SANS_ORIGINE)
+    application.selectbox(key="est_sous_jeu").select("FD002").run()
+    assert len(application.metric) == 0
+    application.selectbox(key="est_sous_jeu").select("FD001").run()
+    application.button(key="est_estimer").click().run()
+    assert len(application.metric) == len(so.MODELES_SANS_ORIGINE)
+    application.checkbox(key="est_origine").check().run()
+    assert len(application.metric) == 0
 
 
 def any_contient(textes, morceau):

@@ -16,6 +16,9 @@ Lancement, depuis la racine du depot : python -m pytest -p no:cacheprovider -q t
 
 (f) `test_series_de_latence_p95_par_serie`, `test_brut_porte_la_colonne_serie`, `test_texte_rapport_archive` : la mesure repetee
     (colonne « serie » du brut, p95 de chaque serie, minimum, maximum, etendue) et le rapport direct / archive du rejeu ;
+(f bis) `test_echantillon_de_latence_aligne_sur_l_archive`, `test_plage_de_coherence_*` : le rejeu mesure autant d'appels qu'une
+    serie de l'archive, et la plage de coherence direct / archive (facteur declare, plus grand p95 archive) rend « coherent »,
+    « hors plage » ou « sans objet » ;
 (g) `test_comparaison_au_fichier_de_predictions`, `test_moteur_inexistant_refuse_avant_le_rejeu` : la comparaison de FD002 a
     FD004 aux metriques_test du fichier de predictions (regle de plateforme de XGBoost comprise) et le refus immediat d'un
     numero de moteur inconnu.
@@ -275,8 +278,98 @@ def test_rejeu_reel_xgboost_fd001():
     assert len(moteurs) == 100
     assert len(predites["xgboost_phase3"]) == 100
     resume = rj.mesurer_latence(inference, "FD001", ["xgboost_phase3"])["xgboost_phase3"]
-    assert resume["nb"] == 100  # 10 moteurs x 10 cycles
+    # meme echantillon qu'une serie de l'archive : 12 moteurs x 20 cycles (constantes de mesurer_performances, non recopiees)
+    assert resume["nb"] == mp.NB_MOTEURS_DEFAUT * mp.NB_CYCLES_DEFAUT == 240
     assert 0.0 < resume["mediane"] <= resume["p95"] <= resume["max"]
+
+
+def test_echantillon_de_latence_aligne_sur_l_archive():
+    """Le rejeu reprend les constantes de la mesure archivee (12 x 20 = 240 appels par serie) et non ses propres chiffres."""
+    assert rj.NB_MOTEURS_LATENCE == mp.NB_MOTEURS_DEFAUT
+    assert rj.NB_CYCLES_LATENCE == mp.NB_CYCLES_DEFAUT
+    assert rj.NB_MOTEURS_LATENCE * rj.NB_CYCLES_LATENCE == 240
+
+
+def archivee_factice_avec_series():
+    """Un modele archive dont le plus grand p95 de serie est 20 ms."""
+    series = {"nb_series": 3, "p95_par_serie_ms": [18.0, 19.0, 20.0], "p95_min_ms": 18.0, "p95_max_ms": 20.0, "p95_etendue_ms": 2.0}
+    return {"mediane_ms": 10.0, "p95_ms": 19.0, "series": series}
+
+
+def test_plage_de_coherence_dans_la_plage_et_hors_plage():
+    """p95 direct <= F x plus grand p95 archive : coherent, bornes comprises ; au-dela : hors plage, avec la limite et le rapport."""
+    archivee = archivee_factice_avec_series()
+    limite = rj.FACTEUR_COHERENCE_P95 * 20.0
+    dedans = rj.verdict_coherence({"p95": limite}, archivee)
+    assert dedans["verdict"] == rj.VERDICT_COHERENT
+    assert abs(dedans["limite_ms"] - limite) < 1e-9
+    dehors = rj.verdict_coherence({"p95": limite + 0.1}, archivee)
+    assert dehors["verdict"] == rj.VERDICT_HORS_PLAGE
+    assert "machine au calme" in dehors["verdict"]
+    assert dehors["rapport_au_max"] > rj.FACTEUR_COHERENCE_P95
+    # le facteur est un parametre : avec F = 1, 21 ms (> 20 ms) est hors plage
+    assert rj.verdict_coherence({"p95": 21.0}, archivee, facteur=1.0)["verdict"] == rj.VERDICT_HORS_PLAGE
+
+
+def test_plage_de_coherence_sans_series_archivees():
+    """Sans archive ou sans series, aucun verdict de coherence n'est invente."""
+    assert rj.verdict_coherence({"p95": 5.0}, None)["verdict"] == rj.VERDICT_COHERENCE_SANS_OBJET
+    sans_series = {"mediane_ms": 10.0, "p95_ms": 19.0}
+    assert rj.verdict_coherence({"p95": 5.0}, sans_series)["verdict"] == rj.VERDICT_COHERENCE_SANS_OBJET
+
+
+def test_facteur_de_coherence_declare_au_dessus_de_la_dispersion_archivee():
+    """Le facteur F declare couvre la dispersion entre series de l'archive versionnee (max / min de chaque modele)."""
+    fichiers = sorted(glob.glob(os.path.join(mp.DOSSIER_MESURES, "performances_*.json")))
+    if len(fichiers) == 0:
+        pytest.skip(f"aucune archive dans docs/resultats/mesures/ ; la fabriquer avec : {COMMANDE_MESURE}")
+    archive = rj.lire_derniere_archive()
+    for sous_jeu in archive["sous_jeux"]:
+        for modele, ligne in archive["sous_jeux"][sous_jeu]["modeles"].items():
+            if ligne.get("series") is None:
+                continue
+            rapport = ligne["series"]["p95_max_ms"] / ligne["series"]["p95_min_ms"]
+            assert rapport < rj.FACTEUR_COHERENCE_P95, f"{sous_jeu} {modele} : dispersion x{rapport:.2f}"
+
+
+def rejouer_avec_latence_factice(monkeypatch, capsys, p95, archive):
+    """Lance le vrai main du rejeu (XGBoost, FD001) avec une latence et une archive factices ; renvoie (code, sortie). Saute sans modele."""
+    inference = inf.charger_modeles("FD001", modeles=["xgboost_phase3"], entrainer_si_absent=False, sauvegarder=False)
+    if "xgboost_phase3" not in inference["modeles"]:
+        pytest.skip(f"modele xgboost_phase3 de FD001 absent de models/ ; le fabriquer avec : {COMMANDE_PREPARATION}")
+    mesure = {"nb": 240, "mediane": p95 / 2, "p95": p95, "max": p95}
+
+    def latence_factice(inference_, sous_jeu, modeles):
+        """Remplace mesurer_latence : renvoie la mesure factice, sans appeler le modele."""
+        return {"xgboost_phase3": mesure}
+
+    def archive_factice_lue():
+        """Remplace lire_derniere_archive : renvoie l'archive factice ou None."""
+        return archive
+
+    monkeypatch.setattr(rj, "mesurer_latence", latence_factice)
+    monkeypatch.setattr(rj, "lire_derniere_archive", archive_factice_lue)
+    code = rj.main(["--modeles", "xgboost_phase3"])
+    return code, capsys.readouterr().out
+
+
+def test_affichage_hors_plage_avec_charge_et_code_de_sortie_inchange(monkeypatch, capsys):
+    """p95 direct au-dela de F x archive : « hors plage », charge affichee, objectif de 200 ms tenu, donc code de sortie 0."""
+    archive = {"date": "2026-12-08", "sous_jeux": {"FD001": {"modeles": {"xgboost_phase3": archivee_factice_avec_series()}}}}
+    code, sortie = rejouer_avec_latence_factice(monkeypatch, capsys, 20.0 * rj.FACTEUR_COHERENCE_P95 + 1.0, archive)
+    assert "COHÉRENCE DIRECT / ARCHIVE : " + rj.VERDICT_HORS_PLAGE in sortie
+    assert "charge de la machine" in sortie
+    assert "objectif tenu" in sortie
+    # le code de sortie ne depend que des ECART : sans ECART dans l'affichage (chiffres publies ou objectif), il vaut 0 malgre « hors plage »
+    if "ECART" not in sortie:
+        assert code == 0
+
+
+def test_affichage_sans_objet_quand_aucune_serie_archivee(monkeypatch, capsys):
+    """Sans archive, la ligne de coherence globale est quand meme affichee, « sans objet »."""
+    code, sortie = rejouer_avec_latence_factice(monkeypatch, capsys, 10.0, None)
+    assert "COHÉRENCE DIRECT / ARCHIVE : " + rj.VERDICT_COHERENCE_SANS_OBJET in sortie
+    assert "charge de la machine" in sortie
 
 
 def lignes_factices_en_series():
