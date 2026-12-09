@@ -6,9 +6,9 @@ Hugging Face (Docker), puis ce qui reste possible sans ce Space (section « Héb
 de Benjamin a été refusée le 2026-12-09 : les Spaces Docker demandent un abonnement PRO ([STATUS](STATUS.md), entrée du
 2026-12-09). L'hébergeur reste à décider. L'image n'a jamais été construite sur la machine de l'équipe (le moteur Docker
 n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github/workflows/tests.yml` : `scripts/verifier_api.py`
-l'interroge dans les trois modes. Run vérifié à la rédaction : 48255399564 (tête ee91f5e, 2026-12-09), 3 jobs verts ; job « tests » :
-422 réussis, 93 sautés, aucun échec attendu. Les runs antérieurs (48198673518 sur 3623b40, 48201405097 sur 10ea5fc,
-48224302337 sur c20998b, 48231082961 sur 72c0f27, 48247747051 sur 2457ce4) sont des étapes datées. `docker compose up` n'a jamais été lancé.
+l'interroge dans les trois modes. Dernier run terminé, relu le 2026-12-09 : 48310617517 (tête cdc2b7f, qui contient 22ee9cd), 3 jobs verts ; job « tests » :
+443 réussis, 93 sautés (536 tests), aucun échec attendu. Les runs antérieurs (48198673518 sur 3623b40, 48201405097 sur 10ea5fc,
+48224302337 sur c20998b, 48231082961 sur 72c0f27, 48247747051 sur 2457ce4, 48255399564 sur ee91f5e : 422 réussis, 93 sautés) sont des étapes datées. `docker compose up` n'a jamais été lancé.
 
 ## Ce que contient l'image
 

@@ -12,6 +12,19 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+- **Qui** : Benjamin (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : treizième lot (commits `15c7df1` à `27eebae`, puis documents) : deux étapes du protocole ajoutées pour le modèle retenu, l'ensemble de 5 LSTM.
+  - [`scripts/completer_protocole_reseaux.py`](../scripts/completer_protocole_reseaux.py), [résultats](resultats/protocole_reseaux/README.md) calculés sur le commit `b48af1d` (arbre propre), sur un découpage neuf (graine 2000 : ni la recherche Optuna, graine 42, ni les confirmations, 1000 à 1002) : prédictions hors pli des 5 graines ; classification N = 15, 30, 50 avec seuil choisi en validation (N = 30 : 29,8 / 31,0 / 30,3 / 33,5 de FD001 à FD004), test en rapport seulement (rappel au test 1,000 / 1,000 / 0,950 / 0,962) ; courbe d'apprentissage (baisse du RMSE de validation entre 3/4 et tous les moteurs : −0,351 / +0,666 / +0,588 / +0,183, une graine de réseau).
+  - Biais de sélection mesuré sur FD001 : sur les plis du choix Optuna, la graine 42 du réseau donne 7,4976 (7,4895 archivé) contre 8,25 à 8,51 pour les quatre autres ; sur le découpage neuf, 8,16.
+  - EX-13 (courbe d'apprentissage pour chaque famille) satisfaite, liée à un test de l'archive. [Matrice](recette/matrice_conformite.md) au commit `22ee9cd` : 536 tests réussis ; 57 satisfaites, 16 partiellement, 6 non satisfaites, 1 non testée.
+  - Restent non faits : CNN 1D, classifieur dédié, stabilité du seuil sur d'autres découpages, score NASA de validation ; les seuils choisis en validation ne sont adoptés par aucune décision. Le modèle n'est donc toujours pas « évalué » au sens de la règle 11.
+  - Documents remis à jour (livrables, README, `docs/04_evaluation.md`, `AGENTS.md`), relus par lot puis contrôle croisé. Fusion de la PR 16 de Matisse (`docs/05_explicabilite_dashboard.md`) dans la branche.
+- **Pourquoi** : règle 11 d'`AGENTS.md` ; limite écrite à la Phase 4 (« courbe d'apprentissage et classification non démontrées pour les réseaux »).
+- **Impact** : décision d'équipe à prendre sur l'adoption des seuils choisis en validation (le produit garde 30 cycles).
+
+### 2026-12-09 — Phase 5 : première version du document (Matisse)
+
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-12-09
 - **Quoi** : documentation IVVQ réorganisée dans [`docs/recette/ivvq/`](recette/ivvq/README.md) : un index, un fichier par lettre (`1_integration.md`, `2_verification.md`, `3_validation.md`, `4_qualification.md` : tests automatiques et fiches de test, avec leur état), `anomalies.md` (10 anomalies et leur statut), `audit_tests.md` (les 27 fichiers de `tests/` par lettre) et `campagnes.md` (l'historique daté des lancements). `docs/recette/fiches_ivvq_2026-12-09.md`, cité par l'entrée précédente, est retiré : son contenu est réparti dans ces fichiers, et les verdicts de sa première campagne sont recopiés dans `campagnes.md`. `tests/ivvq/README.md` ne garde que le mode d'emploi du code. Les fiches tiennent compte de ce qui a changé depuis la première campagne : VER-09, VER-10, QUA-03 et QUA-07 passent à OK ; VER-02 reste KO, à rejouer dans le navigateur. Total des fiches : 13 OK, 4 partielles, 2 KO, 10 non faites.
