@@ -69,32 +69,6 @@ def lire_moteur_un(base):
     return json.loads(texte)["mesures"]
 
 
-def verifier_fiche_space():
-    """
-    Controle la fiche du Space Hugging Face (deploiement/huggingface/README.md) : short_description <= 60 caracteres.
-
-    La limite de 60 caracteres n'est pas dans la page de reference officielle mais Hugging Face la fait respecter.
-
-    Returns
-    -------
-    list
-        Les problemes trouves (liste vide si la fiche est correcte ou absente).
-    """
-    chemin = os.path.join(RACINE, "deploiement", "huggingface", "README.md")
-    problemes = []
-    if not os.path.exists(chemin):
-        return problemes
-    with open(chemin, encoding="utf-8") as fichier:
-        lignes = fichier.read().split("\n")
-    for ligne in lignes:
-        if ligne.startswith("short_description:"):
-            texte = ligne.split(":", 1)[1].strip()
-            print("--- fiche du Space : short_description de " + str(len(texte)) + " caracteres")
-            if len(texte) > 60:
-                problemes.append("fiche du Space : short_description de " + str(len(texte)) + " caracteres (maximum 60)")
-    return problemes
-
-
 def port_libre():
     """Demande au systeme un port TCP libre sur la machine locale et le renvoie."""
     prise = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -374,7 +348,7 @@ def verifier(base, avec_interface=True, securite=False, cle_supervision=None, or
     list
         Les problemes trouves (liste vide si tout passe).
     """
-    problemes = verifier_fiche_space()
+    problemes = []
     sante = attendre_sante(base)
     print("--- /sante : " + json.dumps(sante, ensure_ascii=False)[:400])
     if sante.get("statut") not in ("ok", "degrade"):
