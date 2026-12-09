@@ -90,7 +90,7 @@ def test_int_a01_chaine_fichier_jusqu_a_la_gmao(inference_fd001):
     INT-A01 : le fichier d'un moteur proche de la panne traverse toute la chaine (lecture, prediction, journal) et
     chaque alerte arrive dans la boite de la GMAO simulee avec le bon statut.
 
-    Exigences : IH-07, CO-29, PA-03, SE-04.
+    Exigences : IH-07, CO-29, PA-03.
     Critère : moteur 34 de FD001 (vraie RUL 7 au dernier cycle, seuil 30) ; au moins un modele en alerte ; la boite
     de la GMAO contient exactement une ligne par modele dont la RUL predite est <= 30, toutes au statut
     « alerte correcte », et aucune pour les autres modeles ; le journal d'evenements contient une prediction par modele

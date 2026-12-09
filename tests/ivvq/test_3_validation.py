@@ -17,18 +17,20 @@ docs/recette/ivvq/3_validation.md, qui restent a jouer par une personne.
 
 Tests de ce fichier :
 - VAL-A01 « Lequel de ces deux moteurs dois-je envoyer en maintenance ? »
-- VAL-A02 « Sur toute ma flotte, l'outil me previent-il de chaque moteur proche de la panne ? » (un test par sous-jeu ;
-  FD004 en xfail : rappel 48/53 = 0,906 < 0,95)
+- VAL-A02 « Sur toute ma flotte, l'outil me previent-il de chaque moteur proche de la panne ? » (un test par sous-jeu,
+  predit par le code d'inference du produit ; FD004 en xfail : rappel 48/53 = 0,906 < 0,95)
 - VAL-A03 « Si je decide sur la borne basse de la fourchette, est-ce que je laisse passer un moteur dangereux ? »
+  (arbres a intervalle calibre ; cas LSTM a part, en xfail sur FD003 et FD004)
 - VAL-A04 « Pourquoi le modele pense-t-il que ce moteur s'use ? L'explication est-elle credible ? » (xfail : le 2e
   element le plus influent est le numero de cycle, pas un capteur)
 - VAL-A09 complement de VAL-A04, critere ecrit APRES sa mesure : les 3 CAPTEURS les plus influents suivent l'usure
-- VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? »
+- VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » (arbitre sur la validation croisee, jamais sur le test)
 - VAL-A06 « On me confie un moteur deja en service, dont j'ignore les premiers vols : l'outil m'alerte-t-il quand meme ? »
 - VAL-A07 « Mon fichier est refuse : puis-je le corriger seul grace au message ? »
 - VAL-A08 « Avec seulement 31 vols, l'outil me dit-il qu'il ne faut pas trop lui faire confiance ? »
 """
 
+import json
 import os
 import re
 
@@ -43,6 +45,7 @@ from tests.ivvq.conftest import (
     DOSSIER_RESULTATS,
     MOTEUR_PROCHE_PANNE,
     MOTEUR_SAIN,
+    RACINE_DEPOT,
     SEUIL_ALERTE,
     exiger_modeles,
 )
@@ -58,11 +61,25 @@ LISTE_SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 # rappel minimal des alertes, ecrit dans docs/protocole_evaluation.md (section 4) AVANT ces mesures
 RAPPEL_MIN = so.RAPPEL_MIN_PROTOCOLE
 
-# modele retenu par l'equipe : l'ensemble de 5 LSTM (colonne des fichiers de resultats 04h)
-COLONNE_MODELE_RETENU = "lstm_5_graines"
+# modele retenu par l'equipe : l'ensemble de 5 LSTM (nom de l'ensemble dans les fichiers 04h_*ensemble.json)
+ENSEMBLE_MODELE_RETENU = "lstm_5_graines"
 
 # modeles dont l'intervalle de prediction est CALIBRE (docs/resultats/intervalles/README.md)
 MODELES_INTERVALLE_CALIBRE = ["xgboost_phase3", "lightgbm", "random_forest"]
+
+# les trois arbres compares au modele retenu par la validation croisee (VAL-A05)
+ARBRES_COMPARES = ["random_forest", "xgboost_phase3", "lightgbm"]
+
+# commande qui produit la validation croisee des arbres sur les decoupages neufs (VAL-A05)
+COMMANDE_VALIDATION_ARBRES = "LOKY_MAX_CPU_COUNT=4 python scripts/valider_arbres_finaux.py --complements"
+
+# fichier de cette validation croisee (non versionne : dossier sorties/ du depot)
+CHEMIN_VALIDATION_ARBRES = os.path.join(RACINE_DEPOT, "sorties", "resultats", "refonte",
+                                        "cv_arbres_finaux_decoupages_neufs.csv")
+
+# minimum de vols pour une estimation « sans origine » fiable, ECRIT EN DUR (VAL-A08) : si le produit change ce
+# minimum, le test doit le dire ; le relire dans so.NB_VOLS_MIN_FIABLE le ferait toujours passer
+NB_VOLS_MIN_ATTENDU = 54
 
 # critere de VAL-A04, fixe AVANT la mesure : |correlation de Spearman| capteur brut / RUL >= 0,5
 CORRELATION_MIN_USURE = 0.5
@@ -78,26 +95,81 @@ NB_VOLS_COURT = 31
 # Petites fonctions de lecture, partagees par les scenarios
 # ---------------------------------------------------------------------------------------------------
 
-def chemin_dernier_cycle_04h(sous_jeu):
+def statut_attendu(alerte_attendue, moteur_proche):
     """
-    Chemin du fichier des predictions des reseaux au dernier cycle observe des moteurs de test d'un sous-jeu.
+    Statut d'alerte recalcule ICI, sans appeler `src.alertes` : le test ne reutilise pas le code qu'il juge.
 
     Parameters
     ----------
-    sous_jeu : str
-        "FD001" a "FD004".
+    alerte_attendue : bool
+        Vrai si la RUL predite est d'au plus 30 cycles (l'outil doit alerter).
+    moteur_proche : bool
+        Vrai si la VRAIE RUL est d'au plus 30 cycles (il fallait alerter).
 
     Returns
     -------
     str
-        Le chemin (FD001 a un nom historique sans numero de sous-jeu).
+        L'un des quatre statuts de `src.alertes` (leurs libelles servent de vocabulaire commun).
     """
-    # FD001 garde le nom de fichier d'origine, les autres sous-jeux portent leur nom en minuscules
-    if sous_jeu == "FD001":
-        nom = "04h_test_dernier_cycle.csv"
-    else:
-        nom = f"04h_{sous_jeu.lower()}_test_dernier_cycle.csv"
-    return os.path.join(DOSSIER_RESULTATS, "04h", nom)
+    if moteur_proche and alerte_attendue:
+        return alertes.STATUT_ALERTE_CORRECTE
+    if moteur_proche:
+        return alertes.STATUT_ALERTE_MANQUEE
+    if alerte_attendue:
+        return alertes.STATUT_FAUSSE_ALERTE
+    return alertes.STATUT_RIEN_A_SIGNALER
+
+
+# predictions de la flotte, calculees une seule fois par (sous-jeu, modeles) puis partagees entre les tests
+PREDICTIONS_FLOTTE = {}
+
+
+def predire_flotte(inference, sous_jeu, modeles):
+    """
+    Predit le dernier cycle observe de chaque moteur de test d'un sous-jeu avec le code d'inference du produit.
+
+    Meme chemin que `predire_derniers_cycles` de scripts/rejouer_pour_le_jury.py : `lister_moteurs_test`,
+    `mesures_moteur_test`, puis `predire_au_cycle` (qui rend aussi les intervalles). Rien n'est lu dans les CSV
+    archives de docs/resultats/. Le resultat est mis en cache : VAL-A02 et VAL-A03 le partagent.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `src.inference.charger_modeles(sous_jeu, ...)`.
+    sous_jeu : str
+        "FD001" a "FD004".
+    modeles : list de str
+        Les modeles a faire predire.
+
+    Returns
+    -------
+    dict
+        "moteurs" (list de int), "vraies" (list de float, RUL vraie au dernier cycle), "predictions" (modele ->
+        list de float) et "bornes_basses" (modele -> list de float, NaN si le modele n'a pas d'intervalle).
+    """
+    cle = (sous_jeu, tuple(modeles))
+    if cle in PREDICTIONS_FLOTTE:
+        return PREDICTIONS_FLOTTE[cle]
+    flotte = {}
+    flotte["moteurs"] = inf.lister_moteurs_test(sous_jeu)
+    flotte["vraies"] = []
+    flotte["predictions"] = {}
+    flotte["bornes_basses"] = {}
+    for modele in modeles:
+        flotte["predictions"][modele] = []
+        flotte["bornes_basses"][modele] = []
+    for moteur in flotte["moteurs"]:
+        donnees = inf.mesures_moteur_test(sous_jeu, moteur)
+        resultat = inf.predire_au_cycle(inference, donnees["mesures"], donnees["nb_cycles"], modeles=modeles)
+        flotte["vraies"].append(float(donnees["rul_finale"]))
+        for modele in modeles:
+            flotte["predictions"][modele].append(float(resultat["predictions"][modele]))
+            if modele in resultat["intervalles"]:
+                flotte["bornes_basses"][modele].append(float(resultat["intervalles"][modele]["bas"]))
+            else:
+                flotte["bornes_basses"][modele].append(float("nan"))
+    PREDICTIONS_FLOTTE[cle] = flotte
+    return flotte
 
 
 def lire_csv_ou_sauter(chemin, commande):
@@ -213,8 +285,9 @@ def test_val_a01_le_moteur_proche_de_la_panne_est_celui_envoye_en_maintenance(in
     celles qu'aurait dictees la verite du terrain. Joue pour le modele retenu (LSTM, ensemble de 5) et pour XGBoost.
 
     Exigences : IH-05, IH-07, CO-29.
-    Critere : classer_alerte(prediction, vraie RUL, 30) vaut « alerte correcte » pour le moteur 34 et « rien a
-    signaler » pour le moteur 1.
+    Critere : la decision de l'outil (alerte oui / non) est celle recalculee ici, sans src/alertes (RUL predite
+    <= 30), et le statut est celui qu'impose la verite du terrain (vraie RUL <= 30) : « alerte correcte » pour le
+    moteur 34 et « rien a signaler » pour le moteur 1.
     """
     # le test saute (avec la commande a lancer) si le modele n'a pas pu etre charge
     exiger_modeles(inference_fd001, [modele])
@@ -232,6 +305,17 @@ def test_val_a01_le_moteur_proche_de_la_panne_est_celui_envoye_en_maintenance(in
         prediction = resultat["predictions"][modele]
         # decision de l'outil, confrontee a la verite du terrain
         en_alerte, statut = alertes.classer_alerte(prediction, donnees["rul_finale"], SEUIL_ALERTE)
+        # decision recalculee ici : alerte si la RUL predite est <= 30 ; il fallait alerter si la vraie RUL est <= 30
+        alerte_attendue = float(prediction) <= SEUIL_ALERTE
+        moteur_proche = float(donnees["rul_finale"]) <= SEUIL_ALERTE
+        assert en_alerte == alerte_attendue, (
+            f"moteur {moteur} : {modele} predit {prediction:.1f} cycles, l'outil decide alerte = {en_alerte} "
+            f"alors que la prediction impose alerte = {alerte_attendue}"
+        )
+        assert statut == statut_attendu(alerte_attendue, moteur_proche), (
+            f"moteur {moteur} : statut « {statut} » different de celui recalcule "
+            f"(prediction {prediction:.1f}, vraie RUL {donnees['rul_finale']:g})"
+        )
         assert statut == attendus[moteur], (
             f"moteur {moteur} : {modele} predit {prediction:.1f} cycles (vraie RUL {donnees['rul_finale']:g}), "
             f"decision « {statut} » au lieu de « {attendus[moteur]} »"
@@ -242,11 +326,14 @@ def test_val_a01_le_moteur_proche_de_la_panne_est_celui_envoye_en_maintenance(in
 # VAL-A02 : rappel des alertes sur toute la flotte de test
 # ---------------------------------------------------------------------------------------------------
 
-# FD004 : limite reelle du produit, mesuree le 2026-12-09 (48 moteurs alertes sur 53 a vraie RUL <= 30)
+# FD004 : limite reelle du produit, mesuree le 2026-12-09 puis rejouee par le code d'inference du produit
+# (48 moteurs alertes sur 53 a vraie RUL <= 30)
 MARQUE_FD004 = pytest.mark.xfail(
     strict=True,
-    reason=("FD004 : rappel du LSTM retenu 48/53 = 0,906 < 0,95 (5 alertes manquees). Le seuil de 0,95 est celui du "
-            "protocole (docs/protocole_evaluation.md, section 4), non tranche par l'equipe : voir ADR-0012."),
+    raises=AssertionError,
+    reason=("FD004 : rappel du LSTM retenu 48/53 = 0,906 < 0,95 (5 alertes manquees), mesure par le produit "
+            "(predire_au_cycle sur les 248 moteurs de test). Le seuil de 0,95 est celui du protocole "
+            "(docs/protocole_evaluation.md, section 4), non tranche par l'equipe : voir ADR-0012."),
 )
 
 # un cas par sous-jeu ; seul FD004 porte la marque xfail
@@ -259,41 +346,55 @@ for _sous_jeu in LISTE_SOUS_JEUX:
 
 
 @pytest.mark.parametrize("sous_jeu", CAS_FLOTTE)
-def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(sous_jeu):
+def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(inference_sous_jeu, sous_jeu):
     """
     VAL-A02 « Sur toute ma flotte, l'outil me previent-il de chaque moteur proche de la panne ? » : avec le modele
-    retenu (ensemble de 5 LSTM), on compte, parmi les moteurs de test dont la VRAIE RUL est d'au plus 30 cycles,
-    ceux que l'outil met en alerte (RUL predite, ramenee a 0 si negative, d'au plus 30 cycles).
+    retenu (ensemble de 5 LSTM), predit PAR LE PRODUIT (code d'inference, dernier cycle observe de chaque moteur de
+    test ; aucun CSV archive n'est lu), on compte, parmi les moteurs de test dont la VRAIE RUL est d'au plus 30
+    cycles, ceux que l'outil met en alerte (RUL predite, ramenee a 0 si negative, d'au plus 30 cycles).
 
     Exigences : CO-29, EX-11.
-    Critere : rappel = moteurs alertes / moteurs a vraie RUL <= 30, au moins 0,95 (docs/protocole_evaluation.md,
-    section 4, ecrit avant la mesure), pour chaque sous-jeu.
+    Critere : (1) pour chaque moteur, la decision de `alertes.classer_alerte` est celle recalculee ici (RUL predite
+    <= 30), sans src/alertes ; (2) rappel = moteurs alertes / moteurs a vraie RUL <= 30, au moins 0,95
+    (docs/protocole_evaluation.md, section 4, ecrit avant la mesure), pour chaque sous-jeu.
     """
-    # predictions du modele retenu au dernier cycle observe de chaque moteur de test
-    tableau = lire_csv_ou_sauter(chemin_dernier_cycle_04h(sous_jeu), "python scripts/publier_reseaux_04h.py")
+    # modeles du sous-jeu charges une fois ; le test saute (avec la commande) si le LSTM manque
+    inference = inference_sous_jeu(sous_jeu)
+    exiger_modeles(inference, ["lstm"])
+    flotte = predire_flotte(inference, sous_jeu, ["lstm"])
 
     nb_proches = 0  # moteurs a vraie RUL <= 30 : ceux qu'il fallait alerter
-    nb_alertes_justes = 0  # parmi eux, ceux que l'outil a alertes
+    nb_alertes_justes = 0  # parmi eux, ceux que l'outil a alertes (decision recalculee ici)
     nb_fausses_alertes = 0  # moteurs alertes alors qu'ils avaient de la marge (cout, pas danger)
-    for position in range(len(tableau)):
-        vraie = float(tableau["rul_vraie"].iloc[position])
+    desaccords = []  # moteurs pour lesquels la decision du produit differe de celle recalculee
+    for position in range(len(flotte["moteurs"])):
+        vraie = flotte["vraies"][position]
         # une RUL negative n'a pas de sens : ramenee a 0, comme dans l'application
-        predite = max(float(tableau[COLONNE_MODELE_RETENU].iloc[position]), 0.0)
+        predite = max(flotte["predictions"]["lstm"][position], 0.0)
+        # decision recalculee ici, sans src/alertes
+        alerte_attendue = predite <= SEUIL_ALERTE
+        moteur_proche = vraie <= SEUIL_ALERTE
         en_alerte, statut = alertes.classer_alerte(predite, vraie, SEUIL_ALERTE)
-        if vraie <= SEUIL_ALERTE:
+        if en_alerte != alerte_attendue or statut != statut_attendu(alerte_attendue, moteur_proche):
+            desaccords.append(flotte["moteurs"][position])
+        if moteur_proche:
             nb_proches = nb_proches + 1
-            if en_alerte:
+            if alerte_attendue:
                 nb_alertes_justes = nb_alertes_justes + 1
-        elif en_alerte:
+        elif alerte_attendue:
             nb_fausses_alertes = nb_fausses_alertes + 1
 
+    assert len(desaccords) == 0, (
+        f"{sous_jeu} : la decision d'alerte du produit differe de la RUL predite <= 30 pour {len(desaccords)} "
+        f"moteurs (ex. {desaccords[:5]})"
+    )
     # un sous-jeu sans moteur proche de la panne ne permettrait pas de mesurer un rappel
     assert nb_proches > 0, f"{sous_jeu} : aucun moteur de test a vraie RUL <= 30"
     rappel = nb_alertes_justes / nb_proches
     assert rappel >= RAPPEL_MIN, (
         f"{sous_jeu} : rappel {nb_alertes_justes}/{nb_proches} = {rappel:.3f} < {RAPPEL_MIN} "
         f"({nb_proches - nb_alertes_justes} alertes manquees ; {nb_fausses_alertes} fausses alertes sur "
-        f"{len(tableau) - nb_proches} moteurs avec de la marge)"
+        f"{len(flotte['moteurs']) - nb_proches} moteurs avec de la marge)"
     )
 
 
@@ -301,37 +402,43 @@ def test_val_a02_toute_la_flotte_proche_de_la_panne_est_alertee(sous_jeu):
 # VAL-A03 : decider sur la borne basse de la fourchette
 # ---------------------------------------------------------------------------------------------------
 
-def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_dangereux():
+def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_dangereux(inference_sous_jeu):
     """
     VAL-A03 « Si je decide sur la borne basse de la fourchette, est-ce que je laisse passer un moteur dangereux ? » :
     pour les trois modeles a intervalle CALIBRE (XGBoost, LightGBM, Random Forest) et les quatre sous-jeux, tout moteur
-    de test dont la vraie RUL est d'au plus 30 cycles doit avoir une borne basse d'au plus 30 cycles.
+    de test dont la vraie RUL est d'au plus 30 cycles doit avoir une borne basse d'au plus 30 cycles. Les bornes sont
+    celles que RENVOIE LE PRODUIT (`predire_au_cycle`, dernier cycle observe de chaque moteur de test), pas celles
+    d'un CSV archive.
 
-    Le LSTM n'est volontairement PAS juge ici : son enveloppe (min / max des 5 reseaux) n'est pas un intervalle
-    calibre, elle ne promet aucune couverture ; on ne peut donc rien lui reprocher ni rien affirmer (pour memoire, sur
-    FD003 sa borne basse laisse passer 1 moteur dangereux sur 20).
+    Le LSTM est EXCLU de ce critere principal : son enveloppe (min / max des 5 reseaux) n'est pas un intervalle
+    calibre, elle ne promet aucune couverture ; on ne peut donc pas lui imposer la meme garantie qu'aux arbres. Il est
+    pourtant juge ci-dessous, a part (test_val_a03_borne_basse_du_lstm_...), avec le meme critere, pour que sa limite
+    soit visible plutot que cachee.
 
     Exigences : IH-06, CO-28.
     Critere : 0 moteur a vraie RUL <= 30 avec une borne basse > 30, sur les 12 couples (modele, sous-jeu).
-    Cout mesure le 2026-12-09 (fausses alertes de la regle « borne basse <= 30 » sur les moteurs qui avaient de la
-    marge) : de 2 a 3 moteurs sur FD001, 17 a 18 sur FD002, 5 a 6 sur FD003, 21 sur FD004, selon le modele.
+    Le cout (fausses alertes de la regle « borne basse <= 30 » sur les moteurs qui avaient de la marge) est donne
+    dans le message d'echec, couple par couple.
     """
     dangereux_manques = []  # descriptions des moteurs dangereux laisses passer
     nb_dangereux = 0  # nombre total de (modele, moteur) a vraie RUL <= 30 examines
     couts = []  # fausses alertes de la regle, par couple, pour le message
     for sous_jeu in LISTE_SOUS_JEUX:
+        inference = inference_sous_jeu(sous_jeu)
+        exiger_modeles(inference, MODELES_INTERVALLE_CALIBRE)
+        flotte = predire_flotte(inference, sous_jeu, MODELES_INTERVALLE_CALIBRE)
         for modele in MODELES_INTERVALLE_CALIBRE:
-            chemin = os.path.join(DOSSIER_RESULTATS, "intervalles", f"intervalles_{sous_jeu}__{modele}_brut.csv")
-            tableau = lire_csv_ou_sauter(chemin, "python scripts/calibrer_intervalles.py")
             nb_fausses = 0
-            for position in range(len(tableau)):
-                vraie = float(tableau["rul_vraie"].iloc[position])
-                borne_basse = float(tableau["borne_basse"].iloc[position])
+            for position in range(len(flotte["moteurs"])):
+                vraie = flotte["vraies"][position]
+                borne_basse = flotte["bornes_basses"][modele][position]
+                # un modele sans intervalle ne permettrait pas de decider sur la borne basse
+                assert borne_basse == borne_basse, f"{sous_jeu} {modele} : le produit ne rend pas d'intervalle"
                 if vraie <= SEUIL_ALERTE:
                     # moteur dangereux : la regle doit le signaler
                     nb_dangereux = nb_dangereux + 1
                     if borne_basse > SEUIL_ALERTE:
-                        moteur = int(tableau["moteur"].iloc[position])
+                        moteur = flotte["moteurs"][position]
                         dangereux_manques.append(f"{sous_jeu} {modele} moteur {moteur} (vraie {vraie:g}, "
                                                  f"borne basse {borne_basse:.1f})")
                 elif borne_basse <= SEUIL_ALERTE:
@@ -344,6 +451,61 @@ def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_danger
     assert len(dangereux_manques) == 0, (
         f"{len(dangereux_manques)} moteurs dangereux sur {nb_dangereux} laisses passer : {dangereux_manques} "
         f"(fausses alertes de la regle : {couts})"
+    )
+
+
+# limites reelles du LSTM, mesurees avec le produit (enveloppe min / max des 5 reseaux au dernier cycle) :
+# un moteur a vraie RUL <= 30 dont la borne basse depasse 30
+MARQUE_LSTM_FD003 = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="FD003 : 1 moteur dangereux sur 20 laisse passer par la borne basse du LSTM (moteur 3 : vraie RUL 27, prediction 32,3, borne basse 30,9).",
+)
+MARQUE_LSTM_FD004 = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="FD004 : 1 moteur dangereux sur 53 laisse passer par la borne basse du LSTM (moteur 77 : vraie RUL 25, prediction 38,5, borne basse 33,9).",
+)
+
+CAS_LSTM_BORNE_BASSE = [
+    "FD001",
+    "FD002",
+    pytest.param("FD003", marks=MARQUE_LSTM_FD003),
+    pytest.param("FD004", marks=MARQUE_LSTM_FD004),
+]
+
+
+@pytest.mark.parametrize("sous_jeu", CAS_LSTM_BORNE_BASSE)
+def test_val_a03_borne_basse_du_lstm_ne_laisse_passer_aucun_moteur_dangereux(inference_sous_jeu, sous_jeu):
+    """
+    VAL-A03 (cas « lstm ») « Si je decide sur la borne basse de la fourchette du LSTM, est-ce que je laisse passer un
+    moteur dangereux ? » : meme critere que pour les arbres, applique au modele retenu. Son enveloppe (min / max des 5
+    reseaux) n'est pas calibree : ce cas n'entre donc pas dans le critere principal de VAL-A03, il mesure ce que vaut
+    la fourchette du LSTM si un utilisateur la lit comme celle des arbres.
+
+    Exigences : IH-06, CO-28.
+    Critere : 0 moteur a vraie RUL <= 30 avec une borne basse du LSTM > 30, par sous-jeu (bornes rendues par le
+    produit, `predire_au_cycle`).
+    """
+    inference = inference_sous_jeu(sous_jeu)
+    exiger_modeles(inference, ["lstm"])
+    flotte = predire_flotte(inference, sous_jeu, ["lstm"])
+
+    dangereux_manques = []
+    nb_dangereux = 0
+    for position in range(len(flotte["moteurs"])):
+        vraie = flotte["vraies"][position]
+        borne_basse = flotte["bornes_basses"]["lstm"][position]
+        assert borne_basse == borne_basse, f"{sous_jeu} lstm : le produit ne rend pas d'intervalle"
+        if vraie <= SEUIL_ALERTE:
+            nb_dangereux = nb_dangereux + 1
+            if borne_basse > SEUIL_ALERTE:
+                dangereux_manques.append(f"moteur {flotte['moteurs'][position]} (vraie {vraie:g}, "
+                                         f"borne basse {borne_basse:.1f})")
+    assert nb_dangereux > 0, f"{sous_jeu} : aucun moteur de test a vraie RUL <= 30"
+    assert len(dangereux_manques) == 0, (
+        f"{sous_jeu} : {len(dangereux_manques)} moteur dangereux sur {nb_dangereux} laisse passer par le LSTM : "
+        f"{dangereux_manques}"
     )
 
 
@@ -405,8 +567,10 @@ def importance_xgboost_fd001(inference):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=("Mesure du 2026-12-09 : les 3 elements les plus influents de XGBoost sur FD001 sont sensor_11 (|rho| 0,718), "
-            "time_cycles (le numero de cycle, c'est-a-dire l'age du moteur, pas un capteur) et sensor_4 (|rho| 0,702). "
+            "time_cycles (le numero de cycle, c'est-a-dire l'age du moteur, pas un capteur) et un capteur d'usure en "
+            "3e position (sensor_4 ou sensor_15 selon la plateforme, |rho| de 0,67 a 0,70). "
             "L'explication repose en partie sur l'age du moteur et non sur une usure mesuree."),
 )
 def test_val_a04_les_trois_elements_les_plus_influents_sont_des_capteurs_d_usure(inference_fd001):
@@ -440,6 +604,10 @@ def test_val_a09_les_trois_capteurs_les_plus_influents_suivent_l_usure(inference
     mis de cote les elements qui ne sont pas des capteurs (le numero de cycle), les 3 CAPTEURS les plus influents de
     XGBoost sur FD001 suivent-ils l'usure ? Sert a detecter une regression de l'explication ; ne remplace pas VAL-A04.
 
+    ATTENTION : c'est un GARDE-FOU DE REGRESSION, pas une preuve de credibilite. Le critere a ete ecrit APRES la
+    mesure (on a retire ce qui faisait echouer VAL-A04), et le classement d'influence est calcule sur les moteurs de
+    test : il decrit ce que le modele utilise, il ne montre pas que cet usage est causalement juste.
+
     Exigences : IH-08, CO-25, CO-26.
     Critere : |correlation de Spearman| valeur brute / RUL non plafonnee, sur data/train_FD001.txt, d'au moins 0,5
     pour chacun des 3 premiers capteurs (mesure du 2026-12-09 : sensor_11 0,718, sensor_4 0,702, sensor_15 0,666).
@@ -467,40 +635,79 @@ def test_val_a09_les_trois_capteurs_les_plus_influents_suivent_l_usure(inference
 # VAL-A05 : le modele conseille sert-il la securite ?
 # ---------------------------------------------------------------------------------------------------
 
-def test_val_a05_le_modele_retenu_est_le_plus_precis_et_le_plus_sur():
+def nom_fichier_ensemble_04h(sous_jeu):
     """
-    VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » : sur les 100 moteurs de test de FD001, le modele mis
-    en avant par l'outil (LSTM, ensemble de 5) a a la fois la plus petite erreur (RMSE) et le moins d'alertes manquees
-    parmi les modeles « origine connue » compares. Le choix affiche sert donc la securite, pas seulement la precision.
+    Nom du fichier des ensembles de reseaux du notebook 04h pour un sous-jeu (FD001 garde un nom sans numero).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    str
+        Le chemin du fichier JSON dans docs/resultats/04h/.
+    """
+    if sous_jeu == "FD001":
+        nom = "04h_ensemble.json"
+    else:
+        nom = f"04h_{sous_jeu.lower()}_ensemble.json"
+    return os.path.join(DOSSIER_RESULTATS, "04h", nom)
+
+
+def test_val_a05_la_validation_croisee_designe_le_modele_retenu():
+    """
+    VAL-A05 « Quel modele dois-je utiliser pour ma flotte ? » : le modele mis en avant par le produit (ensemble de 5
+    LSTM, cle « lstm ») est-il celui que la VALIDATION CROISEE designe ? Le jeu de test ne sert jamais a choisir : il
+    est donc laisse de cote ici (il sert a comparer, dans docs/04_evaluation.md).
+
+    Regle de choix : le projet n'ecrit pas de regle unique entre familles de modeles. Le protocole
+    (docs/protocole_evaluation.md, section 8) donne comme exemple « on retient le modele au meilleur RMSE de
+    validation » ; les regles ecrites des reseaux (gain d'au moins 0,3 cycle, 3 decoupages sur 3, Wilcoxon p < 0,05)
+    ne comparent que des reseaux entre eux. C'est donc le meilleur RMSE de validation, sur les memes decoupages neufs
+    (graines 1000 a 1002), qui est applique.
 
     Exigences : IH-09, CO-24.
-    Critere : dans docs/resultats/sans_origine/test_resume.csv, lignes k == 0, famille == « actuel », sous_jeu ==
-    « FD001 » : le RMSE et le nombre d'alertes manquees du lstm sont les plus petits (egalite admise).
-    Mesure du 2026-12-09 : lstm 11,16 et 0 ; xgboost_phase3 12,78 et 5 ; lightgbm 12,76 et 4. Le prix : 1 fausse
-    alerte pour le LSTM, 0 pour les arbres.
+    Critere (ecrit avant la mesure) : pour chacun des 4 sous-jeux, le RMSE de validation croisee de l'ensemble de 5
+    LSTM (moyenne des 3 decoupages de docs/resultats/04h/*ensemble.json) est strictement inferieur a celui de chacun
+    des 3 arbres (moyenne des 3 memes decoupages, sorties/resultats/refonte/cv_arbres_finaux_decoupages_neufs.csv).
+    Mesure du 2026-12-09 (RMSE, LSTM contre meilleur arbre) : FD001 7,38 contre 8,95 (LightGBM) ; FD002 9,50 contre
+    10,85 (XGBoost) ; FD003 7,59 contre 8,55 (XGBoost) ; FD004 10,74 contre 11,58 (XGBoost).
     """
-    chemin = os.path.join(DOSSIER_RESULTATS, "sans_origine", "test_resume.csv")
-    resume = lire_csv_ou_sauter(chemin, COMMANDE_SANS_ORIGINE)
-    # les modeles « origine connue », historique complet (k = 0), sur FD001
-    filtre = (resume["k"] == 0) & (resume["famille"] == "actuel") & (resume["sous_jeu"] == "FD001")
-    lignes = resume[filtre].reset_index(drop=True)
-    modeles = list(lignes["modele"])
-    assert "lstm" in modeles, f"le modele retenu manque dans {chemin} : {modeles}"
-    assert len(modeles) >= 2, "un seul modele : rien a comparer"
+    # le produit met en avant le LSTM : la cle existe parmi ses reseaux
+    assert "lstm" in inf.MODELES_RESEAUX
+    arbres = lire_csv_ou_sauter(CHEMIN_VALIDATION_ARBRES, COMMANDE_VALIDATION_ARBRES)
 
-    # valeurs du modele retenu
-    retenu = lignes[lignes["modele"] == "lstm"].iloc[0]
-    defauts = []
-    for position in range(len(lignes)):
-        autre = lignes.iloc[position]
-        if autre["modele"] == "lstm":
-            continue
-        if autre["rmse"] < retenu["rmse"]:
-            defauts.append(f"{autre['modele']} plus precis (RMSE {autre['rmse']:.2f} < {retenu['rmse']:.2f})")
-        if autre["alertes_manquees"] < retenu["alertes_manquees"]:
-            defauts.append(f"{autre['modele']} plus sur ({autre['alertes_manquees']:g} alertes manquees < "
-                           f"{retenu['alertes_manquees']:g})")
-    assert len(defauts) == 0, f"le modele retenu n'est pas le meilleur choix : {defauts}"
+    defauts = []  # sous-jeux pour lesquels un arbre bat le LSTM en validation
+    ecarts = []  # ecart de RMSE (meilleur arbre - LSTM) par sous-jeu, pour le message
+    for sous_jeu in LISTE_SOUS_JEUX:
+        chemin = nom_fichier_ensemble_04h(sous_jeu)
+        if not os.path.exists(chemin):
+            pytest.skip(f"fichier absent : {chemin} (copie versionnee du calcul de nuit 04h)")
+        with open(chemin, encoding="utf-8") as fichier:
+            contenu = json.load(fichier)
+        rmse_decoupages = contenu["ensembles"][ENSEMBLE_MODELE_RETENU]["rmse_cv_par_decoupage"]
+        # moyenne des decoupages, ecrite pas a pas
+        somme = 0.0
+        for valeur in rmse_decoupages:
+            somme = somme + float(valeur)
+        rmse_lstm = somme / len(rmse_decoupages)
+
+        meilleur_arbre = None
+        meilleur_rmse = None
+        for arbre in ARBRES_COMPARES:
+            lignes = arbres[(arbres["sous_jeu"] == sous_jeu) & (arbres["modele"] == arbre)]
+            assert len(lignes) == len(rmse_decoupages), f"{sous_jeu} {arbre} : decoupages manquants dans le fichier"
+            rmse_arbre = float(lignes["rmse_cv_moyen"].mean())
+            if meilleur_rmse is None or rmse_arbre < meilleur_rmse:
+                meilleur_rmse = rmse_arbre
+                meilleur_arbre = arbre
+            if not rmse_lstm < rmse_arbre:
+                defauts.append(f"{sous_jeu} : {arbre} ({rmse_arbre:.2f}) fait mieux ou autant que le LSTM "
+                               f"({rmse_lstm:.2f}) en validation")
+        ecarts.append(f"{sous_jeu} : {meilleur_arbre} {meilleur_rmse:.2f} contre LSTM {rmse_lstm:.2f}")
+    assert len(defauts) == 0, f"la validation croisee ne designe pas le modele retenu : {defauts} ({ecarts})"
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -515,7 +722,8 @@ def test_val_a06_un_moteur_repris_en_cours_de_vie_est_quand_meme_alerte():
     modeles « sans origine » de ce sous-jeu predisent.
 
     Exigences : CO-29, IH-07.
-    Critere : la fiabilite annoncee est « fiable » (103 >= 54 vols) et au moins un modele disponible est en alerte.
+    Critere : le sous-jeu detecte est FD001 ou FD003 (un seul regime de vol), la fiabilite annoncee est « fiable »
+    (103 >= 54 vols) et au moins un modele disponible est en alerte.
     Sous Windows, seul LightGBM repond (ANO-02 : les fichiers XGBoost sans origine ne se relisent pas) : le test
     exige au moins un modele, et non les deux.
     """
@@ -530,11 +738,13 @@ def test_val_a06_un_moteur_repris_en_cours_de_vie_est_quand_meme_alerte():
     coupees["time_cycles"] = coupees["time_cycles"] - CYCLES_RETIRES
     assert len(coupees) == donnees["nb_cycles"] - CYCLES_RETIRES
 
-    # chemin du produit : detection du sous-jeu (FD003 attendu pour un moteur a un seul regime), puis prediction
+    # chemin du produit : detection du sous-jeu (FD001 ou FD003 attendu pour un moteur a un seul regime de vol), puis prediction
     detection = so.detecter_sous_jeu(coupees)
     charges = so.charger_modeles_sans_origine(detection["sous_jeu"])
     if len(charges["modeles"]) == 0:
         pytest.skip(f"aucun modele sans origine lisible pour {detection['sous_jeu']} (lancer {COMMANDE_SANS_ORIGINE})")
+    # le moteur 34 n'a qu'un regime de vol : FD001 ou FD003 (un mauvais sous-jeu changerait les modeles utilises)
+    assert detection["sous_jeu"] in ["FD001", "FD003"], f"sous-jeu detecte : {detection['sous_jeu']}"
     resultat = so.predire_sans_origine(coupees, detection["sous_jeu"], charges)
 
     assert resultat["fiabilite"]["fiable"] is True, resultat["fiabilite"]["raison"]
@@ -639,4 +849,4 @@ def test_val_a08_un_suivi_de_31_vols_est_annonce_peu_fiable():
     fiabilite = reponse.json()["fiabilite"]
     assert fiabilite["fiable"] is False, fiabilite
     assert str(NB_VOLS_COURT) in fiabilite["raison"], fiabilite["raison"]
-    assert str(so.NB_VOLS_MIN_FIABLE) in fiabilite["raison"], fiabilite["raison"]
+    assert str(NB_VOLS_MIN_ATTENDU) in fiabilite["raison"], fiabilite["raison"]

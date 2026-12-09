@@ -363,7 +363,7 @@ def parametres_artefacts():
         if chemin.endswith("__xgboost_sans_origine.joblib"):
             # sous Windows : echec attendu (ANO-02) ; strict=True : si la lecture se met a marcher, le test devient
             # rouge pour qu'on retire la marque. Ailleurs (macOS, Linux), le test doit passer normalement.
-            marques.append(pytest.mark.xfail(sys.platform == "win32", strict=True, reason=RAISON_ANO_02))
+            marques.append(pytest.mark.xfail(sys.platform == "win32", strict=True, raises=ValueError, reason=RAISON_ANO_02))
         parametres.append(pytest.param(chemin, id=identifiant, marks=marques))
     if len(parametres) == 0:
         parametres.append(pytest.param(None, id="aucun_artefact"))
