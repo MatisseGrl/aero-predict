@@ -5,8 +5,8 @@ src/inference.py et la page "Tester un moteur".
 Lancement, depuis la racine du depot : python -m pytest -q -p no:cacheprovider tests/test_intervalle.py
 
 Les tests de calcul (a la main, sur de petits tableaux), de coherence des fichiers versionnes de
-docs/resultats/intervalles/ et de lecture du code du script ne lisent ni models/ ni sorties/. Les deux tests qui
-ont besoin des reseaux ou de la page (enveloppe des 5 LSTM, affichage AppTest) se sautent, avec la commande a lancer,
+docs/resultats/intervalles/ et de lecture du code du script ne lisent ni models/ ni sorties/. Les trois tests qui
+ont besoin des reseaux ou de la page (repli et intervalle calibre des 5 LSTM, affichage AppTest) se sautent, avec la commande a lancer,
 quand ces artefacts manquent (comme tests/test_application.py).
 """
 
@@ -128,7 +128,10 @@ def test_fichiers_versionnes_coherents():
         )
         assert fichier["bornes_tranches"] == [30.0, 60.0, 100.0]
         nb_lignes_train = len(charger_sous_jeu(sous_jeu, "train"))
-        assert sorted(fichier["modeles"].keys()) == sorted(inf.MODELES_INTERVALLE_ARBRES)
+        # les arbres ET le LSTM sont calibres : une entree par modele, et plus de cle "lstm" a part
+        assert sorted(fichier["modeles"].keys()) == sorted(inf.MODELES_INTERVALLE_CALIBRE)
+        assert "lstm" not in fichier
+        assert fichier["modeles"]["lstm"]["graine_plis"] == 2000
         for modele in fichier["modeles"]:
             fiche = fichier["modeles"][modele]
             assert len(fiche["demi_largeurs"]) == 4
@@ -142,8 +145,6 @@ def test_fichiers_versionnes_coherents():
             assert fiche["couverture_validation"] >= fichier["niveau_vise"]  # quantile "au-dessus" : jamais moins que le niveau
             assert fiche["largeur_moyenne_test"] > 0.0
             assert fiche["nb_moteurs_test"] > 0
-        assert 0.0 <= fichier["lstm"]["couverture_test"] <= 1.0
-        assert fichier["lstm"]["largeur_moyenne_test"] >= 0.0
         for cle in ["date", "commit", "versions"]:
             assert cle in fichier
         # CSV bruts et couverture stratifiee (archives recentes) : relus et recalcules a la main
@@ -158,11 +159,10 @@ def verifier_csv_bruts_et_strates(sous_jeu, fichier):
     """
     import csv
     dossier = os.path.dirname(inf.chemin_calibration_intervalles(sous_jeu))
-    # tous les modeles du JSON : les arbres puis le LSTM
+    # tous les modeles du JSON : les arbres et le LSTM
     fiches = {}
     for modele in fichier["modeles"]:
         fiches[modele] = fichier["modeles"][modele]
-    fiches["lstm"] = fichier["lstm"]
     for modele in fiches:
         fiche = fiches[modele]
         if fiche.get("couverture_par_strate") is None:
@@ -177,6 +177,13 @@ def verifier_csv_bruts_et_strates(sous_jeu, fichier):
         for ligne in lignes:
             somme = somme + int(ligne["dedans"])
         assert somme / len(lignes) == pytest.approx(fiche["couverture_test"], abs=1e-6), f"{sous_jeu}/{modele}"
+        # bornes : prediction -/+ demi-largeur de sa tranche (borne basse a 0), pas l'intervalle du disque ni une enveloppe
+        for ligne in lignes:
+            predite = float(ligne["rul_predite"])
+            numero = intervalle.indice_tranche(predite, tuple(fichier["bornes_tranches"]))
+            demi = fiche["demi_largeurs"][numero]
+            assert float(ligne["borne_basse"]) == pytest.approx(max(0.0, predite - demi)), f"{sous_jeu}/{modele}"
+            assert float(ligne["borne_haute"]) == pytest.approx(predite + demi), f"{sous_jeu}/{modele}"
         # strates selon la vraie RUL : le bord 125 est dans la strate basse
         effectifs = {"au_plus_plafond": 0, "au_dessus_plafond": 0}
         dedans = {"au_plus_plafond": 0, "au_dessus_plafond": 0}
@@ -197,9 +204,10 @@ def verifier_csv_bruts_et_strates(sous_jeu, fichier):
 
 def test_calibration_ne_recoit_aucune_donnee_de_test():
     """
-    Lecture du code (arbre syntaxique) : `calibrer_modele` ne prend que X, y, groups et config du train, ne nomme rien
-    qui touche au test, et `calibrer_sous_jeu` fige les demi-largeurs de TOUS les modeles avant le premier appel
-    qui lit le test (`mesurer_sur_le_test`).
+    Lecture du code (arbre syntaxique) : `calibrer_modele` ne prend que X, y, groups et config du train, `calibrer_lstm`
+    que le chemin du fichier hors pli ; ni l'une ni l'autre ne nomme rien qui touche au test, et `calibrer_sous_jeu`
+    fige les demi-largeurs de TOUS les modeles (arbres et LSTM) avant le premier appel qui lit le test
+    (`mesurer_sur_le_test` ou `mesurer_lstm_sur_le_test`).
     """
     with open(CHEMIN_SCRIPT, "r", encoding="utf-8") as fichier:
         arbre = ast.parse(fichier.read())
@@ -214,26 +222,33 @@ def test_calibration_ne_recoit_aucune_donnee_de_test():
         arguments.append(argument.arg)
     assert arguments == ["X", "y", "groups", "config"]  # aucun parametre qui puisse porter des donnees de test
 
+    calibration_lstm = fonctions["calibrer_lstm"]
+    arguments_lstm = []
+    for argument in calibration_lstm.args.args:
+        arguments_lstm.append(argument.arg)
+    assert arguments_lstm == ["chemin"]  # le seul fichier hors pli, rien d'autre
+
     interdits = ["test", "lire_predictions", "charger_sous_jeu", "mesures_moteur_test", "lister_moteurs"]
-    for noeud in ast.walk(calibration):
-        nom = None
-        if isinstance(noeud, ast.Name):
-            nom = noeud.id
-        if isinstance(noeud, ast.Attribute):
-            nom = noeud.attr
-        if nom is None:
-            continue
-        for mot in interdits:
-            assert mot not in nom.lower(), f"calibrer_modele nomme {nom!r}"
+    for fonction in [calibration, calibration_lstm]:
+        for noeud in ast.walk(fonction):
+            nom = None
+            if isinstance(noeud, ast.Name):
+                nom = noeud.id
+            if isinstance(noeud, ast.Attribute):
+                nom = noeud.attr
+            if nom is None:
+                continue
+            for mot in interdits:
+                assert mot not in nom.lower(), f"{fonction.name} nomme {nom!r}"
 
     # ordre dans calibrer_sous_jeu : tous les appels a calibrer_modele precedent le premier appel qui lit le test
     ligne_derniere_calibration = 0
     ligne_premiere_mesure = 10 ** 9
     for noeud in ast.walk(fonctions["calibrer_sous_jeu"]):
         if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name):
-            if noeud.func.id == "calibrer_modele":
+            if noeud.func.id in ["calibrer_modele", "calibrer_lstm"]:
                 ligne_derniere_calibration = max(ligne_derniere_calibration, noeud.lineno)
-            if noeud.func.id == "mesurer_sur_le_test":
+            if noeud.func.id in ["mesurer_sur_le_test", "mesurer_lstm_sur_le_test"]:
                 ligne_premiere_mesure = min(ligne_premiere_mesure, noeud.lineno)
     assert 0 < ligne_derniere_calibration < ligne_premiere_mesure < 10 ** 9
 
@@ -332,17 +347,35 @@ def test_ligne_de_source_du_lstm_dit_non_calibree_sans_fichier():
     assert texte(None, "xgboost_phase3", "calibre") == ""  # un arbre sans fichier : rien a dire, le message d'absence est ailleurs
 
 
-def test_enveloppe_des_5_lstm_contient_la_moyenne():
-    """Avec les vrais reseaux : l'intervalle du LSTM (5 reseaux) est l'enveloppe des 5 reseaux et contient leur moyenne."""
+def test_enveloppe_des_5_lstm_contient_la_moyenne(tmp_path, monkeypatch):
+    """Avec les vrais reseaux et sans fichier de calibration : le LSTM (5 reseaux) se replie sur l'enveloppe de ses reseaux, qui contient leur moyenne."""
     inference = inf.charger_modeles("FD001", modeles=["lstm"], entrainer_si_absent=False, sauvegarder=False)
     if "lstm" not in inference["modeles"]:
         pytest.skip(f"poids du LSTM absents de models/04h/ (lancer {COMMANDE_PREPARATION})")
+    monkeypatch.setattr(inf, "DOSSIER_INTERVALLES", str(tmp_path))  # dossier vide : pas de calibration, donc le repli
     donnees = inf.mesures_moteur_test("FD001", 1)
     resultat = inf.predire_au_cycle(inference, donnees["mesures"], 30, ["lstm"])
     un_intervalle = resultat["intervalles"]["lstm"]
     assert un_intervalle["nature"] == "dispersion"
     assert un_intervalle["bas"] <= resultat["predictions"]["lstm"] <= un_intervalle["haut"]
     assert un_intervalle["bas"] < un_intervalle["haut"]  # 5 graines differentes ne donnent jamais exactement la meme valeur
+
+
+def test_intervalle_des_5_lstm_est_calibre_et_contient_la_prediction():
+    """Avec les vrais reseaux : l'intervalle du LSTM (5 reseaux) est calibre (prediction -/+ demi-largeur de sa tranche, borne a 0)."""
+    inference = inf.charger_modeles("FD001", modeles=["lstm"], entrainer_si_absent=False, sauvegarder=False)
+    if "lstm" not in inference["modeles"]:
+        pytest.skip(f"poids du LSTM absents de models/04h/ (lancer {COMMANDE_PREPARATION})")
+    donnees = inf.mesures_moteur_test("FD001", 1)
+    resultat = inf.predire_au_cycle(inference, donnees["mesures"], 30, ["lstm"])
+    un_intervalle = resultat["intervalles"]["lstm"]
+    assert un_intervalle["nature"] == "calibre"
+    prediction = resultat["predictions"]["lstm"]
+    fichier = lire_fichier_calibration("FD001")
+    demi = fichier["modeles"]["lstm"]["demi_largeurs"][intervalle.indice_tranche(prediction, tuple(fichier["bornes_tranches"]))]
+    assert un_intervalle["bas"] == pytest.approx(max(0.0, prediction - demi))
+    assert un_intervalle["haut"] == pytest.approx(prediction + demi)
+    assert un_intervalle["bas"] <= prediction <= un_intervalle["haut"]
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -361,18 +394,18 @@ def test_la_page_affiche_l_intervalle_et_sa_couverture():
     for legende in application.caption:
         textes.append(legende.value)
     entre = False
-    calibre = False
+    nb_calibres = 0
     dispersion = False
     for texte in textes:
         if " cycles, entre " in texte:
             entre = True
         if "calibré en validation" in texte and "couverture mesurée sur le test" in texte:
-            calibre = True
-        if "dispersion des 5 réseaux, non calibrée" in texte and "couverture mesurée" in texte:
+            nb_calibres = nb_calibres + 1
+        if "dispersion des 5 réseaux" in texte:
             dispersion = True
     assert entre, textes
-    assert calibre, textes  # XGBoost est coche par defaut
-    assert dispersion, textes  # le LSTM (5 reseaux) aussi
+    assert nb_calibres >= 2, textes  # XGBoost et le LSTM (5 reseaux) sont coches par defaut
+    assert not dispersion, textes  # plus d'enveloppe non calibree quand la calibration du LSTM existe
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -421,3 +454,77 @@ def test_csv_brut_par_moteur_se_recalcule(tmp_path):
     assert ci.texte_strate(strates, "au_plus_plafond") == "67 % (n = 3)"
     assert ci.texte_strate(strates, "au_dessus_plafond") == "strate vide (n = 0)"
     assert ci.texte_strate(None, "au_plus_plafond") == "non mesurée"
+
+
+# ---------------------------------------------------------------------------------------------------
+# Calibration du LSTM sur ses predictions hors pli versionnees
+# ---------------------------------------------------------------------------------------------------
+
+def importer_script():
+    """Importe scripts/calibrer_intervalles.py comme module (le dossier scripts/ n'est pas un paquet)."""
+    sys.path.insert(0, os.path.join(RACINE_DEPOT, "scripts"))
+    import calibrer_intervalles as ci
+    return ci
+
+
+def test_calibrer_lstm_redonne_les_demi_largeurs_archivees():
+    """Reproductibilite : recalibrer sur le vrai fichier hors pli de chaque sous-jeu redonne le JSON versionne (sans modeles)."""
+    ci = importer_script()
+    for sous_jeu in SOUS_JEUX:
+        fiche = ci.calibrer_lstm(ci.chemin_hors_pli_lstm(sous_jeu))
+        archive = lire_fichier_calibration(sous_jeu)["modeles"]["lstm"]
+        assert fiche["demi_largeurs"] == pytest.approx(archive["demi_largeurs"]), sous_jeu
+        assert fiche["nb_residus"] == archive["nb_residus"], sous_jeu
+        assert fiche["couverture_validation"] == pytest.approx(archive["couverture_validation"]), sous_jeu
+        assert fiche["source_hors_pli"] == archive["source_hors_pli"]
+        assert "\\" not in fiche["source_hors_pli"]  # chemin relatif a la racine, avec des "/"
+
+
+def test_calibrer_lstm_a_la_main_et_colonne_manquante(tmp_path):
+    """Une ligne par tranche, erreurs 2 / 5 / 10 / 15 ; une prediction negative est ramenee a 0 avant l'erreur ; colonne absente : ValueError."""
+    import pandas as pd
+    ci = importer_script()
+    tableau = pd.DataFrame({
+        "unit_number": [1, 1, 1, 1, 1],
+        "time_cycles": [1, 2, 3, 4, 5],
+        "rul_vraie": [12.0, 45.0, 70.0, 125.0, 4.0],
+        # tranches : < 30, 30 a 60, 60 a 100, >= 100, et une prediction negative (tranche < 30, erreur 4 apres clip)
+        ci.COLONNE_ENSEMBLE_LSTM: [10.0, 40.0, 80.0, 110.0, -3.0],
+    })
+    chemin = tmp_path / "hors_pli.csv.gz"
+    tableau.to_csv(chemin, index=False)
+    fiche = ci.calibrer_lstm(str(chemin))
+    # tranche < 30 : erreurs 2 et 4, quantile a 90 % (inverted_cdf) = la plus grande = 4 ; puis 5, 10, 15
+    assert fiche["demi_largeurs"] == pytest.approx([4.0, 5.0, 10.0, 15.0])
+    assert fiche["nb_residus"] == [2, 1, 1, 1]
+    assert fiche["graine_plis"] == 2000
+    assert fiche["colonne"] == "lstm_5_graines"
+
+    chemin_incomplet = tmp_path / "incomplet.csv"
+    tableau.drop(columns=[ci.COLONNE_ENSEMBLE_LSTM]).to_csv(chemin_incomplet, index=False)
+    with pytest.raises(ValueError):
+        ci.calibrer_lstm(str(chemin_incomplet))
+    with pytest.raises(FileNotFoundError):
+        ci.calibrer_lstm(str(tmp_path / "absent.csv.gz"))
+
+
+def test_intervalle_modele_calibre_puis_repli_enveloppe():
+    """`inf.intervalle_modele` : calibre si la calibration a le modele (meme avec des membres), sinon enveloppe, sinon rien."""
+    calibration = {"bornes_tranches": [30.0, 60.0, 100.0],
+                   "modeles": {"xgboost_phase3": {"demi_largeurs": [5.0, 9.0, 20.0, 12.0]},
+                               "lstm": {"demi_largeurs": [3.0, 6.0, 18.0, 14.0]}}}
+    membres = [10.0, 12.0, 14.0, 15.0, 19.0]
+    # (a) calibre, meme si des membres sont fournis ; borne a 0 en bas (prediction 2, demi-largeur 3)
+    calibre = inf.intervalle_modele(calibration, "lstm", 2.0, membres)
+    assert calibre["nature"] == "calibre"
+    assert calibre["bas"] == 0.0 and calibre["haut"] == pytest.approx(5.0)
+    arbre = inf.intervalle_modele(calibration, "xgboost_phase3", 45.0, None)
+    assert arbre["nature"] == "calibre" and arbre["bas"] == pytest.approx(36.0) and arbre["haut"] == pytest.approx(54.0)
+    # (b) calibration sans "lstm", ou pas de calibration : enveloppe (minimum, maximum), nature "dispersion"
+    sans_lstm = {"bornes_tranches": [30.0, 60.0, 100.0], "modeles": {"xgboost_phase3": {"demi_largeurs": [5.0, 9.0, 20.0, 12.0]}}}
+    for contenu in [sans_lstm, None]:
+        repli = inf.intervalle_modele(contenu, "lstm", 14.0, membres)
+        assert repli["nature"] == "dispersion"
+        assert repli["bas"] == 10.0 and repli["haut"] == 19.0
+    # (c) un seul reseau, sans membres et sans calibration pour lui : pas d'intervalle
+    assert inf.intervalle_modele(calibration, "lstm_1_reseau", 50.0, None) is None
