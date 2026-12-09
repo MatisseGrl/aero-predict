@@ -14,12 +14,13 @@ Les tests automatiques ont changé le 2026-12-09 (agents Claude Code, relus par 
 |---|---|---|---|---|---|
 | Tests automatiques, macOS, commit `0d7a008` (17 identifiants, 18 tests, 28 cas) | 28 cas | 24 | 0 | 4 échecs attendus | 0 |
 | Tests automatiques, macOS, commit `80cda8d` (mêmes identifiants) | 28 cas | 24 | 0 | 4 échecs attendus | 0 |
+| Tests automatiques, macOS, commit `a5b16ef` (après fusion de la branche de la finale `3699aff`) | 28 cas | 26 | 0 | 2 échecs attendus | 0 |
 | Tests automatiques, Windows, version antérieure (daté, non relancé depuis) | 9 (13 cas) | 7 | 0 | 2 échecs attendus | 0 |
 | Fiches de test (utilisateur réel) | 6 | 0 | 0 | 0 | 6 |
 
 Détail des 28 cas de macOS (`0d7a008`) : VAL-A01 à VAL-A09 font 17 cas (13 réussis, 4 échecs attendus) ; VAL-A10 à VAL-A17 font 11 cas, tous réussis.
 
-Les 4 échecs attendus : VAL-A02 sur FD004, VAL-A03 du LSTM sur FD003 et sur FD004, VAL-A04. Un « échec attendu » est une vraie limite du produit, mesurée et documentée : le critère n'a pas été assoupli pour faire passer le test. Le test vérifie d'abord que l'état mesuré est **exactement** l'état connu, écrit en dur, avant de se déclarer en échec attendu. Une aggravation comme une amélioration le rend rouge, et un plantage n'est pas pris pour la limite connue.
+Au commit `a5b16ef`, 2 échecs attendus : VAL-A02 sur FD004 et VAL-A04. Aux commits `0d7a008` et `80cda8d`, il y en avait 4 : ces deux-là, plus VAL-A03 du LSTM sur FD003 et sur FD004, disparus avec l'intervalle calibré de la PR 24 (voir la ligne de VAL-A03, cas LSTM). Un « échec attendu » est une vraie limite du produit, mesurée et documentée : le critère n'a pas été assoupli pour faire passer le test. Le test vérifie d'abord que l'état mesuré est **exactement** l'état connu, écrit en dur, avant de se déclarer en échec attendu. Une aggravation comme une amélioration le rend rouge, et un plantage n'est pas pris pour la limite connue.
 
 Les mesures par plateforme et par commit sont dans l'[historique des campagnes](campagnes.md).
 
@@ -46,13 +47,25 @@ Résultats du 2026-12-09, macOS, commits `0d7a008` et `80cda8d` (identiques).
 | VAL-A01 | « Lequel de ces deux moteurs dois-je envoyer en maintenance ? » | IH-05, IH-07, CO-29 | Réussi, 2 cas (LSTM retenu, XGBoost) : le moteur 34 (7 cycles restants) est en alerte, le moteur 1 (112) ne l'est pas. La décision d'alerte est **recalculée dans le test** (RUL prédite <= 30), puis comparée à celle du produit. |
 | VAL-A02 | « Sur toute ma flotte, l'outil me prévient-il de chaque moteur proche de la panne ? » (rappel >= 0,95, critère du protocole) | CO-29, EX-11 | La RUL est prédite **par le code d'inférence du produit** (dernier cycle observé de chaque moteur de test), plus aucun CSV archivé. Rappel : FD001 25/25, FD002 61/61, FD003 19/20 : réussis. **FD004 48/53 = 0,906 : échec attendu**, moteurs manqués 15, 42, 73, 77 et 123 (état écrit en dur ; seuil du protocole non tranché par l'équipe, ADR-0012). |
 | VAL-A03 | « Si je décide sur la borne basse de la fourchette, est-ce que je laisse passer un moteur dangereux ? » | IH-06, CO-28 | **Trois modèles à fourchette calibrée** (XGBoost, LightGBM, Random Forest), 4 sous-jeux : réussi, aucun moteur à vraie RUL <= 30 n'a une borne basse > 30 (159 moteurs proches de la panne par modèle). Bornes rendues par le produit. |
-| VAL-A03, cas LSTM | Même question pour le modèle retenu. Son enveloppe (min et max des 5 réseaux) **n'est pas calibrée** : elle ne promet aucune couverture. Ce test est une mesure de sa limite, pas la preuve d'une garantie | IH-06, CO-28 | FD001 et FD002 : réussis. **FD003 : 1 moteur sur 20 laissé passer (moteur 3 : vraie RUL 27, prédiction 32,3, borne basse 30,9), échec attendu. FD004 : 1 moteur sur 53 laissé passer (moteur 77 : vraie RUL 25, prédiction 38,5, borne basse 33,9), échec attendu.** |
+| VAL-A03, cas LSTM | Même question pour le modèle retenu. | IH-06, CO-28 | **Réussi au commit `a5b16ef` sur les 4 sous-jeux : 0 moteur dangereux laissé passer, sans exception tolérée.** Depuis la PR 24, l'intervalle du LSTM est calibré (90 % visés sur ses prédictions hors pli ; couverture mesurée sur le test : 77 / 68 / 72 / 67 %, [intervalles](../../resultats/intervalles/README.md)). Avant, son enveloppe (min et max des 5 réseaux) n'était pas calibrée, et deux moteurs passaient (échecs attendus aux commits `0d7a008` et `80cda8d`) : FD003 moteur 3 (vraie RUL 27, prédiction 32,34, borne basse 30,91, devenue 23,19) et FD004 moteur 77 (vraie RUL 25, prédiction 38,50, borne basse 33,86, devenue 25,66). Prédictions du LSTM inchangées par la PR 24. Coût : voir « Coût de la borne basse du LSTM » ci-dessous. |
 | VAL-A04 | « L'explication du modèle est-elle crédible ? » (les 3 éléments les plus influents sont des capteurs d'usure) | IH-08, CO-25, CO-26 | **Échec attendu** : le 2e élément le plus influent de XGBoost sur FD001 est le numéro de cycle (l'âge du moteur), pas un capteur. Le test exige que le classement soit exactement : sensor_11, time_cycles, puis un capteur. |
 | VAL-A09 | Complément de VAL-A04 : « Les capteurs mis en avant suivent-ils vraiment l'usure ? » | IH-08, CO-25, CO-26 | Réussi : les 3 premiers capteurs ont un \|rho\| de Spearman d'au moins 0,5 avec la durée de vie restante (sensor_11 0,718 ; sensor_4 0,702 ; sensor_15 0,666, mesure du 2026-12-09). **Garde-fou de régression, pas une preuve de crédibilité** : le critère a été écrit après la mesure de VAL-A04, et le classement d'influence décrit ce que le modèle utilise, pas que cet usage est juste. |
 | VAL-A05 | « Quel modèle dois-je utiliser pour ma flotte ? » | IH-09, CO-24 | Refondé le 2026-12-09 sur la **validation croisée** (le jeu de test n'est plus regardé). Réussi : sur chacun des 3 découpages neufs (graines 1000 à 1002) et pour chaque sous-jeu, le RMSE du meilleur arbre moins celui de l'ensemble de 5 LSTM vaut au moins 0,3 cycle. Moyennes, LSTM contre meilleur arbre : FD001 7,38 contre 8,95 ; FD002 9,50 contre 10,85 ; FD003 7,59 contre 8,55 ; FD004 10,74 contre 11,58. Le test de Wilcoxon de la règle complète n'est pas applicable à 3 valeurs (la plus petite p-valeur possible est 0,25) : c'est un écart à la règle, écrit dans le test. Le critère et la mesure arrivent dans le même commit. Pour FD003 et FD004, la décision reste à l'équipe (docs/04_evaluation.md). |
 | VAL-A06 | « On me confie un moteur déjà en service, dont j'ignore les premiers vols : l'outil m'alerte-t-il quand même ? » | CO-29, IH-07 | Réussi : moteur 34 sans ses 100 premiers vols, sous-jeu détecté FD001 ou FD003 (le test le vérifie), estimation « fiable », au moins un modèle en alerte. |
 | VAL-A07 | « Mon fichier est refusé : puis-je le corriger seul grâce au message ? » | SE-03 | Réussi : en appliquant littéralement le message (virgule décimale, valeur hors plage), le fichier est accepté. |
 | VAL-A08 | « Avec seulement 31 vols, l'outil me dit-il de me méfier ? » | IH-07, SE-03 | Réussi : « peu fiable », avec 31 vols reçus et 54 demandés. Le seuil de 54 est écrit en dur dans le test. |
+
+### Coût de la borne basse du LSTM (mesure du 2026-12-09, pas un critère)
+
+Mesuré sur les mêmes prédictions que VAL-A03 (dernier cycle observé de chaque moteur de test), avant la PR 24 (enveloppe, commit `841dc42`) et après (intervalle calibré, fusion de `3699aff`). Un moteur sain est un moteur à vraie RUL > 30 ; une fausse alerte « sur la borne basse » est un moteur sain dont la borne basse est ≤ 30.
+
+| Décision prise sur | FD001 | FD002 | FD003 | FD004 | Total (548 moteurs sains) |
+|---|---|---|---|---|---|
+| Borne basse, enveloppe (avant la PR 24) | 1 / 75 | 4 / 198 | 1 / 80 | 8 / 195 | 14 |
+| Borne basse, intervalle calibré (après la PR 24) | 1 / 75 | 15 / 198 | 3 / 80 | 19 / 195 | **38** |
+| RUL prédite seule | 1 / 75 | 2 / 198 | 1 / 80 | 4 / 195 | 8 |
+
+Sur ces mêmes moteurs, décider sur la RUL prédite seule laisse passer 1 moteur dangereux sur FD003 et 5 sur FD004 (VAL-A02) ; décider sur la borne basse calibrée n'en laisse passer aucun. **Choisir entre la borne basse et la RUL prédite pour déclencher une intervention est une décision d'équipe, non tranchée.** Le produit déclenche aujourd'hui son alerte sur la RUL prédite (seuil de 30 cycles).
 
 ### Scénarios de la fiche 314 joués sur l'application et l'API (VAL-A10 à VAL-A17)
 

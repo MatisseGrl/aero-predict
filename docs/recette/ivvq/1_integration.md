@@ -24,7 +24,7 @@ Corrigé le 2026-12-09 : INT-A01 citait aussi SE-04 (tracer les prédictions et 
 | INT-A01 | Le fichier d'un moteur proche de la panne (moteur 34 de FD001, 7 cycles restants) traverse toute la chaîne (lecture, prédiction, journal) et chaque alerte arrive dans la boîte de la GMAO simulée, avec le statut « alerte correcte ». | IH-07, CO-29, PA-03 | Réussi |
 | INT-A02 | Des prédictions écrites au format du contrat (`src/contrat_predictions.py`) se relisent sans perte, et leurs métriques se recalculent à l'identique. L'écriture n'avait aucun test (document 312). | DO-05, CO-31 | Réussi |
 | INT-A03 | Pour le même moteur, l'application, l'API en JSON et l'API par fichier téléversé donnent la même RUL, modèle par modèle. | EX-20, CO-31 | Réussi |
-| INT-A04 | Les fichiers Docker s'emboîtent : même port partout, l'interface trouve l'API sous le nom que sa page lit, les sondes visent des adresses qui existent, l'image embarque les modèles. Contrôle statique : Docker n'a jamais été lancé sur ce poste. | EX-24 | Réussi |
+| INT-A04 | Les fichiers Docker s'emboîtent : même port partout, l'interface trouve l'API sous le nom que sa page lit, les sondes visent des adresses qui existent, l'image embarque les modèles. Contrôle statique : Docker n'a jamais été lancé sur ce poste. | EX-24 | Réussi. Modifié le 2026-12-09 : depuis la PR 25, le Dockerfile lance l'API en forme shell (`exec uvicorn ... --port ${PORT:-7860}`, avec `ENV PORT=7860`) et la sonde lit `PORT` ; le test lit les deux formes de `CMD` et vérifie en plus que `ENV PORT`, le défaut de `${PORT:-N}` et le défaut de la sonde égalent le port de `EXPOSE`. Réussi au commit `a5b16ef`. |
 
 ## Fiches de test
 
