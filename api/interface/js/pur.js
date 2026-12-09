@@ -236,3 +236,86 @@ export function empreinteTexte(texte) {
   }
   return (h >>> 0).toString(16);
 }
+
+/**
+ * Colle l'adresse de base de l'API devant un chemin (« /predire »). Base vide : même serveur que la page (cas local), le
+ * chemin est rendu tel quel. Base avec ou sans barre finale : le résultat n'a jamais deux barres de suite à la jointure.
+ * @param {string} base L'adresse de l'API (adresse de type https, avec ou sans barre finale), ou "" pour le même serveur.
+ * @param {string} chemin Le chemin, qui commence par une barre (« /sante »).
+ * @returns {string} L'adresse complète.
+ */
+export function adresseComplete(base, chemin) {
+  let propre = String(base || "").trim();
+  while (propre.length > 0 && propre.charAt(propre.length - 1) === "/") {
+    propre = propre.slice(0, propre.length - 1);
+  }
+  return propre + chemin;
+}
+
+/**
+ * Valide l'adresse de l'API lue dans config.json. Acceptées : "" (même serveur que la page) ou une adresse en https, sans
+ * identifiants, sans chemin autre que « / », sans requête ni fragment, sans espace ni caractère de contrôle. Exception
+ * volontaire pour les essais locaux : http est accepté SEULEMENT pour 127.0.0.1 et localhost (aucune clé ne circule alors
+ * sur un réseau). Tout le reste est refusé : la page n'appelle alors AUCUNE adresse et n'envoie aucune clé.
+ * @param {*} texte La valeur de « adresse_api ».
+ * @returns {Object} {valide, base, raison} : « base » est l'adresse normalisée (sans barre finale) quand elle est valide.
+ */
+export function validerAdresseApi(texte) {
+  if (typeof texte !== "string") {
+    return { valide: false, base: "", raison: "adresse_api doit être un texte." };
+  }
+  if (texte === "") {
+    return { valide: true, base: "", raison: "" };
+  }
+  // un espace, un retour à la ligne ou un caractère de contrôle n'a rien à faire dans une adresse (le navigateur les « corrigerait » en silence)
+  if (/[\s\u0000-\u001f\u007f]/.test(texte)) {
+    return { valide: false, base: "", raison: "l'adresse contient un espace ou un caractère de contrôle." };
+  }
+  if (texte.indexOf("?") !== -1 || texte.indexOf("#") !== -1) {
+    return { valide: false, base: "", raison: "l'adresse ne doit contenir ni requête ni fragment." };
+  }
+  let url = null;
+  try {
+    url = new URL(texte);
+  } catch (erreur) {
+    return { valide: false, base: "", raison: "l'adresse n'est pas une adresse web valide." };
+  }
+  const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  const protocoleSecurise = url.protocol === "https:";
+  const protocoleLocal = url.protocol === "http:" && local;
+  if (!protocoleSecurise && !protocoleLocal) {
+    return { valide: false, base: "", raison: "l'adresse doit commencer par https (http n'est accepté que pour 127.0.0.1 et localhost)." };
+  }
+  if (url.username !== "" || url.password !== "") {
+    return { valide: false, base: "", raison: "l'adresse ne doit pas contenir d'identifiants." };
+  }
+  if (url.pathname !== "/") {
+    return { valide: false, base: "", raison: "l'adresse ne doit pas contenir de chemin." };
+  }
+  return { valide: true, base: url.origin, raison: "" };
+}
+
+/**
+ * Choisit la clé à envoyer (en-tête X-API-Key) pour un appel, ou "" pour n'en envoyer aucune. Règles :
+ * jamais de clé si l'adresse de l'API est invalide ; la clé de SUPERVISION part aux seules routes « /supervision/... » ;
+ * la clé de CONSULTATION part aux seules routes de lecture et de prédiction, et seulement si le serveur ne dit pas que la
+ * consultation est ouverte ; aucune clé ne part vers « /sante » (la sonde de santé est ouverte).
+ * @param {Object} p {chemin, adresseValide, cleSupervision, cleConsultation, consultationActive}. « consultationActive » vaut
+ *   true, false, ou null tant que /sante n'a pas répondu.
+ * @returns {string} La clé à envoyer, ou "".
+ */
+export function choisirCleEnvoyee(p) {
+  if (!p.adresseValide) {
+    return "";
+  }
+  if (p.chemin.indexOf("/supervision/") === 0) {
+    return p.cleSupervision;
+  }
+  if (p.chemin === "/sante" || p.chemin.indexOf("/sante?") === 0) {
+    return "";
+  }
+  if (p.consultationActive === false) {
+    return "";
+  }
+  return p.cleConsultation;
+}

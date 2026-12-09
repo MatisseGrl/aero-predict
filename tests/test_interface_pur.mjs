@@ -1,7 +1,7 @@
 // Script de test Node des fonctions pures de api/interface/js/pur.js (lancé par tests/test_interface_js.py).
 // Aucun paquet npm : seulement le module « node:assert » fourni avec Node.
 import assert from "node:assert/strict";
-import { construireDemande, decouperFichier, trierParCycle, empreinteTexte, calculerCascade, echelleLineaire, sensEcrit, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER } from "./pur.mjs";
+import { construireDemande, decouperFichier, trierParCycle, empreinteTexte, adresseComplete, validerAdresseApi, choisirCleEnvoyee, calculerCascade, echelleLineaire, sensEcrit, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER } from "./pur.mjs";
 
 // ---- construireDemande : jamais de ligne future dans le préfixe ----
 const lignesTest = [[1, 1, 0.1], [1, 2, 0.2], [1, 3, 0.3], [1, 4, 0.4], [1, 5, 0.5]];
@@ -108,5 +108,54 @@ assert.equal(echelleLineaire(5, 5, 5, 7, 9), 7);
 assert.equal(empreinteTexte("1 1 0.1\n1 2 0.2"), empreinteTexte("1 1 0.1\n1 2 0.2"));
 assert.notEqual(empreinteTexte("1 1 0.1\n1 2 0.2"), empreinteTexte("1 1 0.1\n1 2 0.3"));
 assert.notEqual(empreinteTexte("ab"), empreinteTexte("ba"));
+
+// ---- adresse de l'API : base vide (même serveur), avec et sans barre finale ----
+assert.equal(adresseComplete("", "/sante"), "/sante");
+assert.equal(adresseComplete(undefined, "/sante"), "/sante");
+assert.equal(adresseComplete("https://api.exemple.io", "/predire"), "https://api.exemple.io/predire");
+assert.equal(adresseComplete("https://api.exemple.io/", "/predire"), "https://api.exemple.io/predire");
+assert.equal(adresseComplete("https://api.exemple.io///", "/moteurs-test/FD001"), "https://api.exemple.io/moteurs-test/FD001");
+
+// ---- validation de l'adresse de l'API (config.json) ----
+assert.deepEqual(validerAdresseApi(""), { valide: true, base: "", raison: "" });
+assert.equal(validerAdresseApi("https://api.exemple.io").base, "https://api.exemple.io");
+assert.equal(validerAdresseApi("https://api.exemple.io/").base, "https://api.exemple.io");
+assert.equal(validerAdresseApi("https://api.exemple.io:8443").base, "https://api.exemple.io:8443");
+// exception locale : http seulement pour 127.0.0.1 et localhost
+assert.equal(validerAdresseApi("http://127.0.0.1:8000").valide, true);
+assert.equal(validerAdresseApi("http://localhost").valide, true);
+const refusees = [
+  "http://api.exemple.io", "ftp://api.exemple.io", "javascript:alert(1)", "//autre.io", "api.exemple.io", "not a url",
+  "https://user:mdp@api.exemple.io", "https://api.exemple.io/v1", "https://api.exemple.io/?a=1", "https://api.exemple.io?a=1",
+  "https://api.exemple.io#x", " https://api.exemple.io", "https://api.exemple.io\n", "https://api.exemple.io\t", "https://api.exemple.io\u0001",
+  "https://api exemple.io", "https://api.exemple.io:99999", "http://127.0.0.1.autre.io", "http://localhost.autre.io", null, undefined, 42, {},
+];
+for (const refusee of refusees) {
+  assert.equal(validerAdresseApi(refusee).valide, false, "devrait être refusée : " + String(refusee));
+  assert.equal(validerAdresseApi(refusee).base, "");
+}
+
+// ---- quelle clé part où ----
+const base = { adresseValide: true, cleSupervision: "SUP", cleConsultation: "CONS", consultationActive: true };
+const avec = (chemin, surcharge) => choisirCleEnvoyee(Object.assign({}, base, { chemin: chemin }, surcharge));
+// supervision : la clé de supervision, et elle seule
+assert.equal(avec("/supervision/journal?n=50"), "SUP");
+assert.equal(avec("/supervision/alertes?n=20"), "SUP");
+// lecture et prédiction : la clé de consultation, jamais celle de supervision
+for (const chemin of ["/predire", "/predire/fichier", "/modeles", "/expliquer", "/moteurs-test/FD001", "/moteurs-test/FD001/3", "/explicabilite/importance/FD001"]) {
+  assert.equal(avec(chemin), "CONS", chemin);
+}
+// jamais à /sante
+assert.equal(avec("/sante"), "");
+// consultation ouverte (/sante l'a dit) : aucune clé de consultation envoyée ; inconnue (null) : celle qui est saisie
+assert.equal(avec("/predire", { consultationActive: false }), "");
+assert.equal(avec("/predire", { consultationActive: null }), "CONS");
+// pas de clé saisie : rien
+assert.equal(avec("/predire", { cleConsultation: "" }), "");
+assert.equal(avec("/supervision/journal", { cleSupervision: "" }), "");
+// adresse invalide : jamais de clé, nulle part
+for (const chemin of ["/supervision/journal", "/predire", "/sante"]) {
+  assert.equal(avec(chemin, { adresseValide: false }), "", chemin);
+}
 
 console.log("ok");

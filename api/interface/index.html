@@ -22,6 +22,7 @@
       <button type="button" role="tab" id="onglet-suivi" class="onglet" aria-selected="true" aria-controls="panneau-suivi" tabindex="0">Suivre un moteur</button>
       <button type="button" role="tab" id="onglet-comparaison" class="onglet" aria-selected="false" aria-controls="panneau-comparaison" tabindex="-1">Comparer les modèles</button>
       <button type="button" role="tab" id="onglet-explication" class="onglet" aria-selected="false" aria-controls="panneau-explication" tabindex="-1">Expliquer une prédiction</button>
+      <button type="button" role="tab" id="onglet-supervision" class="onglet" aria-selected="false" aria-controls="panneau-supervision" tabindex="-1">Supervision</button>
     </div>
 
     <!-- ===================== Onglet A : Suivre un moteur ===================== -->
@@ -250,6 +251,48 @@
 
       <section id="statuts-explication" class="statuts" aria-label="Statut des éléments montrés"></section>
       <p id="annonce-explication" class="sr-seulement" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ===================== Onglet D : Supervision ===================== -->
+    <section id="panneau-supervision" class="panneau" role="tabpanel" aria-labelledby="onglet-supervision" hidden>
+      <div id="sup-erreur" class="erreur" role="alert"></div>
+      <div class="exp-barre">
+        <label class="champ-ligne" for="sup-cle">Clé de supervision
+          <input type="password" id="sup-cle" class="champ-texte" autocomplete="new-password" spellcheck="false" aria-describedby="sup-aide-cle">
+        </label>
+        <label class="champ-ligne" id="sup-bloc-consultation" for="sup-cle-consultation" hidden>Clé de consultation (déploiement privé)
+          <input type="password" id="sup-cle-consultation" class="champ-texte" autocomplete="new-password" spellcheck="false" aria-describedby="sup-aide-cle">
+        </label>
+        <button type="button" class="bouton" id="sup-oublier">Oublier les clés</button>
+        <label class="champ-ligne" for="sup-nb">Lignes
+          <select id="sup-nb">
+            <option value="20">20</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+        </label>
+        <button type="button" class="bouton bouton-principal" id="sup-actualiser">Actualiser</button>
+      </div>
+      <p id="sup-aide-cle" class="note">Les clés restent dans cet onglet du navigateur (sessionStorage) : elles ne sont écrites dans aucun fichier. La clé de supervision n'est envoyée qu'aux routes /supervision/... ; la clé de consultation, qui n'apparaît que si le serveur l'exige, qu'aux routes de lecture et de prédiction, jamais à /sante. La supervision n'est ouverte sans clé que si le serveur est en environnement « local » ET qu'aucune clé de supervision n'y est configurée.</p>
+      <p id="sup-chargement" class="chargement" role="status"></p>
+
+      <section class="sup-bloc" aria-labelledby="sup-securite-titre">
+        <h2 id="sup-securite-titre">Protection de ce serveur</h2>
+        <ul id="sup-securite" class="avertissements"></ul>
+      </section>
+
+      <div class="sup-grille">
+        <section class="sup-bloc" aria-labelledby="sup-alertes-titre">
+          <h2 id="sup-alertes-titre">Boîte de la GMAO simulée <span id="sup-badge-alertes"></span></h2>
+          <div id="sup-table-alertes"></div>
+        </section>
+        <section class="sup-bloc" aria-labelledby="sup-journal-titre">
+          <h2 id="sup-journal-titre">Journal du serveur <span id="sup-badge-journal"></span></h2>
+          <div id="sup-table-journal"></div>
+        </section>
+      </div>
+      <section id="statuts-supervision" class="statuts" aria-label="Statut des éléments montrés"></section>
     </section>
 
   </main>

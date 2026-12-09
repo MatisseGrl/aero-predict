@@ -11,10 +11,12 @@ la liste des moteurs de test et la RUL vraie par cycle ; l'analyse des arguments
 """
 
 import importlib.util
+import json
 import mimetypes
 import os
 import re
 import socket
+import subprocess
 import sys
 
 from fastapi.testclient import TestClient
@@ -315,3 +317,129 @@ def test_le_js_n_a_plus_de_fonction_inutilisee_de_mouvement_et_garde_aria_disabl
     texte = lire(os.path.join(DOSSIER_INTERFACE, "js", "suivi.js"))
     assert "aria-disabled" in texte
     assert ".disabled =" not in texte
+
+
+# ---------------------------------------------------------------------------------------------------
+# Configuration de l'adresse de l'API, deploiement Vercel, supervision
+# ---------------------------------------------------------------------------------------------------
+
+CHEMIN_SCRIPT_VERCEL = os.path.join(DOSSIER_INTERFACE, "construire_config_vercel.sh")
+
+
+def lancer_script_vercel(tmp_path, url):
+    """
+    Lance construire_config_vercel.sh avec `sh`, dans un dossier temporaire, avec AERO_PREDICT_URL_API = url (None : variable absente).
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Dossier temporaire (le script y est copie : config.json s'ecrit a cote de lui).
+    url : str ou None
+        La valeur de la variable.
+
+    Returns
+    -------
+    tuple (subprocess.CompletedProcess, str)
+        Le resultat du processus et le chemin du config.json qu'il aurait ecrit.
+    """
+    import shutil
+
+    dossier = str(tmp_path)
+    shutil.copy(CHEMIN_SCRIPT_VERCEL, os.path.join(dossier, "construire_config_vercel.sh"))
+    environnement = dict(os.environ)
+    environnement.pop("AERO_PREDICT_URL_API", None)
+    if url is not None:
+        environnement["AERO_PREDICT_URL_API"] = url
+    resultat = subprocess.run(["sh", "construire_config_vercel.sh"], cwd=dossier, env=environnement, capture_output=True, text=True, timeout=30)
+    return resultat, os.path.join(dossier, "config.json")
+
+
+def test_config_json_du_depot_est_vide_et_valide():
+    """config.json du depot vaut {"adresse_api": ""} (meme serveur : le cas local, hors ligne) et il est servi."""
+    contenu = json.loads(lire(os.path.join(DOSSIER_INTERFACE, "config.json")))
+    assert contenu == {"adresse_api": ""}
+    assert client().get("/interface/config.json").json() == {"adresse_api": ""}
+
+
+def test_vercel_json_est_valide_et_sans_schema():
+    """vercel.json : JSON valide, framework nul, dossier de sortie « . », commande de construction du script ; pas de $schema (adresse web)."""
+    contenu = json.loads(lire(os.path.join(DOSSIER_INTERFACE, "vercel.json")))
+    assert contenu["framework"] is None
+    assert contenu["outputDirectory"] == "."
+    assert contenu["buildCommand"] == "sh construire_config_vercel.sh"
+    assert "$schema" not in contenu
+    assert os.path.exists(CHEMIN_SCRIPT_VERCEL)
+
+
+def test_le_script_vercel_ecrit_config_json_et_enleve_la_barre_finale(tmp_path):
+    """Adresse valide (avec barres finales) : code 0, config.json avec l'adresse sans barre finale."""
+    resultat, chemin = lancer_script_vercel(tmp_path, "https://api.exemple.io//")
+    assert resultat.returncode == 0, resultat.stderr
+    assert json.loads(lire(chemin)) == {"adresse_api": "https://api.exemple.io"}
+
+
+def test_le_script_vercel_refuse_une_adresse_vide_http_ou_dangereuse(tmp_path):
+    """Variable absente, vide, en http, sans serveur ou avec un guillemet : code 1, message sur la sortie d'erreur, config.json non ecrit."""
+    cas = [None, "", "http://api.exemple.io", "ftp://api.exemple.io", "https://", 'https://api.exemple.io/"x', "https://api exemple.io",
+           "https://api.exemple.io\n", "https://api.exemple.io\r", "https://api.exemple.io\t", "https://api.exemple.io\x01",
+           "https://api.exemple.io\nhttps://autre.io", "https://u:mdp@api.exemple.io", "https://api.exemple.io/v1",
+           "https://api.exemple.io?x=1", "https://api.exemple.io#x", "https://-api.exemple.io", "https://api.exemple.io:port"]
+    numero_cas = 0
+    for url in cas:
+        sous_dossier = tmp_path / ("cas" + str(numero_cas))
+        sous_dossier.mkdir()
+        numero_cas = numero_cas + 1
+        resultat, chemin = lancer_script_vercel(sous_dossier, url)
+        assert resultat.returncode == 1, (url, resultat.stdout)
+        assert "Erreur" in resultat.stderr, url
+        assert not os.path.exists(chemin), url
+
+
+def test_le_script_vercel_refuse_un_config_json_en_lecture_seule(tmp_path):
+    """config.json deja present en lecture seule : le script ne peut pas l'ecrire, code 1 et message clair (jamais un faux succes)."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("l'utilisateur root peut ecrire dans un fichier en lecture seule : le cas ne se teste pas ici")
+    chemin = os.path.join(str(tmp_path), "config.json")
+    with open(chemin, "w", encoding="utf-8") as fichier:
+        fichier.write('{"adresse_api": ""}\n')
+    os.chmod(chemin, 0o444)
+    resultat, _chemin = lancer_script_vercel(tmp_path, "https://api.exemple.io")
+    assert resultat.returncode == 1 and "Erreur" in resultat.stderr
+    assert json.loads(lire(chemin)) == {"adresse_api": ""}  # l'ancien fichier est intact
+
+
+def test_les_fichiers_de_deploiement_ne_sont_pas_servis_en_local():
+    """vercel.json et construire_config_vercel.sh ne servent pas en demonstration locale : 404 ; config.json reste servi."""
+    clair = client()
+    assert clair.get("/interface/vercel.json").status_code == 404
+    assert clair.get("/interface/construire_config_vercel.sh").status_code == 404
+    assert clair.get("/interface/config.json").status_code == 200
+
+
+def test_les_adresses_de_supervision_sont_dans_adresses_et_dans_l_api():
+    """ADRESSES contient les routes de supervision, et elles existent dans l'application."""
+    texte = lire(os.path.join(DOSSIER_INTERFACE, "js", "appels.js"))
+    for adresse in ["/supervision/alertes", "/supervision/journal"]:
+        assert f'"{adresse}"' in texte
+        chemins = []
+        for route in principal.app.routes:
+            chemins.append(route.path)
+        assert adresse in chemins
+
+
+def test_aucune_valeur_qui_ressemble_a_une_cle_dans_l_interface():
+    """Regle : aucun fichier de l'interface n'affecte a une variable dont le nom contient « cle » un texte litteral d'au moins 16 caracteres avec au moins un chiffre (une vraie cle en a). Les noms d'entrees de sessionStorage n'ont pas de chiffre : ils ne comptent pas. Pas de localStorage."""
+    motif = re.compile(r"""\b\w*[cC][lL][eE]\w*\s*[:=]\s*["']([A-Za-z0-9_\-]{16,})["']""")
+    for chemin in lister_fichiers_interface():
+        texte = lire(chemin)
+        assert "localStorage" not in texte, chemin
+        for trouve in motif.finditer(texte):
+            assert re.search(r"[0-9]", trouve.group(1)) is None, f"valeur qui ressemble a une cle dans {chemin} : {trouve.group(0)[:40]}"
+    # la regle n'est pas aveugle : elle reconnait une affectation du type cle = "abcd1234abcd1234abcd"
+    assert motif.search('const cleSecrete = "abcd1234abcd1234abcd";') is not None
+    appels = lire(os.path.join(DOSSIER_INTERFACE, "js", "appels.js"))
+    assert "sessionStorage" in appels and "X-API-Key" in appels
+    page = lire(os.path.join(DOSSIER_INTERFACE, "index.html"))
+    for identifiant in ["sup-cle", "sup-cle-consultation"]:
+        champ = re.search(r'<input[^>]*id="' + identifiant + r'"[^>]*>', page)
+        assert champ is not None and 'type="password"' in champ.group(0) and 'autocomplete="new-password"' in champ.group(0)

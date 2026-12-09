@@ -2,16 +2,18 @@
 // démarre les deux onglets. Pour ajouter un onglet : une entrée dans ONGLETS, un bouton et un panneau dans index.html.
 
 import { creer, vider, ajouter } from "./outils.js";
-import { lireSante, ErreurApi } from "./appels.js";
+import { lireSante, chargerConfig, adresseApi, ErreurApi } from "./appels.js";
 import { demarrerSuivi } from "./suivi.js";
 import { demarrerComparaison, ouvrirComparaison } from "./comparaison.js";
 import { demarrerExplication, ouvrirExplication, lancerExplication } from "./expliquer.js";
+import { demarrerSupervision, ouvrirSupervision } from "./supervision.js";
 
 // Les onglets : identifiant du bouton, identifiant du panneau, et ce qu'on fait quand on l'ouvre (ou null).
 const ONGLETS = [
   { bouton: "onglet-suivi", panneau: "panneau-suivi", ouverture: null },
   { bouton: "onglet-comparaison", panneau: "panneau-comparaison", ouverture: ouvrirComparaison },
   { bouton: "onglet-explication", panneau: "panneau-explication", ouverture: ouvrirExplication },
+  { bouton: "onglet-supervision", panneau: "panneau-supervision", ouverture: ouvrirSupervision },
 ];
 
 /**
@@ -49,6 +51,12 @@ async function afficherSante() {
     ligne.appendChild(creer("strong", "", mot));
     const nbOrigine = compterModeles(sante.modeles.origine_connue);
     const nbSans = compterModeles(sante.modeles.sans_origine);
+    // où se font les calculs : le serveur qui sert la page, ou l'API d'une autre adresse (config.json)
+    let lieu = "API : ce serveur";
+    if (adresseApi() !== "") {
+      lieu = "API : " + adresseApi();
+    }
+    ligne.appendChild(document.createTextNode(" · " + lieu));
     ligne.appendChild(document.createTextNode(" · commit " + sante.commit + " · " + (nbOrigine + nbSans) + " modèles"));
     ligne.setAttribute("title", "Premier vol connu : " + nbOrigine + " modèles ; sans origine : " + nbSans + " modèles.");
     if (sante.remarques.length > 0) {
@@ -149,9 +157,24 @@ function brancherBoutonExpliquer() {
   });
 }
 
-brancherOnglets();
-brancherBoutonExpliquer();
-demarrerExplication();
-demarrerComparaison();
-afficherSante();
-demarrerSuivi();
+/**
+ * Démarre la page : lit d'abord config.json (adresse de l'API), puis branche les onglets et lance les premiers appels.
+ * @returns {Promise<void>}
+ */
+async function demarrer() {
+  const configOk = await chargerConfig();
+  brancherOnglets();
+  if (!configOk) {
+    // adresse de l'API invalide : aucun appel ne part ; l'en-tête affiche le message d'erreur (voir appels.js)
+    afficherSante();
+    return;
+  }
+  brancherBoutonExpliquer();
+  demarrerExplication();
+  demarrerSupervision();
+  demarrerComparaison();
+  afficherSante();
+  demarrerSuivi();
+}
+
+demarrer();
