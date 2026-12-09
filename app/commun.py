@@ -6,9 +6,13 @@ affichage. Leur cle contient la "signature" des fichiers lus (date de modificati
 reecrit un fichier de predictions ou de modele pendant que l'application tourne, il est relu automatiquement.
 """
 
+import os
+import subprocess
+
 import streamlit as st
 
 from src import donnees_demo as dd
+from src import sous_jeux as sj
 from src.alertes import STATUT_ALERTE_CORRECTE, STATUT_ALERTE_MANQUEE, STATUT_FAUSSE_ALERTE, STATUT_RIEN_A_SIGNALER
 
 # couleur du badge Streamlit de chaque statut (rouge reserve au cas dangereux)
@@ -424,6 +428,120 @@ def ligne_statut(elements):
     None
     """
     st.caption(texte_statut(elements))
+
+
+# ---------------------------------------------------------------------------------------------------
+# En-tete et pied de page communs a toutes les pages
+# ---------------------------------------------------------------------------------------------------
+
+NOM_PRODUIT = "Aero Predict"
+SOUS_TITRE_PRODUIT = "Prédire la durée de vie restante (RUL) d'un moteur d'avion à partir de ses mesures de vol."
+
+# cle du selecteur de sous-jeu de chaque page, par url_path de la page ("" : page par defaut, "Tester un moteur")
+CLES_SOUS_JEU_PAGES = {
+    "": "live_sous_jeu",
+    "comparaison": "comparaison_sous_jeu",
+    "exploration": "exploration_sous_jeu",
+    "influence": "influence_sous_jeu",
+}
+
+# documents cites dans le pied de page (chemins du depot : l'application est locale, ce ne sont pas des liens web)
+DOCUMENT_README = "README.md"
+DOCUMENT_MATRICE = "docs/recette/matrice_conformite.md"
+
+
+@st.cache_data(show_spinner=False)
+def version_depot():
+    """
+    Donne la version du depot (sortie de `git describe --always --dirty`), ou "version inconnue" si git est absent.
+
+    Le resultat est garde en cache : git n'est interroge qu'une fois par demarrage de l'application.
+
+    Returns
+    -------
+    str
+        Par exemple "464fd11" ou "v1-avant-reorganisation-42-g464fd11".
+    """
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # dossier parent de app/
+    try:
+        resultat = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=racine, capture_output=True,
+                                  text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):  # git non installe, ou trop lent
+        return "version inconnue"
+    texte = resultat.stdout.strip()
+    if resultat.returncode != 0 or texte == "":
+        return "version inconnue"
+    return texte
+
+
+def sous_jeu_courant(url_path):
+    """
+    Donne le sous-jeu choisi sur la page ouverte (lu dans le selecteur de cette page), pour l'en-tete.
+
+    Streamlit met a jour la valeur d'un widget AVANT de relancer le script : l'en-tete, dessine avant la page,
+    montre donc deja le choix qui vient d'etre fait. Au tout premier affichage (aucun choix encore), le selecteur
+    de chaque page propose le premier sous-jeu de la liste : c'est celui que l'en-tete annonce.
+
+    Parameters
+    ----------
+    url_path : str
+        Le `url_path` de la page ouverte ("" pour la page par defaut).
+
+    Returns
+    -------
+    str or None
+        Le sous-jeu (ex. "FD001"), ou None pour une page sans selecteur de sous-jeu.
+    """
+    cle = CLES_SOUS_JEU_PAGES.get(url_path)
+    if cle is None:
+        return None
+    valeur = st.session_state.get(cle)
+    if valeur is None:
+        # Streamlit efface la valeur d'un widget quand on quitte sa page : `restaurer_choix` la remet, mais
+        # seulement dans la page (donc apres l'en-tete). On lit donc la valeur gardee lors d'une visite precedente.
+        valeur = st.session_state.get("memo_" + cle)
+    if valeur in sj.SOUS_JEUX:
+        return valeur
+    return sj.SOUS_JEUX[0]
+
+
+def entete_produit(url_path):
+    """
+    Dessine l'en-tete commun : nom du produit, sous-titre en une ligne et sous-jeu courant (badge).
+
+    N'utilise ni `st.title` ni `st.caption` : le titre de chaque page reste le premier titre de la page,
+    et la ligne de statut reste la seule legende qui commence par "Statut des éléments montrés".
+
+    Parameters
+    ----------
+    url_path : str
+        Le `url_path` de la page ouverte (voir `sous_jeu_courant`).
+
+    Returns
+    -------
+    None
+    """
+    sous_jeu = sous_jeu_courant(url_path)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown(f":material/flight: **{NOM_PRODUIT}** · :gray[{SOUS_TITRE_PRODUIT}]")
+        if sous_jeu is not None:
+            st.badge(f"Sous-jeu {sous_jeu}", icon=":material/dataset:", color="blue")
+
+
+def pied_de_page():
+    """
+    Dessine le pied de page discret, epingle en bas de l'ecran : version du depot, README et matrice de conformite.
+
+    `st.bottom` reste affiche meme quand une page s'arrete avec `st.stop()` (ce que font plusieurs pages en cas
+    d'erreur) : un pied de page dessine apres `page.run()` disparaitrait alors.
+
+    Returns
+    -------
+    None
+    """
+    with st.bottom:
+        st.markdown(f":gray[{NOM_PRODUIT} · version du dépôt `{version_depot()}` · documentation : "
+                    f"`{DOCUMENT_README}` · matrice de conformité : `{DOCUMENT_MATRICE}`]")
 
 
 # ---------------------------------------------------------------------------------------------------

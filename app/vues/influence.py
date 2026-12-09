@@ -271,6 +271,15 @@ if not decomposition["disponible"]:
     st.info(decomposition["message"], icon=":material/info:")
     st.stop()
 
+# resultat en grand : la prediction du modele a ce cycle, et d'ou elle part (valeurs lues dans la decomposition)
+cartes = st.columns(3)
+cartes[0].metric("Valeur de base (cycles)", commun.fr(decomposition["base"], 1), border=True,
+                 help="La RUL moyenne apprise à l'entraînement : le point de départ de la décomposition.")
+cartes[1].metric("Prédiction du modèle (cycles)", commun.fr(decomposition["prediction_modele"], 1), border=True,
+                 help="Valeur de base plus la somme des contributions des capteurs.")
+cartes[2].metric("Prédiction affichée (cycles)", commun.fr(decomposition["prediction_affichee"]), border=True,
+                 help="La RUL montrée dans « Tester un moteur » (ramenée à 0 si la sortie brute est négative).")
+
 titre = f"Prédiction {nom_modele}, moteur {moteur} de {sous_jeu}, cycle {cycle} sur {nb_cycles}"
 st.plotly_chart(figure_decomposition(decomposition, modele, NB_CAPTEURS_DECOMPOSITION, titre),
                 key="influence_decomposition", config=figures.CONFIG_PLOTLY)
@@ -287,10 +296,11 @@ st.caption(legende)
 # ---------------------------------------------------------------------------------------------------
 # (c) Comment lire le graphique, et ses limites
 # ---------------------------------------------------------------------------------------------------
-st.markdown(
-    "**Comment lire :** on part de la valeur de base (la RUL moyenne apprise à l'entraînement) ; chaque barre est "
-    "l'effet d'un capteur sur la prédiction de ce moteur à ce cycle, et le total à droite est la prédiction du "
-    "modèle.\n\n"
-    "**Limites :** cela explique le modèle à arbres choisi, pas le réseau LSTM ; et une contribution dit ce que le "
-    "modèle a utilisé pour prédire, pas la cause physique de la panne."
-)
+with st.expander("Comment lire ce graphique, et ses limites", icon=":material/help:"):
+    st.markdown(
+        "**Comment lire :** on part de la valeur de base (la RUL moyenne apprise à l'entraînement) ; chaque barre est "
+        "l'effet d'un capteur sur la prédiction de ce moteur à ce cycle, et le total à droite est la prédiction du "
+        "modèle.\n\n"
+        "**Limites :** cela explique le modèle à arbres choisi, pas le réseau LSTM ; et une contribution dit ce que le "
+        "modèle a utilisé pour prédire, pas la cause physique de la panne."
+    )

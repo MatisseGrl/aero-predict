@@ -610,3 +610,119 @@ def test_l_encadre_lstm_dit_le_rang_parmi_les_variantes_lstm_sous_fd003():
     attendu = f"{rang}e des {nb_graines + 1} variantes LSTM ({nb_graines} graines et leur moyenne)"
     assert contient(textes(application.caption), attendu), textes(application.caption)
     assert not contient(textes(application.caption), "arrive 2e sur 6")
+
+
+# ---------------------------------------------------------------------------------------------------
+# Presentation : en-tete, pied de page, chiffres cles, 5e page facultative
+# ---------------------------------------------------------------------------------------------------
+
+def test_entete_et_pied_de_page_suivent_le_sous_jeu_choisi():
+    """L'en-tete commun nomme le produit et le sous-jeu courant (qui suit le selecteur) ; le pied de page cite la version et les documents."""
+    sauter_si_artefacts_absents()
+    application = AppTest.from_file(CHEMIN_APPLICATION, default_timeout=DELAI_S)
+    application.run()
+    assert len(application.exception) == 0
+    assert contient(textes(application.markdown), "**Aero Predict**"), textes(application.markdown)
+    assert contient(textes(application.markdown), "Sous-jeu FD001"), textes(application.markdown)
+    pied = ""
+    for texte in textes(application.markdown):
+        if "version du dépôt" in texte:
+            pied = texte
+    assert commun.DOCUMENT_README in pied and commun.DOCUMENT_MATRICE in pied, pied
+    assert commun.version_depot() in pied, pied
+    # le choix d'un autre sous-jeu change le badge de l'en-tete a la relance
+    application.selectbox(key="live_sous_jeu").select("FD002").run()
+    assert len(application.exception) == 0
+    assert contient(textes(application.markdown), "Sous-jeu FD002"), textes(application.markdown)
+    assert not contient(textes(application.markdown), "Sous-jeu FD001")
+    # le titre de la page reste le premier titre, et la ligne de statut reste unique
+    assert application.title[0].value == "Tester un moteur"
+
+
+def test_page_comparer_montre_les_chiffres_cles_lus_dans_le_tableau():
+    """Les cartes de la page Comparer donnent le plus petit RMSE, le plus petit score NASA et le moins d'alertes manquees du tableau."""
+    sauter_si_artefacts_absents()
+    application = AppTest.from_file(CHEMIN_APPLICATION, default_timeout=DELAI_S)
+    application.run()
+    application.switch_page("vues/comparaison.py").run()
+    assert len(application.exception) == 0
+    tableau = commun.comparaison("FD001")
+    cartes = {}
+    for metrique in application.metric:
+        cartes[metrique.label] = metrique.value
+    assert cartes["RMSE test le plus bas (cycles)"] == commun.fr(float(tableau["rmse"].min()), 2), cartes
+    assert cartes["Score NASA test le plus bas"] == commun.fr(float(tableau["score_nasa"].min()), 0), cartes
+    assert cartes["Moins d'alertes manquées"] == str(int(tableau["alertes_manquees"].min())), cartes
+    assert cartes["Modèles comparés"] == str(len(tableau)), cartes
+
+
+def test_l_application_marche_sans_le_fichier_de_la_cinquieme_page(monkeypatch):
+    """La page « Estimer un nouveau moteur » n'est declaree que si app/vues/estimer.py existe : sans lui, l'application s'ouvre sans exception."""
+    sauter_si_artefacts_absents()
+    existe = os.path.exists
+
+    def existe_sauf_estimer(chemin):
+        """os.path.exists, mais qui declare absent le fichier de la cinquieme page."""
+        if str(chemin).endswith("estimer.py"):
+            return False
+        return existe(chemin)
+
+    monkeypatch.setattr(os.path, "exists", existe_sauf_estimer)
+    application = AppTest.from_file(CHEMIN_APPLICATION, default_timeout=DELAI_S)
+    application.run()
+    assert len(application.exception) == 0
+    assert application.title[0].value == "Tester un moteur"
+
+
+def test_le_badge_de_l_en_tete_survit_a_un_aller_retour_entre_pages():
+    """Apres un passage par une autre page, l'en-tete montre le sous-jeu du selecteur de la page retrouvee (valeur gardee)."""
+    sauter_si_artefacts_absents()
+    application = AppTest.from_file(CHEMIN_APPLICATION, default_timeout=DELAI_S)
+    application.run()
+    # Tester un moteur sur FD002, puis Comparer, puis retour a Tester
+    application.selectbox(key="live_sous_jeu").select("FD002").run()
+    application.switch_page("vues/comparaison.py").run()
+    application.switch_page("vues/prediction_en_direct.py").run()
+    assert len(application.exception) == 0
+    assert application.selectbox(key="live_sous_jeu").value == "FD002"
+    assert contient(textes(application.markdown), "Sous-jeu FD002"), textes(application.markdown)
+    assert not contient(textes(application.markdown), "Sous-jeu FD001")
+    # Comparer sur FD003, puis Explorer, puis retour a Comparer
+    application.switch_page("vues/comparaison.py").run()
+    application.selectbox(key="comparaison_sous_jeu").select("FD003").run()
+    application.switch_page("vues/exploration.py").run()
+    application.switch_page("vues/comparaison.py").run()
+    assert len(application.exception) == 0
+    assert application.selectbox(key="comparaison_sous_jeu").value == "FD003"
+    assert contient(textes(application.markdown), "Sous-jeu FD003"), textes(application.markdown)
+    assert not contient(textes(application.markdown), "Sous-jeu FD001")
+
+
+def lister_feuilles(bloc, feuilles):
+    """Ajoute a `feuilles`, dans l'ordre d'affichage, les elements (non conteneurs) d'un bloc de l'arbre AppTest."""
+    for enfant in bloc.children.values():
+        if hasattr(enfant, "children"):
+            lister_feuilles(enfant, feuilles)
+        else:
+            feuilles.append(enfant)
+
+
+def test_la_rul_predite_se_lit_avant_les_reglages_de_la_page_tester():
+    """Une fois un moteur tire, la premiere carte « RUL predite » precede le premier selecteur dans la page."""
+    application = ouvrir_application()
+    application.selectbox(key="live_numero").select(1).run()
+    assert len(application.exception) == 0
+    feuilles = []
+    lister_feuilles(application.main, feuilles)  # elements de la page, dans l'ordre d'affichage
+    assert len(feuilles) > 0
+    position_rul = None
+    position_selecteur = None
+    for position in range(len(feuilles)):
+        element = feuilles[position]
+        if element.type == "metric" and element.label == "RUL prédite (cycles)" and position_rul is None:
+            position_rul = position
+        if element.type == "selectbox" and position_selecteur is None:
+            position_selecteur = position
+    assert position_rul is not None, "aucune carte « RUL prédite (cycles) »"
+    assert position_selecteur is not None
+    assert position_rul < position_selecteur, (position_rul, position_selecteur)

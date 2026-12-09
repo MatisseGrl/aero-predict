@@ -18,6 +18,7 @@ from app import commun, figures
 from src import donnees_demo as dd
 
 st.title("Comparer les modèles")
+st.write("Les résultats de chaque modèle sur les moteurs de test : l'erreur (RMSE), la gravité des erreurs et les alertes manquées.")
 
 liste = commun.inventaire()
 sous_jeux = dd.sous_jeux_disponibles(liste)
@@ -54,7 +55,76 @@ titres["score_nasa"] = "Score NASA test"
 titres["nb_surestimes"] = f"Surestimés de plus de {seuils['seuil_surestimation']:g} cycles"
 titres["alertes_manquees"] = f"Alertes manquées (seuil {seuils['seuil_alerte']:g})"
 
-# tableau : une ligne par modele
+# ---------------------------------------------------------------------------------------------------
+# Resultat principal : un chiffre cle par metrique (le meilleur modele), puis le graphique, puis le tableau replie
+# ---------------------------------------------------------------------------------------------------
+
+def meilleurs_modeles(tableau, colonne):
+    """
+    Cherche, pour une metrique ou "plus petit = mieux", la meilleure valeur et le ou les modeles qui l'atteignent.
+
+    Aucun calcul de metrique ici : les valeurs sont lues telles quelles dans le tableau des fichiers de predictions.
+
+    Parameters
+    ----------
+    tableau : pandas.DataFrame
+        Le tableau de comparaison (colonnes nom_affiche et la metrique).
+    colonne : str
+        La colonne de la metrique.
+
+    Returns
+    -------
+    tuple
+        (meilleure valeur, liste des noms affiches des modeles qui l'atteignent).
+    """
+    meilleure = float(tableau[colonne].min())
+    noms = []
+    for position in range(len(tableau)):
+        if float(tableau[colonne].iloc[position]) == meilleure:
+            noms.append(str(tableau["nom_affiche"].iloc[position]))
+    return meilleure, noms
+
+
+def texte_modeles(noms):
+    """
+    Resume la liste des modeles qui atteignent une meilleure valeur (une carte est trop etroite pour une longue liste).
+
+    Parameters
+    ----------
+    noms : list de str
+        Les noms affiches des modeles a egalite.
+
+    Returns
+    -------
+    str
+        Le nom si un seul modele, "A ; B" si deux, sinon "N modèles à égalité".
+    """
+    if len(noms) <= 2:
+        return " ; ".join(noms)
+    return f"{len(noms)} modèles à égalité"
+
+
+rmse_min, noms_rmse = meilleurs_modeles(tableau, "rmse")
+score_min, noms_score = meilleurs_modeles(tableau, "score_nasa")
+manquees_min, noms_manquees = meilleurs_modeles(tableau, "alertes_manquees")
+cartes = st.columns(4)
+with cartes[0]:
+    st.metric("RMSE test le plus bas (cycles)", commun.fr(rmse_min, 2), delta=texte_modeles(noms_rmse), delta_color="off",
+              delta_arrow="off", border=True, help="Racine de l'erreur quadratique moyenne (RMSE) de la RUL prédite, en cycles : pénalise les grosses erreurs. Plus petit = mieux.")
+with cartes[1]:
+    st.metric("Score NASA test le plus bas", commun.fr(score_min, 0), delta=texte_modeles(noms_score), delta_color="off",
+              delta_arrow="off", border=True, help="Score asymétrique de la NASA : une RUL surestimée coûte plus cher. Plus petit = mieux.")
+with cartes[2]:
+    st.metric("Moins d'alertes manquées", f"{int(manquees_min)}", delta=texte_modeles(noms_manquees), delta_color="off",
+              delta_arrow="off", border=True, help=f"Moteurs dont la RUL vraie est de {seuils['seuil_alerte']:g} cycles ou moins, mais dont la RUL prédite dépasse ce seuil : le cas dangereux.")
+with cartes[3]:
+    st.metric("Modèles comparés", f"{len(tableau)}", delta=f"{int(tableau['nb_moteurs'].max())} moteurs test", delta_color="off",
+              delta_arrow="off", border=True)
+
+# graphique : une barre par modele, un petit diagramme par metrique
+st.plotly_chart(figures.figure_comparaison(tableau, titres), key="comparaison_barres", config=figures.CONFIG_PLOTLY)
+
+# tableau : une ligne par modele (replie : le graphique et les cartes donnent deja le resultat)
 affiche = tableau[["nom_affiche", "rmse", "score_nasa", "nb_surestimes", "alertes_manquees"]].copy()
 affiche["rmse"] = affiche["rmse"].round(2)
 affiche["score_nasa"] = affiche["score_nasa"].round(0).astype(int)
@@ -64,10 +134,8 @@ noms_colonnes = {"nom_affiche": "Modèle"}
 for colonne in titres:
     noms_colonnes[colonne] = titres[colonne]
 format_rmse = {titres["rmse"]: st.column_config.NumberColumn(format="%.2f")}  # deux decimales, comme le graphique
-st.dataframe(affiche.rename(columns=noms_colonnes), hide_index=True, width="stretch", column_config=format_rmse)
-
-# graphique : une barre par modele, un petit diagramme par metrique
-st.plotly_chart(figures.figure_comparaison(tableau, titres), key="comparaison_barres", config=figures.CONFIG_PLOTLY)
+with st.expander("Voir le tableau complet des métriques", icon=":material/table:"):
+    st.dataframe(affiche.rename(columns=noms_colonnes), hide_index=True, width="stretch", column_config=format_rmse)
 
 # une ligne de legende : ce que mesurent ces chiffres et d'ou ils viennent
 nb_moteurs = int(tableau["nb_moteurs"].max())

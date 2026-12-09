@@ -15,6 +15,12 @@ torch==2.15.0
 optuna==5.0.0
 streamlit==1.66.1
 plotly==7.1.0
+# Phase 6 : API (api/principal.py) ; uvicorn la lance (jamais importe), httpx et python-multipart servent la page et les tests
+fastapi==0.165.2
+uvicorn==0.54.0
+pydantic==2.14.4
+httpx==0.29.0
+python-multipart==0.0.33
 joblib==1.6.0
 cloudpickle==3.1.2
 nbformat==5.11.1

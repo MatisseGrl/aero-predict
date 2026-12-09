@@ -440,10 +440,7 @@ def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps, inte
             rul_vraie = float(verite["rul_vraie"].iloc[cycle - 1])
             delta = f"{commun.fr_signe(rul_predite - rul_vraie)} vs vraie"
         st.metric("RUL prédite (cycles)", commun.fr(rul_predite), delta=delta, delta_color="inverse")
-        if intervalle is not None:
-            st.caption(f"{commun.fr(rul_predite)} cycles, entre {commun.fr(intervalle['bas'], 0)} et "
-                       f"{commun.fr(intervalle['haut'], 0)}")
-            st.caption(texte_source_intervalle(calibration, modele, intervalle["nature"]))
+        # l'alerte se lit juste sous la RUL predite, avant les details (intervalle, temps de calcul)
         if verite is not None:
             alerte, statut = classer_alerte(rul_predite, rul_vraie, seuil_alerte)  # regle de src/alertes.py
             commun.badge_statut(statut)
@@ -451,6 +448,10 @@ def afficher_carte(modele, predictions, cycle, verite, seuil_alerte, temps, inte
             st.badge("ALERTE", color="red")
         else:
             st.badge("pas d'alerte", color="gray")
+        if intervalle is not None:
+            st.caption(f"{commun.fr(rul_predite)} cycles, entre {commun.fr(intervalle['bas'], 0)} et "
+                       f"{commun.fr(intervalle['haut'], 0)}")
+            st.caption(texte_source_intervalle(calibration, modele, intervalle["nature"]))
         if temps is not None and modele in temps["temps_ms"]:
             st.caption(f"{commun.fr(temps['temps_ms'][modele])} ms (+ {commun.fr(temps['temps_preparation_ms'])} ms de préparation)")
 
@@ -769,6 +770,9 @@ st.title("Tester un moteur")
 st.caption("Les modèles ne voient que les vols reçus jusqu'ici ; la vraie RUL reste cachée jusqu'à ce que vous la révéliez.")
 
 emplacement_statut = st.container()  # la ligne de statut se remplit une fois le sous-jeu choisi (ordre d'affichage conserve)
+# le resultat (commandes, RUL predite, alerte, courbe) se lit juste sous la ligne de statut, avant les reglages :
+# l'emplacement est reserve ici et rempli plus bas, une fois le moteur choisi
+emplacement_resultats = st.container()
 
 # --- selecteurs : sous-jeu, modeles, seuil ---
 colonne_sous_jeu, colonne_modeles, colonne_seuil = st.columns([1.7, 2, 1.2])
@@ -860,30 +864,31 @@ revele = bool(st.session_state.get(CLE_REVELE, False))
 verite_connue = moteur["rul_finale"] is not None
 
 # --- commandes : lecture / pause, debut, verite ---
-colonne_nom, colonne_lecture, colonne_debut, colonne_verite = st.columns([2.6, 1, 1, 1.5], vertical_alignment="bottom")
-nom_court, provenance = nom_du_moteur(moteur, revele)
-with colonne_nom:
-    st.subheader(nom_court)
-    st.caption(provenance)
-with colonne_lecture:
-    if st.session_state.get(CLE_LECTURE, False):
-        st.button("Pause", icon=":material/pause:", key="live_bouton_lecture", on_click=basculer_lecture,
-                  args=(nb_cycles,), width="stretch")
-    else:
-        st.button("Lecture", icon=":material/play_arrow:", type="primary", key="live_bouton_lecture",
-                  on_click=basculer_lecture, args=(nb_cycles,), width="stretch")
-with colonne_debut:
-    st.button("Début", icon=":material/skip_previous:", key="live_bouton_debut", on_click=remettre_a_zero,
-              width="stretch")
-with colonne_verite:
-    libelle = "Révéler la vraie RUL"
-    if revele:
-        libelle = "Masquer la vraie RUL"
-    aide = None
-    if not verite_connue:
-        aide = "RUL vraie inconnue pour ce fichier : la saisir dans « Importer un fichier de mesures »."
-    st.button(libelle, icon=":material/visibility:", key="live_bouton_verite", on_click=basculer_verite,
-              disabled=not verite_connue, help=aide, width="stretch")
+with emplacement_resultats:
+    colonne_nom, colonne_lecture, colonne_debut, colonne_verite = st.columns([2.6, 1, 1, 1.5], vertical_alignment="bottom")
+    nom_court, provenance = nom_du_moteur(moteur, revele)
+    with colonne_nom:
+        st.subheader(nom_court)
+        st.caption(provenance)
+    with colonne_lecture:
+        if st.session_state.get(CLE_LECTURE, False):
+            st.button("Pause", icon=":material/pause:", key="live_bouton_lecture", on_click=basculer_lecture,
+                      args=(nb_cycles,), width="stretch")
+        else:
+            st.button("Lecture", icon=":material/play_arrow:", type="primary", key="live_bouton_lecture",
+                      on_click=basculer_lecture, args=(nb_cycles,), width="stretch")
+    with colonne_debut:
+        st.button("Début", icon=":material/skip_previous:", key="live_bouton_debut", on_click=remettre_a_zero,
+                  width="stretch")
+    with colonne_verite:
+        libelle = "Révéler la vraie RUL"
+        if revele:
+            libelle = "Masquer la vraie RUL"
+        aide = None
+        if not verite_connue:
+            aide = "RUL vraie inconnue pour ce fichier : la saisir dans « Importer un fichier de mesures »."
+        st.button(libelle, icon=":material/visibility:", key="live_bouton_verite", on_click=basculer_verite,
+                  disabled=not verite_connue, help=aide, width="stretch")
 
 intervalle = None  # pas de relance automatique hors lecture
 if st.session_state.get(CLE_LECTURE, False):
@@ -986,7 +991,8 @@ def zone_lecture():
         st.session_state[CLE_CYCLE] = atteint  # peut etre avant la cible si le budget est depasse
 
 
-zone_lecture()
+with emplacement_resultats:  # sous la ligne de statut : la RUL predite et l'alerte se lisent en premier
+    zone_lecture()
 
 # preuve en direct (sabotage des vols futurs) : des qu'au moins un vol a ete recu
 cycle_recu = int(st.session_state.get(CLE_CYCLE, 0))

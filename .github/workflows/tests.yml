@@ -71,3 +71,25 @@ jobs:
           name: predictions-fd001-linux-x86_64
           path: sorties/predictions/
           if-no-files-found: warn
+
+  # 3. L'image Docker de l'API : on la construit, on la lance, on attend /sante, puis scripts/verifier_api.py fait les
+  #    appels de bout en bout (GET /docs, puis POST /predire sur un moteur de test de FD001 : sans origine, avec origine
+  #    connue, en detection automatique, et sur un suivi qui commence au cycle 11). Le job echoue si une reponse n'est pas
+  #    un 200 ou si une RUL n'est pas finie. Les modeles a arbres « origine connue » ne sont pas dans l'image : le mode
+  #    « origine connue » y repond avec les reseaux (LSTM, CNN 1D). Le script n'utilise que la bibliotheque standard : il
+  #    tourne avec le Python de la machine, sans installer les dependances du projet. Au 2026-12-09, cette image n'avait
+  #    pas ete construite sur la machine de l'equipe (le moteur Docker n'y tournait pas) : a retirer apres un premier
+  #    run vert de ce job.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build --build-arg COMMIT=${GITHUB_SHA::7} -t aero-predict-api .
+      - name: Lancer l'image en arriere-plan
+        run: docker run -d --name api -p 7860:7860 aero-predict-api
+      - name: Verifier l'API (sante, documentation, predictions dans les deux modes et en auto)
+        run: python3 scripts/verifier_api.py --url http://localhost:7860
+      - name: Journal du conteneur (si echec)
+        if: failure()
+        run: docker logs api

@@ -33,6 +33,15 @@ optuna
 streamlit
 plotly
 
+# Phase 6 : API (api/principal.py, lancement : uvicorn api.principal:app) ; httpx sert à la page « Estimer un nouveau
+# moteur » (appel de l'API distante) et aux tests ; python-multipart lit les fichiers téléversés (POST /predire/fichier)
+fastapi
+uvicorn
+pydantic
+httpx
+python-multipart
+
 # Retirés le 2026-12-08, car aucun fichier du dépôt (notebooks compris) ne les importe :
 # seaborn (EDA), jupyter (remplacé par nbconvert, nbformat, ipykernel), shap (explicabilité, non réalisée),
-# fastapi, uvicorn, sqlalchemy, mlflow (Phase 6 plateforme MLOps, non réalisée).
+# sqlalchemy, mlflow (Phase 6 plateforme MLOps, base de données et suivi des expériences : non réalisés).
+# (fastapi et uvicorn ont été remis le 2026-12-09 : l'API les utilise.)

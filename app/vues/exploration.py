@@ -83,6 +83,13 @@ brut_moteur = brut[brut["unit_number"] == moteur]
 prepare = donnees["prepare"]
 prepare_moteur = prepare[prepare["unit_number"] == moteur]
 
+# chiffres cles du moteur et de la preparation (lus dans les donnees, rien n'est recalcule ici)
+cartes = st.columns(4)
+cartes[0].metric("Cycles du moteur", f"{len(brut_moteur)}", border=True, help="Nombre de vols enregistrés pour ce moteur d'entraînement.")
+cartes[1].metric("Capteurs gardés", f"{len(capteurs)}", border=True, help="Capteurs encore présents après la préparation.")
+cartes[2].metric("Capteurs retirés", f"{len(donnees['capteurs_retires'])}", border=True, help="Capteurs constants, sans information.")
+cartes[3].metric("RUL plafonnée à (cycles)", f"{donnees['plafond']}", border=True, help="La RUL d'entraînement ne dépasse jamais cette valeur.")
+
 # (a) signal brut, (b) meme signal apres preparation, (c) RUL plafonnee
 st.plotly_chart(
     figures.figure_signal(brut_moteur["time_cycles"], brut_moteur[capteur], "signal brut", figures.COULEUR_FUTUR_VRAI,

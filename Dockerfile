@@ -1,0 +1,46 @@
+# Image de l'API Aero Predict (FastAPI) : meme chaine de prediction que l'application, derriere des adresses web.
+#
+# Construire :  docker build -t aero-predict-api .
+# Lancer     :  docker run -p 7860:7860 aero-predict-api      puis http://localhost:7860/sante et /docs
+#
+# Le port 7860 est celui des Spaces Hugging Face (SDK « docker »). Les modeles a arbres « origine connue »
+# (models/*.joblib) ne sont PAS dans l'image (non versionnes, 231 Mo, voir .dockerignore) : l'API y sert l'ensemble
+# de 5 LSTM (poids versionnes dans models/04h/) en mode « origine connue », et les modeles « sans origine »
+# (models/sans_origine/, versionnes) quand le premier vol du moteur n'est pas connu. GET /sante liste les modeles
+# reellement presents.
+FROM python:3.13-slim
+
+# Commit affiche par GET /sante (l'image n'a pas de dossier .git) : docker build --build-arg COMMIT=$(git rev-parse --short HEAD) .
+ARG COMMIT=inconnu
+ENV AERO_PREDICT_COMMIT=${COMMIT} \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Bibliotheques systeme : XGBoost et LightGBM ont besoin de la bibliotheque OpenMP (libgomp)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Utilisateur non root (uid 1000, comme sur les Spaces Hugging Face)
+RUN useradd --create-home --uid 1000 aero
+WORKDIR /app
+
+# Les versions figees d'abord : cette couche n'est refaite que si requirements-lock.txt change.
+# PyTorch vient de l'index CPU (comme .github/workflows/tests.yml) : pas de GPU, image beaucoup plus petite.
+COPY requirements-lock.txt .
+RUN pip install --upgrade pip \
+    && pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+
+# Le depot, sans ce que .dockerignore exclut ; sorties/journal est cree a part (le journal du serveur y ecrit)
+COPY --chown=aero:aero . .
+RUN mkdir -p sorties/journal && chown -R aero:aero sorties
+USER aero
+
+EXPOSE 7860
+
+# Sonde : GET /sante doit repondre 200 (python est la, curl n'est pas dans l'image slim). Le premier appel de
+# prediction charge les modeles ; /sante, lui, n'en charge aucun et repond tout de suite.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/sante', timeout=4)" || exit 1
+
+CMD ["uvicorn", "api.principal:app", "--host", "0.0.0.0", "--port", "7860"]

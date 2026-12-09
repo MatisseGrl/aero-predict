@@ -1,0 +1,1113 @@
+"""
+API Aero Predict (FastAPI) : estimer la duree de vie restante (RUL) d'un moteur a partir de ses mesures de vol.
+
+Elle expose la MEME chaine que l'application Streamlit, sans la recopier : lecture et validation du fichier
+(`src.inference.lire_fichier_mesures`), modeles a arbres et reseaux de l'evaluation (`src.inference`, mode « origine
+connue ») et modeles « sans origine » (`src.sans_origine`, qui n'ont pas besoin de savoir quand le moteur a commence
+a voler). La page « Estimer un nouveau moteur » de l'application appelle `predire_contenu`, la fonction que les
+adresses /predire et /predire/fichier appellent aussi : un seul calcul, deux facons d'y acceder.
+
+Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, GET /moteurs-test/{sous_jeu}/{numero}.
+Chaque appel est journalise (src/journal.py : type « appel_api » pour chaque adresse, plus une ligne « prediction »
+par modele). Les modeles sont charges une seule fois puis gardes en memoire. Seuls les refus de fichier et de requete
+(ErreurFichierMesures, RequeteInvalide) et l'absence de modele (ModelesIndisponibles) sont renvoyes au client avec leur
+message ; toute autre exception devient une phrase generique (500), le detail va au journal du serveur.
+"""
+
+import csv
+import json
+import math
+import os
+import subprocess
+import threading
+import time
+from typing import Annotated, Dict, List, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from src import inference as inf
+from src import journal
+from src import sans_origine as so
+from src.alertes import SEUIL_ALERTE_DEFAUT
+from src.config_modele import RACINE_DEPOT
+from src.preprocessing import COLUMNS
+from src.sous_jeux import SOUS_JEUX
+
+# ---------------------------------------------------------------------------------------------------
+# Constantes
+# ---------------------------------------------------------------------------------------------------
+
+VERSION_API = "1.0"
+SOUS_JEU_AUTO = "auto"  # valeur de « sous_jeu » qui demande la detection automatique
+MODE_ORIGINE_CONNUE = "origine_connue"  # modeles de l'evaluation : le fichier commence au cycle 1
+MODE_SANS_ORIGINE = so.MODE  # "sans_origine" : modeles qui ne lisent que les derniers cycles
+SEUIL_ALERTE_MAX = 1000.0  # un seuil au-dela n'a pas de sens (une RUL est plafonnee a 125 a l'entrainement)
+VARIABLE_ENV_COMMIT = "AERO_PREDICT_COMMIT"  # commit annonce quand .git n'est pas dans l'image de deploiement
+
+# phrase de inf.lire_fichier_mesures quand les cycles ne partent pas de 1 : seule erreur que le mode sans origine accepte
+MARQUE_CYCLES = "cycles consécutifs à partir de 1 attendus"
+
+# les cinq statuts d'un element montre (memes mots que app/commun.py : consigne de la finale, dits a l'ecran et a l'oral)
+STATUT_REEL = "réel"
+STATUT_PREENREGISTRE = "préenregistré"
+STATUT_TIERS = "fourni par un tiers"
+STATUT_SIMULE = "simulé"
+TAILLE_CORPS_MAX_OCTETS = 2 * inf.TAILLE_MAX_FICHIER_OCTETS  # borne de transport : le corps JSON ou multipart est refuse (413) au-dela
+CYCLE_MAX = 1_000_000  # un moteur ne vole pas un million de fois ; au-dela de 2**53 les entiers perdraient leur precision
+
+# fichiers de chiffres de test versionnes (relus a chaque appel de /modeles : ils peuvent etre regeneres)
+CHEMIN_INCERTITUDE = os.path.join(RACINE_DEPOT, "docs", "resultats", "incertitude", "incertitude.json")
+CHEMIN_TEST_SANS_ORIGINE = os.path.join(RACINE_DEPOT, "docs", "resultats", "sans_origine", "test_resume.csv")
+CHEMIN_INTERVALLES_SANS_ORIGINE = os.path.join(RACINE_DEPOT, "docs", "resultats", "sans_origine", "test_intervalles.csv")
+
+# un seul calcul a la fois : XGBoost, LightGBM et PyTorch dans le meme processus ne doivent pas calculer en parallele
+VERROU_CALCUL = threading.RLock()
+MODELES_ORIGINE = {}  # (sous-jeu, dossier) -> resultat de src.inference.charger_modeles
+MODELES_SANS_ORIGINE = {}  # (sous-jeu, dossier) -> resultat de src.sans_origine.charger_modeles_sans_origine
+
+# cinq premieres lignes du moteur 1 du jeu de test FD001 (format C-MAPSS) : l'exemple qui marche de la documentation
+EXEMPLE_MESURES = [
+    [1, 1, 0.0023, 0.0003, 100.0, 518.67, 643.02, 1585.29, 1398.21, 14.62, 21.61, 553.90, 2388.04, 9050.17, 1.30,
+     47.20, 521.72, 2388.03, 8125.55, 8.4052, 0.03, 392, 2388, 100.00, 38.86, 23.3735],
+    [1, 2, -0.0027, -0.0003, 100.0, 518.67, 641.71, 1588.45, 1395.42, 14.62, 21.61, 554.85, 2388.01, 9054.42, 1.30,
+     47.50, 522.16, 2388.06, 8139.62, 8.3803, 0.03, 393, 2388, 100.00, 39.02, 23.3916],
+    [1, 3, 0.0003, 0.0001, 100.0, 518.67, 642.46, 1586.94, 1401.34, 14.62, 21.61, 554.11, 2388.05, 9056.96, 1.30,
+     47.50, 521.97, 2388.03, 8130.10, 8.4441, 0.03, 393, 2388, 100.00, 39.08, 23.4166],
+    [1, 4, 0.0042, 0.0000, 100.0, 518.67, 642.44, 1584.12, 1406.42, 14.62, 21.61, 554.07, 2388.03, 9045.29, 1.30,
+     47.28, 521.38, 2388.05, 8132.90, 8.3917, 0.03, 391, 2388, 100.00, 39.00, 23.3737],
+    [1, 5, 0.0014, 0.0000, 100.0, 518.67, 642.51, 1587.19, 1401.92, 14.62, 21.61, 554.16, 2388.01, 9044.55, 1.30,
+     47.31, 522.15, 2388.03, 8129.54, 8.4031, 0.03, 390, 2388, 100.00, 38.99, 23.4130],
+]
+
+
+# ---------------------------------------------------------------------------------------------------
+# Les deux seules exceptions dont le message est renvoye au client (toute autre devient une erreur 500 generique)
+# ---------------------------------------------------------------------------------------------------
+
+class RequeteInvalide(ValueError):
+    """La requete est invalide (sous-jeu inconnu, seuil impossible...) : faute du client, message en francais, 422."""
+
+
+class ModelesIndisponibles(RuntimeError):
+    """Aucun modele disponible pour ce mode et ce sous-jeu : faute du serveur (503), message sans chemin de fichier."""
+
+
+# ---------------------------------------------------------------------------------------------------
+# Outils : statuts, version, disponibilite des modeles, chiffres de test
+# ---------------------------------------------------------------------------------------------------
+
+def statuts_elements(lieu="local"):
+    """
+    Dit ce qui est reel, simule, preenregistre ou fourni par un tiers dans une estimation (comme la ligne de statut de l'application).
+
+    Parameters
+    ----------
+    lieu : str, optionnel
+        "local" (calcul dans le processus de la page) ou "API" (calcul par le serveur de l'API) : ecrit dans la source.
+
+    Returns
+    -------
+    list de dict
+        Un dict "noms" / "statut" / "source" par groupe d'elements. Un seul element est simule : la GMAO (les alertes
+        sont ecrites dans un fichier du serveur, comme dans la page « Tester un moteur »). Pas de flux de vols simule.
+    """
+    elements = []
+    elements.append({
+        "noms": "prédictions et alertes", "statut": STATUT_REEL,
+        "source": f"calculées à la demande ({lieu}) par les modèles, à partir des seules mesures reçues",
+    })
+    elements.append({
+        "noms": "mesures du moteur", "statut": STATUT_TIERS,
+        "source": "fichier ou données envoyés par l'appelant : l'équipe ne les a pas produits",
+    })
+    elements.append({
+        "noms": "modèles et calibration des intervalles", "statut": STATUT_PREENREGISTRE,
+        "source": "entraînés avant l'appel sur les jeux d'entraînement NASA C-MAPSS, relus dans des fichiers",
+    })
+    elements.append({
+        "noms": "transmission des alertes à la GMAO", "statut": STATUT_SIMULE,
+        "source": "fichier alertes_gmao.jsonl du serveur, pas de vraie GMAO",
+    })
+    return elements
+
+
+def version_commit():
+    """
+    Donne le commit du depot (`git rev-parse --short HEAD`), ou « inconnu » si .git n'est pas lisible.
+
+    Returns
+    -------
+    str
+        Par exemple "464fd11" ; la variable d'environnement AERO_PREDICT_COMMIT sert de repli (image de deploiement sans .git).
+    """
+    try:
+        resultat = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=RACINE_DEPOT, capture_output=True,
+                                  text=True, timeout=5, check=False)
+        texte = resultat.stdout.strip()
+        if resultat.returncode == 0 and texte != "":
+            return texte
+    except (OSError, subprocess.SubprocessError):  # git absent ou trop lent
+        pass
+    repli = os.environ.get(VARIABLE_ENV_COMMIT, "").strip()
+    if repli != "":
+        return repli
+    return "inconnu"
+
+
+def modeles_disponibles():
+    """
+    Liste, par mode et par sous-jeu, les modeles dont les fichiers existent (sans les charger : appel instantane).
+
+    Returns
+    -------
+    dict
+        {"origine_connue": {"FD001": [cles...], ...}, "sans_origine": {...}}.
+    """
+    resultat = {MODE_ORIGINE_CONNUE: {}, MODE_SANS_ORIGINE: {}}
+    for sous_jeu in SOUS_JEUX:
+        cles = []
+        for modele in inf.MODELES_ARBRES:
+            if os.path.exists(inf.chemin_artefact_arbres(sous_jeu, modele)):
+                cles.append(modele)
+        for modele in inf.MODELES_RESEAUX:
+            existants = True
+            for chemin in inf.chemins_poids_reseau(sous_jeu, modele):  # un fichier par graine
+                if not os.path.exists(chemin):
+                    existants = False
+            if existants:
+                cles.append(modele)
+        resultat[MODE_ORIGINE_CONNUE][sous_jeu] = cles
+        cles_sans = []
+        for modele in so.MODELES_SANS_ORIGINE:
+            if os.path.exists(so.chemin_artefact(sous_jeu, modele)):
+                cles_sans.append(modele)
+        resultat[MODE_SANS_ORIGINE][sous_jeu] = cles_sans
+    return resultat
+
+
+def chiffres_origine_connue():
+    """
+    Lit les chiffres de test des modeles « origine connue » dans docs/resultats/incertitude/incertitude.json.
+
+    Returns
+    -------
+    dict
+        sous-jeu -> cle de modele -> {"rmse", "score_nasa", "nb_moteurs"} ; vide si le fichier est absent ou illisible.
+    """
+    chiffres = {}
+    try:
+        with open(CHEMIN_INCERTITUDE, encoding="utf-8") as fichier:
+            contenu = json.load(fichier)
+        for sous_jeu in contenu["resultats"]:
+            chiffres[sous_jeu] = {}
+            for cle in contenu["resultats"][sous_jeu]:
+                entree = contenu["resultats"][sous_jeu][cle]
+                metriques = entree["metriques"]
+                chiffres[sous_jeu][cle] = {
+                    "rmse": float(metriques["rmse"]["valeur"]),
+                    "score_nasa": float(metriques["score_nasa"]["valeur"]),
+                    "nb_moteurs": int(entree["nb_moteurs"]),
+                }
+    except (OSError, ValueError, KeyError, TypeError):  # fichier absent, illisible ou d'un autre format : pas de chiffres
+        return {}
+    return chiffres
+
+
+def chiffres_sans_origine():
+    """
+    Lit les chiffres de test des modeles sans origine dans docs/resultats/sans_origine/test_resume.csv.
+
+    Returns
+    -------
+    dict
+        sous-jeu -> cle de modele -> {"rmse": RMSE a K = 0, "score_nasa": a K = 0, "rmse_par_k": {K: {"rmse", "n",
+        "rmse_k0_memes_moteurs"}}} ; vide si le fichier n'existe pas encore. K est le nombre de cycles retires au debut
+        du suivi du moteur de test ; pour K > 0, seuls les moteurs assez longs restent (n) : comparer le RMSE a K avec
+        "rmse_k0_memes_moteurs" (RMSE a K = 0 sur ces MEMES moteurs), pas avec le RMSE a K = 0 de tous les moteurs.
+    """
+    chiffres = {}
+    if not os.path.exists(CHEMIN_TEST_SANS_ORIGINE):
+        return chiffres
+    try:
+        with open(CHEMIN_TEST_SANS_ORIGINE, encoding="utf-8", newline="") as fichier:
+            for ligne in csv.DictReader(fichier):
+                if ligne["famille"] != "sans_origine":
+                    continue
+                sous_jeu = ligne["sous_jeu"]
+                cle = ligne["modele"]
+                if sous_jeu not in chiffres:
+                    chiffres[sous_jeu] = {}
+                if cle not in chiffres[sous_jeu]:
+                    chiffres[sous_jeu][cle] = {"rmse": None, "score_nasa": None, "rmse_par_k": {}}
+                k = int(float(ligne["k"]))
+                memes_moteurs = None
+                if ligne.get("rmse_k0_memes_moteurs", "") != "":
+                    memes_moteurs = float(ligne["rmse_k0_memes_moteurs"])
+                chiffres[sous_jeu][cle]["rmse_par_k"][str(k)] = {
+                    "rmse": float(ligne["rmse"]), "n": int(float(ligne["n"])), "rmse_k0_memes_moteurs": memes_moteurs,
+                }
+                if k == 0:
+                    chiffres[sous_jeu][cle]["rmse"] = float(ligne["rmse"])
+                    chiffres[sous_jeu][cle]["score_nasa"] = float(ligne["score_nasa"])
+    except (OSError, ValueError, KeyError):  # fichier illisible : pas de chiffres plutot qu'une erreur
+        return {}
+    return chiffres
+
+
+def couvertures_sans_origine():
+    """
+    Lit la couverture MESUREE sur le test des intervalles sans origine (K = 0) dans docs/resultats/sans_origine/test_intervalles.csv.
+
+    Returns
+    -------
+    dict
+        sous-jeu -> cle de modele -> couverture (part des moteurs de test dont la vraie RUL est dans l'intervalle, entre 0 et 1) ;
+        vide si le fichier n'existe pas encore ou est illisible (la couverture est alors « non mesuree »).
+    """
+    couvertures = {}
+    if not os.path.exists(CHEMIN_INTERVALLES_SANS_ORIGINE):
+        return couvertures
+    try:
+        with open(CHEMIN_INTERVALLES_SANS_ORIGINE, encoding="utf-8", newline="") as fichier:
+            for ligne in csv.DictReader(fichier):
+                if int(float(ligne["k"])) != 0:
+                    continue
+                if ligne["sous_jeu"] not in couvertures:
+                    couvertures[ligne["sous_jeu"]] = {}
+                couvertures[ligne["sous_jeu"]][ligne["modele"]] = float(ligne["couverture"])
+    except (OSError, ValueError, KeyError):
+        return {}
+    return couvertures
+
+
+def informations_intervalles(mode, sous_jeu, calcul, charges):
+    """
+    Pour chaque intervalle d'un calcul : le niveau vise et la couverture mesuree sur le test (None si inconnus).
+
+    Parameters
+    ----------
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    sous_jeu : str
+        Le sous-jeu des modeles.
+    calcul : dict
+        Le resultat du calcul (cle "intervalles").
+    charges : dict
+        Les modeles charges du mode (resultat de `modeles_origine` ou `modeles_sans_origine`).
+
+    Returns
+    -------
+    dict
+        cle de modele -> {"niveau_vise": float ou None, "couverture_test": float ou None}. Une enveloppe de dispersion
+        (reseaux) n'a pas de niveau vise : sa couverture est celle de l'ensemble, mesuree sur le test.
+    """
+    informations = {}
+    calibration = None
+    couvertures = {}
+    if mode == MODE_ORIGINE_CONNUE:
+        calibration, _message = inf.lire_calibration_intervalles(sous_jeu)  # None sans fichier : pas de chiffre
+    else:
+        couvertures = couvertures_sans_origine().get(sous_jeu, {})
+    for cle in calcul["intervalles"]:
+        niveau = None
+        couverture = None
+        nature = calcul["intervalles"][cle]["nature"]
+        if mode == MODE_ORIGINE_CONNUE and calibration is not None:
+            if nature == "dispersion":
+                if "lstm" in calibration:
+                    couverture = float(calibration["lstm"]["couverture_test"])
+            else:
+                niveau = float(calibration["niveau_vise"])
+                if cle in calibration["modeles"] and "couverture_test" in calibration["modeles"][cle]:
+                    couverture = float(calibration["modeles"][cle]["couverture_test"])
+        if mode == MODE_SANS_ORIGINE:
+            if cle in charges["modeles"]:
+                calibration_modele = charges["modeles"][cle].get("calibration_intervalle")
+                if calibration_modele is not None and "niveau_vise" in calibration_modele:
+                    niveau = float(calibration_modele["niveau_vise"])
+            if cle in couvertures:
+                couverture = couvertures[cle]
+        informations[cle] = {"niveau_vise": niveau, "couverture_test": couverture}
+    return informations
+
+
+# ---------------------------------------------------------------------------------------------------
+# Lecture des mesures
+# ---------------------------------------------------------------------------------------------------
+
+def mesures_en_texte(mesures):
+    """
+    Ecrit des mesures au format C-MAPSS brut (une ligne par cycle, 26 nombres separes par des espaces).
+
+    Parameters
+    ----------
+    mesures : pandas.DataFrame ou list de list
+        Soit un tableau aux 26 colonnes de src/preprocessing.COLUMNS, soit des lignes de 26 nombres.
+
+    Returns
+    -------
+    str
+        Le texte, lisible par `src.inference.lire_fichier_mesures`.
+    """
+    if hasattr(mesures, "to_numpy"):
+        lignes_brutes = mesures[COLUMNS].to_numpy(dtype=float).tolist()
+    else:
+        lignes_brutes = mesures
+    lignes = []
+    for ligne in lignes_brutes:
+        cases = []
+        for valeur in ligne:
+            cases.append(repr(float(valeur)))
+        lignes.append(" ".join(cases))
+    return "\n".join(lignes)
+
+
+def renumeroter_cycles(texte):
+    """
+    Remplace les numeros de cycle d'un fichier par 1, 2, 3, ... et garde les vrais numeros a part.
+
+    Sert au mode sans origine : un moteur suivi en cours de vie commence a son age reel (cycle 143, par exemple),
+    ce que `src.inference.lire_fichier_mesures` refuse. En renumerotant, on garde pour le reste TOUTES ses verifications.
+
+    Parameters
+    ----------
+    texte : str
+        Le contenu du fichier (C-MAPSS brut ou CSV avec en-tete).
+
+    Returns
+    -------
+    tuple (str, list de int ou None)
+        Le texte renumerote et les vrais numeros de cycle dans l'ordre des lignes ; (texte, None) si la colonne des
+        cycles est introuvable ou si un numero n'est pas un entier : l'erreur d'origine doit alors etre renvoyee.
+
+    Raises
+    ------
+    src.inference.ErreurFichierMesures
+        Si un numero de cycle est inferieur a 1 ou superieur a CYCLE_MAX (avec le numero de la ligne de donnees).
+    """
+    separateur = None  # None : espaces de largeur variable (format C-MAPSS brut)
+    position_cycle = COLUMNS.index("time_cycles")
+    entete_lu = False
+    sortie = []
+    vrais = []
+    for ligne in texte.splitlines():
+        propre = ligne.strip()
+        if propre == "":
+            sortie.append(ligne)
+            continue
+        if not entete_lu:
+            entete_lu = True
+            if COLUMNS[0] in propre.lower():  # CSV avec en-tete (meme regle que lire_fichier_mesures)
+                separateur = ","
+                if ";" in propre and "," not in propre:
+                    separateur = ";"
+                noms = []
+                for nom in propre.split(separateur):
+                    noms.append(nom.strip().strip('"').lower())
+                if "time_cycles" not in noms:
+                    return texte, None
+                position_cycle = noms.index("time_cycles")
+                sortie.append(ligne)
+                continue
+        cases = propre.split(separateur)
+        if position_cycle >= len(cases):
+            return texte, None
+        try:
+            valeur = float(cases[position_cycle].strip().strip('"'))
+        except ValueError:
+            return texte, None
+        if not math.isfinite(valeur) or valeur != float(int(valeur)):
+            return texte, None
+        if valeur < 1 or valeur > CYCLE_MAX:  # un numero negatif, nul ou absurde n'est pas un age de moteur
+            raise inf.ErreurFichierMesures(
+                f"Ligne {len(vrais) + 1} : cycle {valeur:g} hors de la plage acceptée (entre 1 et {CYCLE_MAX})."
+            )
+        vrais.append(int(valeur))
+        cases[position_cycle] = str(len(vrais))
+        glue = " "
+        if separateur is not None:
+            glue = separateur
+        sortie.append(glue.join(cases))
+    return "\n".join(sortie), vrais
+
+
+def lire_mesures(contenu, sous_jeu, origine_connue):
+    """
+    Lit et valide les mesures d'UN moteur avec les memes regles et les memes messages que l'application.
+
+    Parameters
+    ----------
+    contenu : bytes ou str
+        Le fichier (C-MAPSS brut ou CSV).
+    sous_jeu : str ou None
+        Le sous-jeu pour le controle des plages (None : pas de controle de plage).
+    origine_connue : bool
+        Vrai : cycles 1, 2, 3, ... exiges (regle de `src.inference.lire_fichier_mesures`). Faux : les cycles peuvent
+        commencer n'importe ou (un seul refus de moins : « cycle X au lieu de 1 »), les doublons restent refuses plus loin.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Les mesures (voir `src.inference.lire_fichier_mesures`), avertissements dans `mesures.attrs["avertissements"]`.
+
+    Raises
+    ------
+    src.inference.ErreurFichierMesures
+        Avec un message en francais qui dit quoi corriger (sous-jeu inconnu : RequeteInvalide).
+    """
+    try:
+        return inf.lire_fichier_mesures(contenu, sous_jeu)
+    except inf.ErreurFichierMesures as premiere_erreur:
+        if origine_connue or MARQUE_CYCLES not in str(premiere_erreur):
+            raise
+        erreur_cycles = premiere_erreur
+    # mode sans origine : on renumerote, on relit (memes verifications), puis on remet les vrais numeros de cycle
+    texte = inf.decoder_contenu(contenu)
+    renumerote, vrais = renumeroter_cycles(texte)
+    if vrais is None:
+        raise erreur_cycles
+    mesures = inf.lire_fichier_mesures(renumerote, sous_jeu)
+    mesures["time_cycles"] = vrais
+    try:
+        so.verifier_mesures_sans_origine(mesures)  # doublons de cycle, nombre de lignes... refuses AVANT le calcul
+    except ValueError as erreur_so:
+        raise inf.ErreurFichierMesures(str(erreur_so))
+    return mesures
+
+
+def preparer_mesures(contenu, sous_jeu, origine_connue):
+    """
+    Choisit le sous-jeu (indique ou detecte) et lit les mesures avec le controle de plage de ce sous-jeu.
+
+    Parameters
+    ----------
+    contenu : bytes ou str
+        Le fichier.
+    sous_jeu : str
+        "FD001" a "FD004", ou "auto" (detection : `src.sans_origine.detecter_sous_jeu`, qui propose FD003 ou FD004).
+    origine_connue : bool
+        Voir `lire_mesures`.
+
+    Returns
+    -------
+    tuple (str, str, bool, pandas.DataFrame)
+        Le sous-jeu utilise, la raison du choix, vrai si le sous-jeu a ete detecte, les mesures validees.
+
+    Raises
+    ------
+    RequeteInvalide
+        Sous-jeu inconnu.
+    src.inference.ErreurFichierMesures
+        Mesures invalides.
+    """
+    if sous_jeu == SOUS_JEU_AUTO:
+        brutes = lire_mesures(contenu, None, origine_connue)  # sans controle de plage : le sous-jeu n'est pas encore connu
+        detection = so.detecter_sous_jeu(brutes)
+        utilise = detection["sous_jeu"]
+        raison = detection["raison"]  # dit deja « ambigu » et « le plus general » quand c'est le cas
+        mesures = lire_mesures(contenu, utilise, origine_connue)  # relecture : les plages de CE sous-jeu sont controlees
+        return utilise, raison, True, mesures
+    if sous_jeu not in SOUS_JEUX:
+        raise RequeteInvalide(f"Sous-jeu inconnu : {sous_jeu!r} (attendu : {', '.join(SOUS_JEUX)} ou « {SOUS_JEU_AUTO} »).")
+    mesures = lire_mesures(contenu, sous_jeu, origine_connue)
+    return sous_jeu, "Sous-jeu indiqué par l'appelant.", False, mesures
+
+
+# ---------------------------------------------------------------------------------------------------
+# Modeles en memoire et calcul
+# ---------------------------------------------------------------------------------------------------
+
+def modeles_origine(sous_jeu):
+    """
+    Charge une seule fois les modeles « origine connue » d'un sous-jeu (jamais d'entrainement ici).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+
+    Returns
+    -------
+    dict
+        Le resultat de `src.inference.charger_modeles`.
+
+    Raises
+    ------
+    ModelesIndisponibles
+        Aucun modele disponible : erreur du serveur, message sans chemin (le detail va au journal).
+    """
+    dossier = inf.dossier_modeles()
+    cle = (sous_jeu, dossier)
+    if cle not in MODELES_ORIGINE:
+        inference = inf.charger_modeles(sous_jeu, dossier=dossier, entrainer_si_absent=False, sauvegarder=False)
+        if len(inference["modeles"]) == 0:
+            journal.enregistrer("erreur_serveur", {"mode": MODE_ORIGINE_CONNUE, "sous_jeu": sous_jeu,
+                                                   "indisponibles": inference["indisponibles"]})
+            raise ModelesIndisponibles(f"Modèles indisponibles pour {sous_jeu} (mode origine connue).")
+        MODELES_ORIGINE[cle] = inference
+    return MODELES_ORIGINE[cle]
+
+
+def modeles_sans_origine(sous_jeu):
+    """
+    Charge une seule fois les modeles sans origine d'un sous-jeu.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu.
+
+    Returns
+    -------
+    dict
+        Le resultat de `src.sans_origine.charger_modeles_sans_origine`.
+
+    Raises
+    ------
+    ModelesIndisponibles
+        Aucun modele disponible : erreur du serveur, message sans chemin (le detail va au journal du serveur).
+    """
+    dossier = so.dossier_artefacts()
+    cle = (sous_jeu, dossier)
+    if cle not in MODELES_SANS_ORIGINE:
+        modeles = so.charger_modeles_sans_origine(sous_jeu, dossier)
+        if len(modeles["modeles"]) == 0:
+            journal.enregistrer("erreur_serveur", {"mode": MODE_SANS_ORIGINE, "sous_jeu": sous_jeu,
+                                                   "indisponibles": modeles["indisponibles"]})
+            raise ModelesIndisponibles(f"Modèles sans origine indisponibles pour {sous_jeu}.")
+        MODELES_SANS_ORIGINE[cle] = modeles
+    return MODELES_SANS_ORIGINE[cle]
+
+
+def construire_reponse(sous_jeu, raison, detecte, mode, mesures, calcul, noms, seuil, temps_total_ms, informations=None):
+    """
+    Assemble la reponse commune aux deux modes a partir du resultat d'un calcul.
+
+    Parameters
+    ----------
+    sous_jeu, raison, detecte : str, str, bool
+        Le sous-jeu utilise, pourquoi, et s'il a ete detecte.
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    mesures : pandas.DataFrame
+        Les mesures lues (avertissements du fichier dans attrs).
+    calcul : dict
+        Le resultat de `predire_au_cycle` ou `predire_sans_origine` (cles "predictions", "intervalles").
+    noms : dict
+        cle de modele -> nom affiche.
+    seuil : float
+        Seuil d'alerte (cycles) : alerte si RUL predite <= seuil.
+    temps_total_ms : float
+        Duree du calcul des modeles, en millisecondes.
+    informations : dict ou None, optionnel
+        Resultat de `informations_intervalles` : niveau vise et couverture mesuree de chaque intervalle (None : inconnus).
+
+    Returns
+    -------
+    dict
+        La reponse (voir ReponsePrediction).
+    """
+    modeles = {}
+    en_alerte = 0
+    for cle in calcul["predictions"]:
+        rul = float(calcul["predictions"][cle])
+        intervalle = None
+        if cle in calcul["intervalles"]:
+            un = calcul["intervalles"][cle]
+            intervalle = {"bas": float(un["bas"]), "haut": float(un["haut"]), "nature": str(un["nature"]),
+                          "niveau_vise": None, "couverture_test": None}
+            if informations is not None and cle in informations:
+                intervalle["niveau_vise"] = informations[cle]["niveau_vise"]
+                intervalle["couverture_test"] = informations[cle]["couverture_test"]
+        alerte = bool(rul <= seuil)
+        if alerte:
+            en_alerte = en_alerte + 1
+        modeles[cle] = {"nom": noms.get(cle, cle), "rul": rul, "intervalle": intervalle, "alerte": alerte}
+
+    avertissements = list(mesures.attrs.get("avertissements", []))
+    for message in calcul.get("avertissements", []):
+        avertissements.append(message)
+
+    reponse = {}
+    reponse["sous_jeu"] = sous_jeu
+    reponse["sous_jeu_detecte"] = bool(detecte)
+    reponse["raison_sous_jeu"] = raison
+    reponse["mode"] = mode
+    reponse["nb_cycles_recus"] = int(len(mesures))
+    reponse["cycle_final"] = int(mesures["time_cycles"].max())
+    reponse["seuil_alerte"] = float(seuil)
+    reponse["modeles"] = modeles
+    reponse["nb_modeles_en_alerte"] = en_alerte
+    reponse["message_intervalle"] = str(calcul.get("message_intervalle", ""))
+    reponse["avertissements"] = avertissements
+    reponse["temps_ms"] = float(temps_total_ms)
+    return reponse
+
+
+def journaliser_reponse(reponse, mesures, calcul, source):
+    """
+    Ecrit dans le journal une ligne « prediction » par modele, et une alerte (boite de la GMAO simulee) si le seuil est atteint.
+
+    Parameters
+    ----------
+    reponse : dict
+        La reponse construite par `construire_reponse`.
+    mesures : pandas.DataFrame
+        Les mesures lues (le numero de moteur sert de nom dans le journal).
+    calcul : dict
+        Le resultat du calcul (temps par modele pour le mode origine connue).
+    source : str
+        "api" ou "page" : qui a demande l'estimation.
+
+    Returns
+    -------
+    None
+    """
+    moteur = f"{source}-{int(mesures['unit_number'].iloc[0])}"
+    temps_par_modele = calcul.get("temps_ms", {})
+    for cle in reponse["modeles"]:
+        temps_modele = reponse["temps_ms"]  # mode sans origine : duree de l'appel entier (pas de temps par modele)
+        temps_preparation = None  # non mesuree a part : comprise dans temps_modele_ms (voir le champ ci-dessous)
+        inclut_preparation = True
+        if isinstance(temps_par_modele, dict) and cle in temps_par_modele:
+            temps_modele = float(temps_par_modele[cle])
+            temps_preparation = round(float(calcul["temps_preparation_ms"]), 2)
+            inclut_preparation = False
+        rul = reponse["modeles"][cle]["rul"]
+        journal.enregistrer("prediction", {
+            "sous_jeu": reponse["sous_jeu"], "moteur": moteur, "cycle": reponse["cycle_final"], "modele": cle,
+            "rul_predite": round(rul, 2), "temps_modele_ms": round(temps_modele, 2),
+            "temps_preparation_ms": temps_preparation, "temps_modele_ms_inclut_preparation": inclut_preparation,
+            "mode": reponse["mode"], "source": source,
+        })
+        journal.enregistrer_alerte(reponse["sous_jeu"], moteur, reponse["cycle_final"], cle, rul, None,
+                                   reponse["seuil_alerte"])
+
+
+def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil_alerte=None, source="api"):
+    """
+    Estime la RUL d'un moteur a partir du contenu d'un fichier de mesures : le calcul commun de l'API et de la page.
+
+    Mode origine connue : les mesures commencent au cycle 1, les six modeles de l'evaluation predisent au dernier
+    cycle (`src.inference.predire_au_cycle`). Mode sans origine : le moteur peut avoir ete suivi a partir de n'importe
+    quel age, les modeles sans origine lisent seulement les derniers cycles (`src.sans_origine.predire_sans_origine`).
+
+    Parameters
+    ----------
+    contenu : bytes ou str
+        Le fichier (C-MAPSS brut ou CSV).
+    sous_jeu : str, optionnel
+        "FD001" a "FD004" ou "auto".
+    origine_connue : bool, optionnel
+        Vrai si le premier vol du moteur est connu (fichier a partir du cycle 1).
+    seuil_alerte : float ou None, optionnel
+        Seuil d'alerte en cycles (None : 30, SEUIL_ALERTE_DEFAUT).
+    source : str, optionnel
+        "api" ou "page", ecrit dans le journal.
+
+    Returns
+    -------
+    dict
+        La reponse : "sous_jeu", "sous_jeu_detecte", "raison_sous_jeu", "mode", "nb_cycles_recus", "cycle_final",
+        "seuil_alerte", "modeles" (cle -> {"nom", "rul", "intervalle", "alerte"}), "nb_modeles_en_alerte",
+        "message_intervalle", "avertissements", "temps_ms", "statuts".
+
+    Raises
+    ------
+    src.inference.ErreurFichierMesures, RequeteInvalide
+        Erreur du client : fichier invalide, sous-jeu inconnu, seuil invalide (message en francais, journalise en
+        « entree_refusee »).
+    ModelesIndisponibles
+        Erreur du serveur : aucun modele disponible (message sans chemin).
+    Exception
+        Toute autre exception est une panne du serveur : elle remonte telle quelle a l'appelant, qui ne doit JAMAIS en
+        montrer le texte au client (il le journalise en « erreur_serveur »).
+    """
+    seuil = float(SEUIL_ALERTE_DEFAUT)
+    if seuil_alerte is not None:
+        seuil = float(seuil_alerte)
+    mode = MODE_SANS_ORIGINE
+    if origine_connue:
+        mode = MODE_ORIGINE_CONNUE
+    try:
+        if not math.isfinite(seuil) or seuil <= 0 or seuil > SEUIL_ALERTE_MAX:
+            raise RequeteInvalide(f"Seuil d'alerte invalide : {seuil_alerte!r} (nombre de cycles entre 0 et {SEUIL_ALERTE_MAX:g}).")
+        utilise, raison, detecte, mesures = preparer_mesures(contenu, sous_jeu, origine_connue)
+        with VERROU_CALCUL:
+            noms = {}
+            if origine_connue:
+                charges = modeles_origine(utilise)  # chargement (premier appel seulement) hors du temps mesure
+                for cle in charges["modeles"]:
+                    noms[cle] = inf.nom_modele(cle)
+                debut = time.perf_counter()
+                calcul = inf.predire_au_cycle(charges, mesures, int(len(mesures)))
+            else:
+                charges = modeles_sans_origine(utilise)
+                noms = dict(so.LIBELLES)
+                debut = time.perf_counter()
+                calcul = so.predire_sans_origine(mesures, utilise, charges)
+            temps_ms = 1000.0 * (time.perf_counter() - debut)
+    except (inf.ErreurFichierMesures, RequeteInvalide) as erreur:  # refus du client, journalise ; le reste remonte
+        journal.enregistrer("entree_refusee", {"message": str(erreur), "source": source, "mode": mode})
+        raise
+
+    informations = informations_intervalles(mode, utilise, calcul, charges)
+    reponse = construire_reponse(utilise, raison, detecte, mode, mesures, calcul, noms, seuil, temps_ms, informations)
+    lieu = "local"
+    if source == "api":
+        lieu = "API"
+    reponse["statuts"] = statuts_elements(lieu)
+    journaliser_reponse(reponse, mesures, calcul, source)
+    return reponse
+
+
+# ---------------------------------------------------------------------------------------------------
+# Formats de l'API (documentes dans /docs)
+# ---------------------------------------------------------------------------------------------------
+
+class DemandePrediction(BaseModel):
+    """Corps de POST /predire : les mesures d'UN moteur, en lignes de nombres ou en texte, et le mode voulu."""
+
+    sous_jeu: str = Field(
+        SOUS_JEU_AUTO,
+        description="« FD001 » à « FD004 », ou « auto » : le sous-jeu est détecté (FD003 ou FD004 : voir le champ raison_sous_jeu).",
+    )
+    origine_connue: bool = Field(
+        False,
+        description="Vrai si le premier vol du moteur est connu : les mesures partent alors du cycle 1 et les six modèles "
+                    "de l'évaluation répondent. Faux (par défaut) : le suivi peut commencer à n'importe quel âge, les "
+                    "modèles « sans origine » répondent.",
+    )
+    mesures: Optional[List[Annotated[List[float], Field(max_length=len(COLUMNS))]]] = Field(
+        None, max_length=inf.NB_MAX_CYCLES_FICHIER, description="Une ligne par cycle, 26 nombres au format C-MAPSS : unit_number, time_cycles, op_setting_1 à 3, "
+                          "sensor_1 à 21. À donner à la place de « texte ».",
+    )
+    texte: Optional[str] = Field(
+        None, max_length=inf.TAILLE_MAX_FICHIER_OCTETS, description="Contenu d'un fichier C-MAPSS (espaces) ou CSV avec en-tête (26 colonnes). À donner à la place de « mesures ».",
+    )
+    seuil_alerte: Optional[float] = Field(
+        None, gt=0, le=SEUIL_ALERTE_MAX, description="Seuil d'alerte en cycles : alerte si la RUL prédite est inférieure ou égale (30 par défaut).",
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [{
+                "sous_jeu": "FD001",
+                "origine_connue": False,
+                "mesures": EXEMPLE_MESURES,
+                "seuil_alerte": 30,
+            }]
+        }
+    }
+
+
+class Intervalle(BaseModel):
+    """Intervalle de RUL autour de la prediction d'un modele."""
+
+    bas: float = Field(description="Borne basse, en cycles.")
+    haut: float = Field(description="Borne haute, en cycles.")
+    nature: str = Field(description="« calibre » : quantile des erreurs de validation croisée ; « dispersion » : enveloppe non calibrée des réseaux d'un ensemble.")
+    niveau_vise: Optional[float] = Field(None, description="Part visée des vraies RUL dans l'intervalle (0,9 = 90 %) ; null pour une enveloppe non calibrée.")
+    couverture_test: Optional[float] = Field(None, description="Part des moteurs de test dont la vraie RUL est dans l'intervalle (mesurée, publiée telle quelle) ; null si non mesurée.")
+
+
+class ModelePredit(BaseModel):
+    """La prediction d'un modele."""
+
+    nom: str = Field(description="Nom affiché du modèle.")
+    rul: float = Field(description="RUL prédite au dernier cycle reçu, en cycles (0 ou plus).")
+    intervalle: Optional[Intervalle] = Field(None, description="Null pour les modèles qui n'en ont pas (référence naïve, CNN 1D) : voir message_intervalle.")
+    alerte: bool = Field(description="Vrai si la RUL prédite est inférieure ou égale au seuil d'alerte.")
+
+
+class ElementStatut(BaseModel):
+    """Statut d'un groupe d'elements montres : reel, simule, preenregistre ou fourni par un tiers."""
+
+    noms: str
+    statut: str
+    source: str
+
+
+class ReponsePrediction(BaseModel):
+    """Reponse de POST /predire et POST /predire/fichier."""
+
+    sous_jeu: str = Field(description="Sous-jeu utilisé (celui des modèles).")
+    sous_jeu_detecte: bool = Field(description="Vrai si « auto » a été demandé.")
+    raison_sous_jeu: str = Field(description="Pourquoi ce sous-jeu.")
+    mode: str = Field(description="« origine_connue » ou « sans_origine ».")
+    nb_cycles_recus: int
+    cycle_final: int = Field(description="Dernier numéro de cycle reçu : la RUL est prédite à ce cycle.")
+    seuil_alerte: float
+    modeles: Dict[str, ModelePredit] = Field(description="Une entrée par modèle disponible (clé du modèle).")
+    nb_modeles_en_alerte: int
+    message_intervalle: str = Field(description="Vide, ou pourquoi les arbres n'ont pas d'intervalle.")
+    avertissements: List[str]
+    temps_ms: float = Field(description="Durée du calcul des modèles, en millisecondes.")
+    statuts: List[ElementStatut]
+
+
+class MoteurTest(BaseModel):
+    """Mesures brutes d'un moteur du jeu de test, pour essayer l'API."""
+
+    sous_jeu: str
+    numero: int
+    colonnes: List[str]
+    nb_cycles: int
+    mesures: List[List[float]] = Field(description="Une ligne par cycle, dans l'ordre de « colonnes » : directement utilisable comme « mesures » de POST /predire.")
+    rul_vraie_dernier_cycle: float = Field(description="RUL vraie au dernier cycle renvoyé (fichier RUL du jeu de test), pour comparer à la prédiction.")
+    statuts: List[ElementStatut]
+
+
+# ---------------------------------------------------------------------------------------------------
+# L'application FastAPI
+# ---------------------------------------------------------------------------------------------------
+
+DESCRIPTION_API = """
+Estimer la **durée de vie restante (RUL)** d'un moteur d'avion à partir de ses mesures de vol (jeux NASA C-MAPSS).
+
+**Deux modes.** *Origine connue* : le fichier commence au cycle 1 (premier vol connu), les six modèles de
+l'évaluation (arbres, LSTM, CNN 1D) répondent. *Sans origine* (par défaut) : on ne sait pas quand le moteur a commencé
+à voler ; les modèles sans origine ne lisent que les derniers cycles. C'est le mode à utiliser pour une donnée inconnue.
+
+**Essayer.** `GET /moteurs-test/FD001/1` renvoie les mesures d'un moteur de test ; collez-les dans le champ « mesures »
+de `POST /predire` (bouton « Try it out »). Les erreurs de fichier sont renvoyées en 422 avec le message en français.
+
+Chaque appel est journalisé (une ligne par appel, plus une par modèle prédit). Les chiffres de test des modèles sont dans `GET /modeles`.
+"""
+
+TAGS = [
+    {"name": "État", "description": "Santé du service et modèles disponibles."},
+    {"name": "Prédiction", "description": "Estimer la RUL d'un moteur."},
+    {"name": "Essai", "description": "Mesures d'un moteur de test pour essayer l'API."},
+]
+
+app = FastAPI(title="API Aero Predict", description=DESCRIPTION_API, version=VERSION_API, openapi_tags=TAGS)
+
+
+@app.exception_handler(RequestValidationError)
+async def refuser_requete_invalide(requete: Request, erreur: RequestValidationError):
+    """Renvoie une requete mal formee (champ manquant, mauvais type) en 422 avec une phrase en francais."""
+    morceaux = []
+    for une in erreur.errors():
+        champ = ""
+        for partie in une.get("loc", [])[1:]:  # le premier element (body, query...) n'apprend rien au client
+            if champ != "":
+                champ = champ + "."
+            champ = champ + str(partie)
+        if champ == "":
+            champ = "requête"
+        morceaux.append(f"{champ} : {une.get('msg', 'valeur invalide')}")
+    detail = "Requête invalide : " + " ; ".join(morceaux[:5]) + "."
+    journal.enregistrer("entree_refusee", {"message": detail, "source": "api", "mode": "requete"})
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+def estimer(contenu, sous_jeu, origine_connue, seuil_alerte):
+    """
+    Appelle `predire_contenu` et traduit ses exceptions en reponses HTTP : 422 (refus du client), 503 (modeles absents), 500 (tout le reste).
+
+    Parameters
+    ----------
+    contenu, sous_jeu, origine_connue, seuil_alerte :
+        Voir `predire_contenu`.
+
+    Returns
+    -------
+    dict
+        La reponse de `predire_contenu`.
+
+    Raises
+    ------
+    fastapi.HTTPException
+        Avec un message en francais. Seuls les messages de nos deux refus (ErreurFichierMesures, RequeteInvalide) et de
+        ModelesIndisponibles sont renvoyes ; une ValueError ou une RuntimeError venue d'une bibliotheque (torch, xgboost,
+        pandas...) ou d'un chemin du serveur est une panne : phrase generique, detail au journal.
+    """
+    try:
+        return predire_contenu(contenu, sous_jeu, origine_connue, seuil_alerte, source="api")
+    except (inf.ErreurFichierMesures, RequeteInvalide) as erreur:
+        raise HTTPException(status_code=422, detail=str(erreur))
+    except ModelesIndisponibles as erreur:
+        raise HTTPException(status_code=503, detail=str(erreur))
+    except Exception as erreur:  # noqa: BLE001 : le client ne voit jamais l'exception, le journal la garde
+        journal.enregistrer("erreur_serveur", {"message": f"{type(erreur).__name__} : {erreur}", "source": "api"})
+        raise HTTPException(status_code=500, detail="Erreur interne du serveur : l'estimation a échoué (voir le journal du serveur).")
+
+
+@app.middleware("http")
+async def journaliser_appel(requete: Request, suite):
+    """
+    Journalise CHAQUE appel (type « appel_api » : methode, adresse sans la requete ni le corps, statut, duree) et
+    refuse (413) un corps plus gros que TAILLE_CORPS_MAX_OCTETS avant de le lire.
+    """
+    debut = time.perf_counter()
+    statut = 500
+    try:
+        longueur = requete.headers.get("content-length", "")
+        if longueur.isdigit() and int(longueur) > TAILLE_CORPS_MAX_OCTETS:
+            statut = 413
+            return JSONResponse(status_code=413, content={
+                "detail": f"Requête trop grosse (plus de {TAILLE_CORPS_MAX_OCTETS} octets) : un seul moteur attendu."})
+        reponse = await suite(requete)
+        statut = reponse.status_code
+        return reponse
+    finally:  # aussi quand une exception passe : le statut reste 500
+        journal.enregistrer("appel_api", {"methode": requete.method, "adresse": requete.url.path, "statut": statut,
+                                          "duree_ms": round(1000.0 * (time.perf_counter() - debut), 2)})
+
+
+@app.get("/sante", tags=["État"], summary="État du service")
+def sante():
+    """Dit si le service repond, quel commit tourne et quels modeles existent, par mode et par sous-jeu."""
+    disponibles = modeles_disponibles()
+    nb_origine = 0
+    nb_sans = 0
+    for sous_jeu in SOUS_JEUX:
+        nb_origine = nb_origine + len(disponibles[MODE_ORIGINE_CONNUE][sous_jeu])
+        nb_sans = nb_sans + len(disponibles[MODE_SANS_ORIGINE][sous_jeu])
+    statut = "ok"
+    if nb_origine == 0 or nb_sans == 0:
+        statut = "degrade"  # le service repond mais un mode n'a aucun modele
+    # dire ce qui manque : les modeles a arbres « origine connue » (.joblib non versionnes) sont absents d'une image
+    # construite depuis le depot ; le mode origine connue sert alors les seuls reseaux (poids versionnes)
+    remarques = []
+    for sous_jeu in SOUS_JEUX:
+        absents = []
+        for cle in inf.MODELES_ARBRES:
+            if cle not in disponibles[MODE_ORIGINE_CONNUE][sous_jeu]:
+                absents.append(cle)
+        if len(absents) > 0:
+            remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
+                             f"({', '.join(absents)}) ; le mode origine connue utilise les réseaux disponibles.")
+    return {"statut": statut, "commit": version_commit(), "version_api": VERSION_API, "modeles": disponibles,
+            "remarques": remarques}
+
+
+@app.get("/modeles", tags=["État"], summary="Modèles disponibles et chiffres de test")
+def liste_modeles():
+    """
+    Liste, par mode et par sous-jeu, les modeles disponibles et leurs chiffres de test (RMSE et score NASA).
+
+    Les chiffres sont lus dans les fichiers versionnes docs/resultats/incertitude/ (mode origine connue, test officiel
+    complet, suivi depuis le cycle 1) et docs/resultats/sans_origine/ (mode sans origine, quand ce fichier existe). Un
+    chiffre absent vaut null.
+    """
+    disponibles = modeles_disponibles()
+    chiffres = {MODE_ORIGINE_CONNUE: chiffres_origine_connue(), MODE_SANS_ORIGINE: chiffres_sans_origine()}
+    reponse = {}
+    for mode in disponibles:
+        reponse[mode] = {}
+        for sous_jeu in SOUS_JEUX:
+            liste = []
+            for cle in disponibles[mode][sous_jeu]:
+                ligne = {"cle": cle, "nom": cle, "disponible": True, "rmse_test": None, "score_nasa_test": None}
+                if mode == MODE_ORIGINE_CONNUE:
+                    ligne["nom"] = inf.nom_modele(cle)
+                else:
+                    ligne["nom"] = so.LIBELLES.get(cle, cle)
+                un_chiffre = chiffres[mode].get(sous_jeu, {}).get(cle)
+                if un_chiffre is not None:
+                    ligne["rmse_test"] = un_chiffre["rmse"]
+                    ligne["score_nasa_test"] = un_chiffre["score_nasa"]
+                    if "rmse_par_k" in un_chiffre:
+                        ligne["rmse_test_par_k"] = un_chiffre["rmse_par_k"]
+                liste.append(ligne)
+            reponse[mode][sous_jeu] = liste
+    reponse["sources"] = {
+        MODE_ORIGINE_CONNUE: "docs/resultats/incertitude/incertitude.json (test officiel, un moteur = un point, suivi depuis le cycle 1)",
+        MODE_SANS_ORIGINE: "docs/resultats/sans_origine/test_resume.csv (RMSE à K = 0 ; rmse_test_par_k : suivi qui commence K cycles plus tard, "
+                           "sur les seuls moteurs assez longs (n) : comparer avec rmse_k0_memes_moteurs, pas avec le RMSE à K = 0 de tous les moteurs)",
+    }
+    return reponse
+
+
+@app.post("/predire", response_model=ReponsePrediction, tags=["Prédiction"], summary="Estimer la RUL d'un moteur (JSON)",
+          responses={422: {"description": "Mesures invalides : le message dit quoi corriger."},
+                     503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
+def predire(demande: DemandePrediction):
+    """
+    Estime la RUL d'un moteur a partir de ses mesures, envoyees dans « mesures » (lignes de 26 nombres) ou « texte ».
+
+    Le fichier est valide par les memes regles que dans l'application (plages d'entrainement, un seul moteur, nombres
+    finis, au plus 1000 cycles). En mode sans origine, les numeros de cycle n'ont pas a partir de 1.
+    """
+    if demande.mesures is None and demande.texte is None:
+        raise HTTPException(status_code=422, detail="Fournir « mesures » (lignes de 26 nombres) ou « texte » (contenu d'un fichier).")
+    if demande.mesures is not None and demande.texte is not None:
+        raise HTTPException(status_code=422, detail="Fournir « mesures » ou « texte », pas les deux.")
+    contenu = demande.texte
+    if contenu is None:
+        contenu = mesures_en_texte(demande.mesures)
+    return estimer(contenu, demande.sous_jeu, demande.origine_connue, demande.seuil_alerte)
+
+
+@app.post("/predire/fichier", response_model=ReponsePrediction, tags=["Prédiction"],
+          summary="Estimer la RUL d'un moteur (fichier téléversé)",
+          responses={422: {"description": "Fichier invalide : le message dit quoi corriger."},
+                     503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
+def predire_fichier(
+    fichier: UploadFile = File(..., description="Fichier C-MAPSS (.txt, espaces) ou CSV avec en-tête, un seul moteur."),
+    sous_jeu: str = Form(SOUS_JEU_AUTO, description="« FD001 » à « FD004 » ou « auto »."),
+    origine_connue: bool = Form(False, description="Vrai si le premier vol du moteur est connu (fichier à partir du cycle 1)."),
+    seuil_alerte: Optional[float] = Form(None, gt=0, le=SEUIL_ALERTE_MAX, description="Seuil d'alerte en cycles (30 par défaut)."),
+):
+    """
+    Meme estimation que POST /predire, avec un fichier televerse (multipart/form-data) :
+    `curl -F "fichier=@moteur.txt" -F "sous_jeu=auto" -F "origine_connue=false" http://.../predire/fichier`.
+    """
+    contenu = fichier.file.read(inf.TAILLE_MAX_FICHIER_OCTETS + 1)  # un octet de plus : on voit le depassement sans tout lire
+    if len(contenu) > inf.TAILLE_MAX_FICHIER_OCTETS:
+        message = f"Fichier trop gros (plus de {inf.TAILLE_MAX_FICHIER_OCTETS} octets) : un seul moteur attendu."
+        journal.enregistrer("entree_refusee", {"message": message, "source": "api", "mode": "fichier"})
+        raise HTTPException(status_code=422, detail=message)
+    return estimer(contenu, sous_jeu, origine_connue, seuil_alerte)
+
+
+@app.get("/moteurs-test/{sous_jeu}/{numero}", response_model=MoteurTest, tags=["Essai"],
+         summary="Mesures brutes d'un moteur de test",
+         responses={404: {"description": "Moteur ou sous-jeu inconnu."}})
+def moteur_test(
+    sous_jeu: str,
+    numero: int,
+    cycle_debut: int = Query(1, ge=1, description="Premier cycle renvoyé (par exemple 100 : un suivi qui commence en cours de vie)."),
+    cycle_fin: Optional[int] = Query(None, ge=1, description="Dernier cycle renvoyé (par défaut : le dernier du moteur)."),
+):
+    """
+    Renvoie les mesures brutes d'un moteur du jeu de test, avec la RUL vraie au dernier cycle renvoye.
+
+    Utile pour essayer l'API : le resultat se colle dans « mesures » de POST /predire. `cycle_debut` simule un suivi
+    qui commence en cours de vie (mode sans origine).
+    """
+    if sous_jeu not in SOUS_JEUX:
+        raise HTTPException(status_code=404, detail=f"Sous-jeu inconnu : {sous_jeu!r} (attendu : {', '.join(SOUS_JEUX)}).")
+    try:
+        moteur = inf.mesures_moteur_test(sous_jeu, numero)
+    except ValueError as erreur:
+        raise HTTPException(status_code=404, detail=str(erreur))
+    mesures = moteur["mesures"]
+    verite = inf.verite_moteur(mesures, moteur["rul_finale"])
+    garde = mesures["time_cycles"] >= cycle_debut
+    if cycle_fin is not None:
+        garde = garde & (mesures["time_cycles"] <= cycle_fin)
+    selection = mesures[garde]
+    if len(selection) == 0:
+        fin_texte = "la fin du moteur"
+        if cycle_fin is not None:
+            fin_texte = f"le cycle {cycle_fin}"
+        raise HTTPException(status_code=422, detail=f"Aucun cycle entre le cycle {cycle_debut} et {fin_texte} : le moteur a {moteur['nb_cycles']} cycles.")
+    dernier_cycle = int(selection["time_cycles"].iloc[-1])
+    rul_vraie = float(verite[verite["time_cycles"] == dernier_cycle]["rul_vraie"].iloc[0])
+    lignes = selection[COLUMNS].to_numpy(dtype=float).tolist()
+    reponse = {}
+    reponse["sous_jeu"] = sous_jeu
+    reponse["numero"] = int(numero)
+    reponse["colonnes"] = list(COLUMNS)
+    reponse["nb_cycles"] = int(len(selection))
+    reponse["mesures"] = lignes
+    reponse["rul_vraie_dernier_cycle"] = rul_vraie
+    reponse["statuts"] = [{"noms": "mesures et RUL vraie", "statut": STATUT_PREENREGISTRE,
+                           "source": "jeu de test NASA C-MAPSS, lu dans un fichier : rien n'est simulé"}]
+    return reponse

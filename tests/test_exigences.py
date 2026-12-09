@@ -109,12 +109,20 @@ RACINES_DE_SELECTION = [
     ("scripts/generer_predictions_arbres.py", "lancer_ablations"),  # choix de la preparation (FD002, FD004)
     ("scripts/generer_predictions_arbres.py", "choisir_jeux_features"),  # choix du jeu de features (CV sur le train)
     ("scripts/entrainer_deep_learning.py", "etape_choix_entrees"),  # choix des entrees des reseaux
+    ("scripts/entrainer_sans_origine.py", "etape_choix"),  # choix de la fenetre W et des variables (modele sans origine)
 ]
 
 
-def lister_fichiers_du_code():
+def lister_fichiers_du_code(avec_api=False):
     """
     Liste les fichiers Python du code de production : src/, app/ et scripts/ (pas tests/, pas les notebooks).
+
+    Parameters
+    ----------
+    avec_api : bool, optionnel
+        Vrai : ajoute api/ (controles de style : docstrings, code condense). Faux (defaut) : l'analyse des appels
+        d'EX-10 relie les fonctions par leur NOM, et l'API definit des fonctions de memes noms que src/ (predire,
+        estimer) : l'inclure creerait des chemins qui n'existent pas (aucun script de selection n'importe api/).
 
     Returns
     -------
@@ -122,7 +130,10 @@ def lister_fichiers_du_code():
         Les chemins absolus, triees par ordre alphabetique.
     """
     fichiers = []  # on part d'une liste vide
-    for dossier in ["src", "app", "scripts"]:
+    dossiers = ["src", "app", "scripts"]
+    if avec_api:
+        dossiers.append("api")
+    for dossier in dossiers:
         for racine, sous_dossiers, noms in os.walk(os.path.join(RACINE_DEPOT, dossier)):
             for nom in noms:
                 if nom.endswith(".py"):
@@ -540,9 +551,9 @@ def test_gitignore_exclut_les_fichiers_de_secrets():
 
 
 def test_toute_fonction_et_classe_a_une_docstring():
-    """EX-18 : chaque fonction et chaque classe de src/, app/, scripts/ et tests/ a une docstring."""
+    """EX-18 : chaque fonction et chaque classe de src/, app/, scripts/, api/ et tests/ a une docstring."""
     manquantes = []
-    chemins = lister_fichiers_du_code()
+    chemins = lister_fichiers_du_code(avec_api=True)
     for racine, sous_dossiers, noms in os.walk(os.path.join(RACINE_DEPOT, "tests")):
         for nom in noms:
             if nom.endswith(".py"):
@@ -596,9 +607,9 @@ def lister_code_condense(chemins):
 def test_pas_de_code_condense_dans_src_app_scripts():
     """
     Convention de lisibilite (AGENTS.md, regle 3) : aucune comprehension, expression generatrice ni expression
-    conditionnelle sur une ligne dans src/, app/ et scripts/. tests/ n'est pas controle pour l'instant.
+    conditionnelle sur une ligne dans src/, app/, scripts/ et api/. tests/ n'est pas controle pour l'instant.
     """
-    trouves = lister_code_condense(lister_fichiers_du_code())
+    trouves = lister_code_condense(lister_fichiers_du_code(avec_api=True))
     assert trouves == [], "code condense (a ecrire en boucles explicites) : " + ", ".join(trouves)
 
 
