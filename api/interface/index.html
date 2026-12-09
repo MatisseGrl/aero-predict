@@ -21,6 +21,7 @@
     <div class="onglets" role="tablist" aria-label="Sections">
       <button type="button" role="tab" id="onglet-suivi" class="onglet" aria-selected="true" aria-controls="panneau-suivi" tabindex="0">Suivre un moteur</button>
       <button type="button" role="tab" id="onglet-comparaison" class="onglet" aria-selected="false" aria-controls="panneau-comparaison" tabindex="-1">Comparer les modèles</button>
+      <button type="button" role="tab" id="onglet-explication" class="onglet" aria-selected="false" aria-controls="panneau-explication" tabindex="-1">Expliquer une prédiction</button>
     </div>
 
     <!-- ===================== Onglet A : Suivre un moteur ===================== -->
@@ -106,6 +107,7 @@
             <output id="sortie-cycle" class="sortie" for="curseur-cycle"></output>
             <p id="etat-calcul" class="sortie" role="status" hidden></p>
             <button type="button" class="bouton" id="btn-reveler">Révéler la vraie RUL</button>
+            <button type="button" class="bouton" id="btn-expliquer">Expliquer ce cycle</button>
             <span id="verite-inconnue" class="note" hidden>Vérité inconnue : un fichier déposé n'a pas de vraie RUL.</span>
           </div>
 
@@ -185,6 +187,71 @@
       <div id="comp-contenu"></div>
       <section id="statuts-comparaison" class="statuts" aria-label="Statut des éléments montrés"></section>
     </section>
+    <!-- ===================== Onglet C : Expliquer une prédiction ===================== -->
+    <section id="panneau-explication" class="panneau" role="tabpanel" aria-labelledby="onglet-explication" hidden>
+      <div id="exp-erreur" class="erreur" role="alert"></div>
+      <div class="exp-barre">
+        <p id="exp-contexte" class="exp-contexte"></p>
+        <label class="champ-ligne" for="exp-modele">Modèle
+          <select id="exp-modele"></select>
+        </label>
+        <button type="button" class="bouton bouton-principal" id="exp-calculer">Expliquer ce cycle</button>
+      </div>
+      <p id="exp-chargement" class="chargement" role="status"></p>
+      <p id="exp-vide" class="vide"></p>
+
+      <div id="exp-resultat" hidden>
+        <div class="exp-grille">
+          <div class="exp-principal">
+            <h2 id="exp-titre" class="exp-titre"></h2>
+            <p id="exp-fiabilite" class="bandeau bandeau-alerte" hidden></p>
+            <section id="exp-avertissements" class="bloc-avertissements" hidden>
+              <h3>Avertissements de l'API</h3>
+              <ul id="exp-liste-avertissements" class="avertissements"></ul>
+            </section>
+            <p id="exp-brut" class="note" hidden></p>
+            <figure class="figure-graphique">
+              <div id="exp-cascade" class="conteneur-svg"></div>
+              <details class="details" id="exp-details">
+                <summary>Voir les données de la cascade (tableau)</summary>
+                <div id="exp-tableau"></div>
+              </details>
+            </figure>
+            <figure id="exp-fenetre-bloc" class="figure-graphique" hidden>
+              <figcaption class="legende-barres">Quels cycles récents pèsent (contribution de chaque cycle de la fenêtre du réseau, en cycles)</figcaption>
+              <div id="exp-fenetre" class="conteneur-svg"></div>
+              <details class="details">
+                <summary>Voir les données de la bande (tableau)</summary>
+                <div id="exp-fenetre-tableau"></div>
+              </details>
+            </figure>
+          </div>
+          <aside class="exp-cote">
+            <section id="exp-methode" class="encadre-methode" aria-labelledby="exp-methode-titre">
+              <h3 id="exp-methode-titre">Méthode et limites</h3>
+              <p id="exp-methode-texte"></p>
+              <p id="exp-controle"></p>
+              <ul id="exp-limites" class="avertissements"></ul>
+              <p id="exp-duree" class="note"></p>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+      <section id="exp-global" class="exp-global" aria-labelledby="exp-global-titre" hidden>
+        <h2 id="exp-global-titre">Classement global (préenregistré)</h2>
+        <p id="exp-global-intro" class="note"></p>
+        <div id="exp-global-graphique" class="conteneur-svg"></div>
+        <details class="details">
+          <summary>Voir le classement complet (tableau)</summary>
+          <div id="exp-global-tableau"></div>
+        </details>
+      </section>
+
+      <section id="statuts-explication" class="statuts" aria-label="Statut des éléments montrés"></section>
+      <p id="annonce-explication" class="sr-seulement" role="status" aria-live="polite"></p>
+    </section>
+
   </main>
 
   <footer class="pied">

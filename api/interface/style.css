@@ -286,6 +286,11 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
   .champ-cycle { grid-template-columns: 1fr; }
   .carte-retenue { border-left-width: 6px; padding: 12px; }
   .commandes-boutons .bouton { flex: 1 1 auto; }
+  /* écran étroit : rien ne doit dépasser à droite (sinon toute la page défile en largeur) */
+  .service { white-space: normal; flex-wrap: wrap; }
+  .champ-ligne { display: grid; width: 100%; }
+  .champ-ligne select { width: 100%; }
+  .tableau { display: block; overflow-x: auto; }
 }
 
 /* moins d'animation : cette feuille n'en utilise pas, on coupe aussi les défilements animés du navigateur */
@@ -339,3 +344,27 @@ input[type="range"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; 
 .legende { gap: 4px 8px; }
 .legende-bouton { font-size: 0.82rem; padding: 0 8px; min-height: 26px; gap: 5px; }
 .figure-graphique { gap: 6px; }
+
+/* ---------- Onglet « Expliquer une prédiction » ---------- */
+.exp-barre { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 12px; border: 2px solid var(--filet); border-radius: var(--rayon); background: var(--fond); margin-bottom: 10px; }
+.exp-contexte { font-weight: 650; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.exp-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+.exp-principal { display: grid; gap: 8px; min-width: 0; }
+.exp-titre { font-size: 1.2rem; }
+.exp-cote { min-width: 0; }
+.encadre-methode { border: 2px solid var(--accent); border-radius: var(--rayon); background: var(--accent-pale); padding: 10px 14px; display: grid; gap: 8px; font-size: 0.95rem; }
+.encadre-methode h3 { font-size: 1rem; }
+.exp-global { margin-top: 22px; display: grid; gap: 8px; min-width: 0; }
+.exp-global h2 { font-size: 1.15rem; }
+
+/* barres de la cascade : sens écrit en mots à côté de chaque barre, la couleur n'est qu'un renfort */
+.graphique .cascade-allonge { fill: #0a5c66; }
+.graphique .cascade-raccourcit { fill: #8a4b00; }
+.graphique .cascade-extremite { fill: #0e1b2c; }
+.graphique .cascade-filet { stroke: #55657a; stroke-width: 1; }
+
+@media (min-width: 1100px) {
+  .exp-grille { grid-template-columns: minmax(0, 1fr) 330px; }
+}
+.graphique .valeur-interieure { fill: #ffffff; }
+.graphique .cascade-coupure { stroke: #ffffff; stroke-width: 2; }

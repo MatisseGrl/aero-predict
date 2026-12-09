@@ -1,0 +1,338 @@
+sous_jeu,mode,modele,methode,rang,capteur,libelle,importance_cycles,nb_moteurs,contribution_moyenne_cycles,part_moteurs_positifs,reference_cycles
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),8.82233,100,-2.681165,0.5,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,2,time_cycles,numéro de cycle (âge du moteur),6.747616,100,1.388725,0.53,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),5.425377,100,-1.895915,0.51,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,4,sensor_4,sensor_4 (température en sortie de la turbine basse pression),5.105857,100,-0.857854,0.53,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,5,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),3.971154,100,-0.703691,0.52,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,6,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.742977,100,-1.130387,0.56,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,7,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),3.20449,100,-0.779526,0.55,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,8,sensor_12,sensor_12 (rapport débit de carburant / pression),3.067146,100,-1.13775,0.37,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,9,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),2.920786,100,-0.402341,0.51,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,10,sensor_8,sensor_8 (vitesse physique de la soufflante),2.561367,100,-1.683087,0.37,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,11,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.552665,100,-0.816128,0.53,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,12,sensor_13,sensor_13 (vitesse corrigée de la soufflante),2.386341,100,-1.491053,0.37,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,13,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.782698,100,-0.356702,0.52,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,14,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.648647,100,0.208987,0.58,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,15,sensor_17,sensor_17 (enthalpie de l'air de purge),1.459508,100,-0.209229,0.44,86.816
+FD001,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,16,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.791543,100,-0.157488,0.27,86.816
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),8.898627,100,-2.680022,0.51,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,2,time_cycles,numéro de cycle (âge du moteur),6.669482,100,1.790451,0.55,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,3,sensor_4,sensor_4 (température en sortie de la turbine basse pression),6.064084,100,-1.166676,0.54,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,4,sensor_15,sensor_15 (taux de dilution du moteur),5.39673,100,-1.559686,0.5,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,5,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.756533,100,-1.170722,0.58,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,6,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),3.570769,100,-0.695236,0.59,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,7,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),3.26403,100,-0.857168,0.5,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,8,sensor_12,sensor_12 (rapport débit de carburant / pression),2.768494,100,-1.312287,0.3,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,9,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),2.666102,100,-0.661013,0.51,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,10,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.53916,100,-0.958578,0.51,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,11,sensor_13,sensor_13 (vitesse corrigée de la soufflante),2.265783,100,-1.443694,0.34,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,12,sensor_8,sensor_8 (vitesse physique de la soufflante),2.036528,100,-1.111133,0.44,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,13,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.963562,100,-0.269097,0.57,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,14,sensor_17,sensor_17 (enthalpie de l'air de purge),1.845274,100,-0.323939,0.47,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,15,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.657906,100,-0.035183,0.56,86.8416
+FD001,origine_connue,lightgbm,valeurs_de_shapley_arbres,16,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.681831,100,-0.169646,0.25,86.8416
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,1,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.743405,100,-2.702835,0.51,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,2,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),6.925484,100,-1.439066,0.56,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,3,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.737881,100,-0.834634,0.71,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,4,sensor_15,sensor_15 (taux de dilution du moteur),3.7083,100,-1.352507,0.51,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,5,sensor_12,sensor_12 (rapport débit de carburant / pression),3.076029,100,-0.7146,0.44,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,6,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.849455,100,-0.426843,0.48,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,7,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),2.548035,100,-0.526385,0.43,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,8,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),2.514662,100,-0.297287,0.44,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,9,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.475203,100,-0.327651,0.68,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),2.233977,100,-0.426838,0.44,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,11,sensor_17,sensor_17 (enthalpie de l'air de purge),1.891826,100,-0.364071,0.36,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,12,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.866705,100,-0.655226,0.39,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,13,sensor_8,sensor_8 (vitesse physique de la soufflante),1.544129,100,-0.606703,0.4,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,14,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.305423,100,-0.215747,0.49,86.8573
+FD001,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,15,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.095576,100,-0.000947,0.54,86.8573
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,1,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.365347,100,-2.300318,0.51,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,2,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),7.022564,100,-1.595829,0.53,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),3.45562,100,-1.216555,0.47,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,4,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.280755,100,-0.467714,0.72,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,5,sensor_2,sensor_2 (température en sortie du compresseur basse pression),3.244317,100,-0.505675,0.52,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,6,sensor_12,sensor_12 (rapport débit de carburant / pression),3.161988,100,-0.720325,0.46,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,7,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.639825,100,-0.27001,0.7,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,8,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),2.358498,100,-0.473748,0.44,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,9,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),2.303626,100,-0.452201,0.45,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),2.238425,100,-0.607525,0.42,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,11,sensor_17,sensor_17 (enthalpie de l'air de purge),2.120996,100,-0.683978,0.35,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,12,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.825938,100,-0.693358,0.4,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,13,sensor_8,sensor_8 (vitesse physique de la soufflante),1.51815,100,-0.558294,0.41,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,14,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.325698,100,-0.366238,0.5,86.8014
+FD001,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,15,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.097149,100,-0.005786,0.47,86.8014
+FD001,origine_connue,lstm,gradients_integres,1,time_cycles,numéro de cycle (âge du moteur),32.529941,100,32.044474,0.86,124.8103
+FD001,origine_connue,lstm,gradients_integres,2,sensor_13,sensor_13 (vitesse corrigée de la soufflante),11.135956,100,-11.021541,0.07,124.8103
+FD001,origine_connue,lstm,gradients_integres,3,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),9.571763,100,-9.556421,0.05,124.8103
+FD001,origine_connue,lstm,gradients_integres,4,sensor_8,sensor_8 (vitesse physique de la soufflante),9.042418,100,-9.010717,0.06,124.8103
+FD001,origine_connue,lstm,gradients_integres,5,sensor_4,sensor_4 (température en sortie de la turbine basse pression),8.126825,100,-8.089784,0.08,124.8103
+FD001,origine_connue,lstm,gradients_integres,6,sensor_17,sensor_17 (enthalpie de l'air de purge),6.988967,100,-6.943994,0.08,124.8103
+FD001,origine_connue,lstm,gradients_integres,7,sensor_12,sensor_12 (rapport débit de carburant / pression),6.353947,100,-6.340542,0.06,124.8103
+FD001,origine_connue,lstm,gradients_integres,8,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),5.515936,100,-5.453959,0.07,124.8103
+FD001,origine_connue,lstm,gradients_integres,9,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),5.265425,100,-5.236012,0.06,124.8103
+FD001,origine_connue,lstm,gradients_integres,10,sensor_2,sensor_2 (température en sortie du compresseur basse pression),4.256134,100,-4.189838,0.09,124.8103
+FD001,origine_connue,lstm,gradients_integres,11,sensor_9,sensor_9 (vitesse physique du cœur du moteur),4.145776,100,-3.703023,0.31,124.8103
+FD001,origine_connue,lstm,gradients_integres,12,sensor_15,sensor_15 (taux de dilution du moteur),3.853319,100,-3.788457,0.1,124.8103
+FD001,origine_connue,lstm,gradients_integres,13,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),3.538666,100,-3.486442,0.07,124.8103
+FD001,origine_connue,lstm,gradients_integres,14,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.505173,100,-2.54296,0.45,124.8103
+FD001,origine_connue,lstm,gradients_integres,15,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.921816,100,-0.534977,0.21,124.8103
+FD001,origine_connue,lstm,gradients_integres,16,sensor_3,sensor_3 (température en sortie du compresseur haute pression),0.779218,100,-0.583094,0.31,124.8103
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),14.972918,259,-3.878915,0.5367,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.347499,259,-1.380242,0.5328,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),7.093167,259,-2.552043,0.4556,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,4,time_cycles,numéro de cycle (âge du moteur),6.797957,259,0.949321,0.471,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,5,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.653168,259,-1.783653,0.5444,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,6,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.098504,259,-1.880204,0.5097,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,7,sensor_17,sensor_17 (enthalpie de l'air de purge),2.629532,259,-0.769512,0.4672,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,8,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.615371,259,-0.441978,0.5212,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,9,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.946892,259,-0.184963,0.4942,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,10,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.932992,259,-0.322421,0.4942,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,11,sensor_12,sensor_12 (rapport débit de carburant / pression),1.232701,259,-0.273682,0.5251,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,12,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.976941,259,-0.074068,0.4942,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,13,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.609254,259,-0.106383,0.3436,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,14,sensor_8,sensor_8 (vitesse physique de la soufflante),0.581989,259,-0.190222,0.4865,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,15,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.578504,259,0.153216,0.5985,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,16,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.528838,259,-0.119006,0.5907,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,17,sensor_10,sensor_10 (rapport de pression du moteur),0.480164,259,-0.059884,0.417,86.8657
+FD002,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,18,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.448074,259,-0.195428,0.4672,86.8657
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),14.772573,259,-4.305212,0.5212,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.886521,259,-1.677488,0.5174,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),7.635893,259,-2.410531,0.4633,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,4,time_cycles,numéro de cycle (âge du moteur),6.841227,259,1.527408,0.4749,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,5,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.999771,259,-2.078726,0.5521,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,6,sensor_17,sensor_17 (enthalpie de l'air de purge),3.233682,259,-1.024451,0.4826,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,7,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.416521,259,-0.397553,0.5405,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,8,sensor_9,sensor_9 (vitesse physique du cœur du moteur),2.198804,259,-1.184157,0.5058,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,9,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.979034,259,-0.493524,0.4865,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.718779,259,-0.224974,0.5097,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,11,sensor_12,sensor_12 (rapport débit de carburant / pression),0.975261,259,-0.237421,0.4903,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,12,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.844654,259,-0.105019,0.4865,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,13,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.53647,259,-0.120387,0.3359,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,14,sensor_8,sensor_8 (vitesse physique de la soufflante),0.464426,259,-0.154284,0.5097,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,15,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.407972,259,-0.097361,0.4286,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,16,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.340289,259,0.020179,0.4672,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,17,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.262615,259,-0.065159,0.5483,86.9164
+FD002,origine_connue,lightgbm,valeurs_de_shapley_arbres,18,sensor_10,sensor_10 (rapport de pression du moteur),0.106543,259,-0.000712,0.2741,86.9164
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),13.926598,259,-3.187316,0.529,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),8.239217,259,-2.238409,0.4942,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),6.49457,259,-1.971366,0.4517,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,4,sensor_17,sensor_17 (enthalpie de l'air de purge),2.801168,259,-1.071312,0.4131,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,5,sensor_9,sensor_9 (vitesse physique du cœur du moteur),2.727183,259,-1.381264,0.556,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,6,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.151884,259,-0.698722,0.5405,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,7,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.63499,259,-0.353734,0.3861,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,8,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.539116,259,-0.390842,0.3745,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,9,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.493462,259,-0.071258,0.4595,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),1.234684,259,-0.186766,0.3127,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,11,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.821141,259,-0.07973,0.3745,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,12,sensor_8,sensor_8 (vitesse physique de la soufflante),0.640753,259,-0.304852,0.4324,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,13,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.548005,259,-0.283763,0.2432,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.493195,259,-0.052154,0.2625,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,15,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.48109,259,-0.073563,0.5714,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,16,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.37931,259,-0.181074,0.2819,86.9182
+FD002,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,17,sensor_10,sensor_10 (rapport de pression du moteur),0.340074,259,-0.112752,0.2201,86.9182
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),13.952731,259,-3.043458,0.5174,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),8.549474,259,-2.483502,0.5097,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,3,sensor_15,sensor_15 (taux de dilution du moteur),6.381608,259,-2.026995,0.4556,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,4,sensor_9,sensor_9 (vitesse physique du cœur du moteur),2.731115,259,-1.268214,0.5598,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,5,sensor_17,sensor_17 (enthalpie de l'air de purge),2.313158,259,-0.791028,0.3861,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,6,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.103285,259,-0.519365,0.556,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,7,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.940291,259,-0.535224,0.4015,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,8,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.568434,259,-0.178326,0.444,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,9,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.52718,259,-0.375772,0.3822,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),1.174552,259,-0.234498,0.305,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,11,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.860723,259,-0.108613,0.3514,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,12,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.62979,259,-0.318323,0.2355,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,13,sensor_8,sensor_8 (vitesse physique de la soufflante),0.559806,259,-0.241957,0.417,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,14,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.556043,259,-0.083032,0.5869,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,15,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.433623,259,-0.083818,0.2471,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,16,sensor_10,sensor_10 (rapport de pression du moteur),0.412153,259,-0.143868,0.1931,86.9159
+FD002,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,17,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.364686,259,-0.16178,0.2741,86.9159
+FD002,origine_connue,lstm,gradients_integres,1,time_cycles,numéro de cycle (âge du moteur),16.378448,259,3.990189,0.39,124.9922
+FD002,origine_connue,lstm,gradients_integres,2,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),13.330833,259,-13.312462,0.0618,124.9922
+FD002,origine_connue,lstm,gradients_integres,3,sensor_15,sensor_15 (taux de dilution du moteur),9.679893,259,-9.646374,0.0965,124.9922
+FD002,origine_connue,lstm,gradients_integres,4,sensor_4,sensor_4 (température en sortie de la turbine basse pression),6.87934,259,-6.808632,0.1583,124.9922
+FD002,origine_connue,lstm,gradients_integres,5,sensor_17,sensor_17 (enthalpie de l'air de purge),4.886088,259,-4.832254,0.139,124.9922
+FD002,origine_connue,lstm,gradients_integres,6,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.619947,259,-3.071592,0.3745,124.9922
+FD002,origine_connue,lstm,gradients_integres,7,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),3.23331,259,-3.138707,0.1583,124.9922
+FD002,origine_connue,lstm,gradients_integres,8,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.150814,259,-2.966038,0.2394,124.9922
+FD002,origine_connue,lstm,gradients_integres,9,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.733685,259,-2.690177,0.139,124.9922
+FD002,origine_connue,lstm,gradients_integres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),2.229515,259,-2.14016,0.1815,124.9922
+FD002,origine_connue,lstm,gradients_integres,11,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),1.649603,259,-1.509231,0.2046,124.9922
+FD002,origine_connue,lstm,gradients_integres,12,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.544376,259,-1.447692,0.2394,124.9922
+FD002,origine_connue,lstm,gradients_integres,13,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.821849,259,-0.050143,0.4826,124.9922
+FD002,origine_connue,lstm,gradients_integres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.815442,259,-0.685232,0.3166,124.9922
+FD002,origine_connue,lstm,gradients_integres,15,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.746999,259,-0.664003,0.2664,124.9922
+FD002,origine_connue,lstm,gradients_integres,16,sensor_8,sensor_8 (vitesse physique de la soufflante),0.670811,259,-0.531208,0.2819,124.9922
+FD002,origine_connue,lstm,gradients_integres,17,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.590819,259,-0.495088,0.0811,124.9922
+FD002,origine_connue,lstm,gradients_integres,18,sensor_10,sensor_10 (rapport de pression du moteur),0.33025,259,-0.018477,0.4903,124.9922
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),12.718796,100,-5.303049,0.48,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),8.732566,100,-3.795073,0.46,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,3,time_cycles,numéro de cycle (âge du moteur),8.201641,100,-0.834936,0.45,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,4,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),4.51204,100,-1.509155,0.5,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,5,sensor_17,sensor_17 (enthalpie de l'air de purge),3.399969,100,-0.567219,0.63,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,6,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.170259,100,-1.167586,0.51,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,7,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.619822,100,-0.985885,0.45,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,8,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),2.146069,100,-1.222662,0.36,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,9,sensor_8,sensor_8 (vitesse physique de la soufflante),1.995368,100,-0.291783,0.45,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,10,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.980735,100,-0.472757,0.46,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,11,sensor_12,sensor_12 (rapport débit de carburant / pression),1.967045,100,-1.178292,0.28,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,12,sensor_3,sensor_3 (température en sortie du compresseur haute pression),1.754067,100,-0.402369,0.47,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,13,sensor_15,sensor_15 (taux de dilution du moteur),1.142788,100,-0.233902,0.51,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,14,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.956267,100,-0.250364,0.6,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,15,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.886316,100,0.073297,0.45,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,16,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.860022,100,-0.482798,0.53,93.0876
+FD003,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,17,sensor_10,sensor_10 (rapport de pression du moteur),0.051171,100,0.027532,0.25,93.0876
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),12.787929,100,-5.045264,0.48,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),8.279812,100,-3.55358,0.49,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,3,time_cycles,numéro de cycle (âge du moteur),7.697819,100,0.013638,0.46,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,4,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),4.536561,100,-1.566871,0.48,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,5,sensor_17,sensor_17 (enthalpie de l'air de purge),3.868705,100,-0.615584,0.62,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,6,sensor_2,sensor_2 (température en sortie du compresseur basse pression),3.373911,100,-1.558256,0.46,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,7,sensor_9,sensor_9 (vitesse physique du cœur du moteur),2.776158,100,-1.211774,0.49,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,8,sensor_3,sensor_3 (température en sortie du compresseur haute pression),2.06863,100,-0.627523,0.47,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,9,sensor_12,sensor_12 (rapport débit de carburant / pression),1.949619,100,-1.217473,0.31,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,10,sensor_8,sensor_8 (vitesse physique de la soufflante),1.937125,100,-0.655182,0.36,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,11,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.665075,100,-0.912333,0.37,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,12,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.499646,100,-0.401847,0.5,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,13,sensor_15,sensor_15 (taux de dilution du moteur),1.169653,100,-0.355404,0.51,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,14,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.8108,100,0.086015,0.37,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,15,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.664077,100,-0.19985,0.6,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,16,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.622256,100,-0.340505,0.65,93.1502
+FD003,origine_connue,lightgbm,valeurs_de_shapley_arbres,17,sensor_10,sensor_10 (rapport de pression du moteur),0.042625,100,0.021381,0.23,93.1502
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),12.814777,100,-4.647228,0.54,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,2,sensor_9,sensor_9 (vitesse physique du cœur du moteur),6.623421,100,-3.30436,0.58,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,3,sensor_12,sensor_12 (rapport débit de carburant / pression),4.292677,100,-2.412675,0.43,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,4,sensor_17,sensor_17 (enthalpie de l'air de purge),4.219831,100,-1.379388,0.62,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,5,sensor_4,sensor_4 (température en sortie de la turbine basse pression),3.107091,100,-0.536381,0.54,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,6,sensor_3,sensor_3 (température en sortie du compresseur haute pression),3.061001,100,-1.124275,0.62,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,7,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.782177,100,-0.888079,0.57,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,8,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.901724,100,-0.365371,0.48,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,9,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.798627,100,-0.555868,0.46,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,10,sensor_8,sensor_8 (vitesse physique de la soufflante),1.39201,100,-0.255045,0.39,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,11,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.257931,100,-0.48793,0.42,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,12,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.881971,100,-0.351427,0.2,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,13,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.837296,100,0.057657,0.64,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.740324,100,-0.003935,0.59,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,15,sensor_15,sensor_15 (taux de dilution du moteur),0.678436,100,-0.027675,0.63,93.1458
+FD003,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,16,sensor_10,sensor_10 (rapport de pression du moteur),0.068272,100,0.0282,0.23,93.1458
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),12.570897,100,-4.1585,0.54,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,2,sensor_9,sensor_9 (vitesse physique du cœur du moteur),7.36139,100,-3.634242,0.6,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,3,sensor_17,sensor_17 (enthalpie de l'air de purge),4.294933,100,-1.310242,0.64,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,4,sensor_12,sensor_12 (rapport débit de carburant / pression),4.197519,100,-2.166605,0.45,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,5,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.921479,100,-0.805486,0.56,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,6,sensor_4,sensor_4 (température en sortie de la turbine basse pression),2.812058,100,-0.731801,0.53,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,7,sensor_3,sensor_3 (température en sortie du compresseur haute pression),2.735903,100,-0.940728,0.65,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,8,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),2.048552,100,-0.432403,0.47,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,9,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.889533,100,-0.727865,0.4,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,10,sensor_8,sensor_8 (vitesse physique de la soufflante),1.425719,100,-0.392036,0.36,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,11,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.296648,100,-0.553741,0.42,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,12,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.916761,100,-0.396256,0.19,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,13,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.802147,100,-0.0256,0.65,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.720315,100,-0.053494,0.57,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,15,sensor_15,sensor_15 (taux de dilution du moteur),0.642363,100,-0.143649,0.59,93.1371
+FD003,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,16,sensor_10,sensor_10 (rapport de pression du moteur),0.155061,100,0.098318,0.31,93.1371
+FD003,origine_connue,lstm,gradients_integres,1,time_cycles,numéro de cycle (âge du moteur),22.887986,100,10.227648,0.47,124.7635
+FD003,origine_connue,lstm,gradients_integres,2,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),16.108187,100,-15.621191,0.07,124.7635
+FD003,origine_connue,lstm,gradients_integres,3,sensor_4,sensor_4 (température en sortie de la turbine basse pression),9.544419,100,-9.167298,0.05,124.7635
+FD003,origine_connue,lstm,gradients_integres,4,sensor_3,sensor_3 (température en sortie du compresseur haute pression),5.217191,100,-5.139558,0.11,124.7635
+FD003,origine_connue,lstm,gradients_integres,5,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),5.028285,100,-0.1044,0.48,124.7635
+FD003,origine_connue,lstm,gradients_integres,6,sensor_2,sensor_2 (température en sortie du compresseur basse pression),4.906508,100,-4.830644,0.08,124.7635
+FD003,origine_connue,lstm,gradients_integres,7,sensor_9,sensor_9 (vitesse physique du cœur du moteur),4.518277,100,-4.221398,0.16,124.7635
+FD003,origine_connue,lstm,gradients_integres,8,sensor_17,sensor_17 (enthalpie de l'air de purge),4.404787,100,-4.377576,0.09,124.7635
+FD003,origine_connue,lstm,gradients_integres,9,sensor_12,sensor_12 (rapport débit de carburant / pression),4.12053,100,-2.859412,0.52,124.7635
+FD003,origine_connue,lstm,gradients_integres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),3.331685,100,-2.16376,0.49,124.7635
+FD003,origine_connue,lstm,gradients_integres,11,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),3.154721,100,-0.339821,0.52,124.7635
+FD003,origine_connue,lstm,gradients_integres,12,sensor_8,sensor_8 (vitesse physique de la soufflante),2.88536,100,-2.884496,0.03,124.7635
+FD003,origine_connue,lstm,gradients_integres,13,sensor_13,sensor_13 (vitesse corrigée de la soufflante),2.68026,100,-2.67903,0.02,124.7635
+FD003,origine_connue,lstm,gradients_integres,14,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),2.01958,100,-0.434052,0.6,124.7635
+FD003,origine_connue,lstm,gradients_integres,15,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),1.970201,100,-1.700022,0.22,124.7635
+FD003,origine_connue,lstm,gradients_integres,16,sensor_15,sensor_15 (taux de dilution du moteur),0.554637,100,-0.30308,0.35,124.7635
+FD003,origine_connue,lstm,gradients_integres,17,sensor_10,sensor_10 (rapport de pression du moteur),0.427489,100,-0.363397,0.78,124.7635
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),16.998585,248,-5.020741,0.5444,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.610935,248,-2.369558,0.5282,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,3,time_cycles,numéro de cycle (âge du moteur),7.222491,248,1.178954,0.4597,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,4,sensor_9,sensor_9 (vitesse physique du cœur du moteur),4.398102,248,-1.96413,0.5161,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,5,sensor_17,sensor_17 (enthalpie de l'air de purge),3.264177,248,-0.694471,0.5202,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,6,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.047286,248,-1.239185,0.504,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,7,sensor_15,sensor_15 (taux de dilution du moteur),2.958656,248,-1.299475,0.4476,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,8,sensor_2,sensor_2 (température en sortie du compresseur basse pression),2.531443,248,-0.428914,0.5161,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,9,sensor_3,sensor_3 (température en sortie du compresseur haute pression),2.379111,248,-0.425387,0.4879,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),1.69517,248,-0.908343,0.4718,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,11,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),1.510273,248,-0.276147,0.6331,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,12,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.879396,248,-0.100882,0.4516,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,13,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),0.86391,248,-0.348693,0.4556,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,14,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.76754,248,-0.253265,0.5726,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,15,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.420489,248,-0.208499,0.5565,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,16,sensor_10,sensor_10 (rapport de pression du moteur),0.284448,248,0.11435,0.4113,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,17,sensor_8,sensor_8 (vitesse physique de la soufflante),0.230749,248,0.030087,0.3871,92.9551
+FD004,origine_connue,xgboost_phase3,valeurs_de_shapley_arbres,18,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.133134,248,0.053909,0.6371,92.9551
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),18.657184,248,-5.718579,0.5605,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,2,time_cycles,numéro de cycle (âge du moteur),6.795806,248,1.373521,0.4597,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,3,sensor_4,sensor_4 (température en sortie de la turbine basse pression),6.222774,248,-2.013593,0.5121,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,4,sensor_17,sensor_17 (enthalpie de l'air de purge),3.671557,248,-0.88048,0.504,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,5,sensor_9,sensor_9 (vitesse physique du cœur du moteur),3.595367,248,-1.698915,0.5161,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,6,sensor_2,sensor_2 (température en sortie du compresseur basse pression),3.062216,248,-0.781575,0.5323,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,7,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.957215,248,-1.179792,0.5161,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,8,sensor_15,sensor_15 (taux de dilution du moteur),2.525114,248,-0.997754,0.4516,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,9,sensor_3,sensor_3 (température en sortie du compresseur haute pression),2.474379,248,-0.636836,0.4919,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),1.337697,248,-0.750039,0.4879,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,11,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),1.332998,248,-0.185975,0.6573,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,12,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),0.572396,248,-0.27791,0.4194,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,13,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.571698,248,-0.046104,0.5161,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,14,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.518944,248,-0.120179,0.7056,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,15,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.247579,248,-0.091311,0.6129,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,16,sensor_10,sensor_10 (rapport de pression du moteur),0.113401,248,0.063773,0.125,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,17,sensor_8,sensor_8 (vitesse physique de la soufflante),0.021057,248,0.008293,0.496,92.9907
+FD004,origine_connue,lightgbm,valeurs_de_shapley_arbres,18,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.019241,248,0.007459,0.7218,92.9907
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),14.114983,248,-4.628886,0.5242,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,2,sensor_4,sensor_4 (température en sortie de la turbine basse pression),5.759162,248,-1.323344,0.504,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,3,sensor_9,sensor_9 (vitesse physique du cœur du moteur),5.64263,248,-2.932262,0.5645,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,4,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.885713,248,-1.613766,0.496,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,5,sensor_3,sensor_3 (température en sortie du compresseur haute pression),3.566851,248,-1.253831,0.6129,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,6,sensor_17,sensor_17 (enthalpie de l'air de purge),2.920549,248,-0.722985,0.5363,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,7,sensor_15,sensor_15 (taux de dilution du moteur),2.217215,248,-0.918269,0.3992,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,8,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.403626,248,-0.221397,0.4395,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,9,sensor_12,sensor_12 (rapport débit de carburant / pression),1.176081,248,-0.280556,0.6048,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),0.872761,248,-0.079012,0.5927,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,11,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.66362,248,-6.3e-05,0.5685,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,12,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.635984,248,-0.165297,0.4839,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,13,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.439401,248,-0.077669,0.4315,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.425807,248,0.009171,0.5363,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,15,sensor_10,sensor_10 (rapport de pression du moteur),0.308488,248,-0.015544,0.1895,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,16,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.185537,248,0.004411,0.3669,92.9948
+FD004,sans_origine,xgboost_sans_origine,valeurs_de_shapley_arbres,17,sensor_8,sensor_8 (vitesse physique de la soufflante),0.119398,248,0.022504,0.4718,92.9948
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,1,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),13.822652,248,-4.640969,0.5242,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,2,sensor_9,sensor_9 (vitesse physique du cœur du moteur),5.932681,248,-2.919245,0.5766,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,3,sensor_4,sensor_4 (température en sortie de la turbine basse pression),5.679233,248,-1.36816,0.5202,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,4,sensor_3,sensor_3 (température en sortie du compresseur haute pression),3.904974,248,-1.451769,0.625,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,5,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),3.661579,248,-1.434259,0.5081,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,6,sensor_17,sensor_17 (enthalpie de l'air de purge),3.163915,248,-0.843833,0.5484,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,7,sensor_15,sensor_15 (taux de dilution du moteur),2.16477,248,-0.645726,0.4355,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,8,sensor_2,sensor_2 (température en sortie du compresseur basse pression),1.203676,248,-0.387197,0.4032,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,9,sensor_12,sensor_12 (rapport débit de carburant / pression),1.079803,248,-0.29581,0.6573,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,10,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),0.920745,248,0.041244,0.6532,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,11,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),0.538121,248,-0.003492,0.5484,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,12,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),0.517086,248,-0.189343,0.5444,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,13,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),0.396091,248,-0.119446,0.3427,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,14,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),0.350836,248,-0.002044,0.6089,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,15,sensor_10,sensor_10 (rapport de pression du moteur),0.255317,248,0.006276,0.1935,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,16,sensor_13,sensor_13 (vitesse corrigée de la soufflante),0.167281,248,-0.065826,0.2056,92.9904
+FD004,sans_origine,lightgbm_sans_origine,valeurs_de_shapley_arbres,17,sensor_8,sensor_8 (vitesse physique de la soufflante),0.089449,248,-0.027276,0.2823,92.9904
+FD004,origine_connue,lstm,gradients_integres,1,time_cycles,numéro de cycle (âge du moteur),22.339498,248,6.445959,0.5282,125.2176
+FD004,origine_connue,lstm,gradients_integres,2,sensor_11,sensor_11 (pression statique en sortie du compresseur haute pression),15.534584,248,-15.435106,0.0887,125.2176
+FD004,origine_connue,lstm,gradients_integres,3,sensor_4,sensor_4 (température en sortie de la turbine basse pression),7.920908,248,-7.798861,0.129,125.2176
+FD004,origine_connue,lstm,gradients_integres,4,sensor_17,sensor_17 (enthalpie de l'air de purge),5.993148,248,-5.93832,0.1008,125.2176
+FD004,origine_connue,lstm,gradients_integres,5,sensor_9,sensor_9 (vitesse physique du cœur du moteur),5.969794,248,-5.722131,0.2137,125.2176
+FD004,origine_connue,lstm,gradients_integres,6,sensor_3,sensor_3 (température en sortie du compresseur haute pression),4.503607,248,-4.382627,0.129,125.2176
+FD004,origine_connue,lstm,gradients_integres,7,sensor_2,sensor_2 (température en sortie du compresseur basse pression),3.990498,248,-3.745694,0.1452,125.2176
+FD004,origine_connue,lstm,gradients_integres,8,sensor_21,sensor_21 (débit d'air de refroidissement de la turbine basse pression),3.543387,248,-0.563981,0.4798,125.2176
+FD004,origine_connue,lstm,gradients_integres,9,sensor_6,sensor_6 (pression totale dans le conduit de dérivation),3.328263,248,-2.573299,0.2742,125.2176
+FD004,origine_connue,lstm,gradients_integres,10,sensor_12,sensor_12 (rapport débit de carburant / pression),2.614427,248,-2.132151,0.3185,125.2176
+FD004,origine_connue,lstm,gradients_integres,11,sensor_14,sensor_14 (vitesse corrigée du cœur du moteur),2.312651,248,-1.930103,0.2581,125.2176
+FD004,origine_connue,lstm,gradients_integres,12,sensor_20,sensor_20 (débit d'air de refroidissement de la turbine haute pression),1.784224,248,-0.686087,0.4435,125.2176
+FD004,origine_connue,lstm,gradients_integres,13,sensor_15,sensor_15 (taux de dilution du moteur),1.772254,248,-1.703895,0.1935,125.2176
+FD004,origine_connue,lstm,gradients_integres,14,sensor_7,sensor_7 (pression totale en sortie du compresseur haute pression),1.312461,248,-0.54137,0.2863,125.2176
+FD004,origine_connue,lstm,gradients_integres,15,sensor_16,sensor_16 (rapport carburant / air de la chambre de combustion),1.208381,248,-0.063875,0.4435,125.2176
+FD004,origine_connue,lstm,gradients_integres,16,sensor_13,sensor_13 (vitesse corrigée de la soufflante),1.06496,248,-0.79866,0.3185,125.2176
+FD004,origine_connue,lstm,gradients_integres,17,sensor_8,sensor_8 (vitesse physique de la soufflante),1.005516,248,0.112816,0.5242,125.2176
+FD004,origine_connue,lstm,gradients_integres,18,sensor_10,sensor_10 (rapport de pression du moteur),0.46379,248,-0.130901,0.3548,125.2176

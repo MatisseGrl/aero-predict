@@ -145,3 +145,94 @@ export function construireDemande(p) {
   }
   return demande;
 }
+
+// ============================================================================================================
+// Cascade d'explication (graphique en cascade horizontale)
+// ============================================================================================================
+
+/**
+ * Dit en mots l'effet d'une contribution sur la RUL prédite.
+ * @param {number} valeur La contribution, en cycles (positive : elle ajoute des cycles).
+ * @returns {string} « allonge », « raccourcit » ou « sans effet ».
+ */
+export function sensEcrit(valeur) {
+  if (valeur > 0) {
+    return "allonge";
+  }
+  if (valeur < 0) {
+    return "raccourcit";
+  }
+  return "sans effet";
+}
+
+/**
+ * Calcule les barres d'une cascade : départ à la référence, une barre flottante par capteur (qui commence là où la
+ * précédente finit), une barre « autres variables », puis l'arrivée à la prédiction du modèle. Aucune mise en page ici :
+ * seulement des positions en cycles (testables avec Node).
+ * @param {Object} p {reference, contributions: [{capteur, libelle, contribution}], autres, prediction} (en cycles).
+ * @returns {Object} {lignes, minimum, maximum, axeMin, axeMax, axeCoupe, cumulFinal, ecart}. Chaque ligne : {type ("reference", "contribution",
+ *   "autres", "prediction"), capteur, libelle, valeur, debut, fin, sens}. « ecart » vaut cumulFinal - prediction : 0 si la
+ *   référence plus toutes les contributions retombe exactement sur la prédiction. « axeMin » et « axeMax » bornent l'axe
+ *   du graphique ; « axeCoupe » est vrai seulement si cet axe ne part PAS de zéro (les barres de départ et d'arrivée sont
+ *   alors coupées à gauche et ne sont pas proportionnelles).
+ */
+export function calculerCascade(p) {
+  const lignes = [];
+  lignes.push({ type: "reference", capteur: "", libelle: "Référence", valeur: p.reference, debut: 0, fin: p.reference, sens: "" });
+  let cumul = p.reference;
+  for (let i = 0; i < p.contributions.length; i++) {
+    const c = p.contributions[i];
+    lignes.push({ type: "contribution", capteur: c.capteur, libelle: c.libelle, valeur: c.contribution, debut: cumul, fin: cumul + c.contribution, sens: sensEcrit(c.contribution) });
+    cumul = cumul + c.contribution;
+  }
+  lignes.push({ type: "autres", capteur: "autres", libelle: "Autres variables (somme du reste)", valeur: p.autres, debut: cumul, fin: cumul + p.autres, sens: sensEcrit(p.autres) });
+  cumul = cumul + p.autres;
+  lignes.push({ type: "prediction", capteur: "", libelle: "Prédiction du modèle", valeur: p.prediction, debut: 0, fin: p.prediction, sens: "" });
+  let minimum = 0;
+  let maximum = 0;
+  for (let i = 0; i < lignes.length; i++) {
+    minimum = Math.min(minimum, lignes[i].debut, lignes[i].fin);
+    maximum = Math.max(maximum, lignes[i].debut, lignes[i].fin);
+  }
+  // axe du graphique : il ne part PAS de zéro (sinon des contributions de quelques cycles seraient invisibles à côté d'une
+  // référence de 125 cycles) ; il couvre seulement le chemin parcouru (référence, cumuls, prédiction), avec une marge
+  let axeMin = Math.min(p.reference, p.prediction);
+  let axeMax = Math.max(p.reference, p.prediction);
+  for (let i = 1; i < lignes.length - 1; i++) {
+    axeMin = Math.min(axeMin, lignes[i].debut, lignes[i].fin);
+    axeMax = Math.max(axeMax, lignes[i].debut, lignes[i].fin);
+  }
+  const marge = Math.max((axeMax - axeMin) * 0.12, 1);
+  return { lignes: lignes, minimum: minimum, maximum: maximum, axeMin: axeMin - marge, axeMax: axeMax + marge, axeCoupe: axeMin - marge > 0, cumulFinal: cumul, ecart: cumul - p.prediction };
+}
+
+/**
+ * Convertit une valeur de données en position (pixels) sur un axe linéaire.
+ * @param {number} valeur La valeur (en cycles).
+ * @param {number} minimum La valeur au bord gauche de l'axe.
+ * @param {number} maximum La valeur au bord droit de l'axe.
+ * @param {number} pixelMin La position du bord gauche.
+ * @param {number} pixelMax La position du bord droit.
+ * @returns {number} La position en pixels.
+ */
+export function echelleLineaire(valeur, minimum, maximum, pixelMin, pixelMax) {
+  if (maximum === minimum) {
+    return pixelMin;
+  }
+  return pixelMin + ((valeur - minimum) / (maximum - minimum)) * (pixelMax - pixelMin);
+}
+
+/**
+ * Calcule une empreinte simple d'un texte (somme pondérée des caractères, sur 32 bits). Elle sert à distinguer deux
+ * fichiers qui ont le même nom et le même nombre de lignes mais pas le même contenu (clé de la mémoire des explications).
+ * Ce n'est pas une empreinte de sécurité : deux textes différents peuvent, très rarement, avoir la même.
+ * @param {string} texte Le contenu du fichier.
+ * @returns {string} L'empreinte, en hexadécimal.
+ */
+export function empreinteTexte(texte) {
+  let h = 0;
+  for (let i = 0; i < texte.length; i++) {
+    h = (Math.imul(h, 31) + texte.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(16);
+}

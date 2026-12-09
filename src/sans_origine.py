@@ -1084,6 +1084,38 @@ def avertissements_regimes(mesures, sous_jeu):
     return message
 
 
+def ligne_variables_dernier_cycle(preparees, capteurs, entree, cache=None):
+    """
+    Variables lues par UN modele sans origine au dernier cycle de chaque moteur des mesures preparees.
+
+    C'est la construction de `predire_sans_origine`, extraite pour que l'explication des arbres sans origine
+    (src/explicabilite.py) decrive EXACTEMENT la ligne qui produit la prediction.
+
+    Parameters
+    ----------
+    preparees : pandas.DataFrame
+        Les mesures preparees par `appliquer_preparation` (un ou plusieurs moteurs, cycles dans l'ordre).
+    capteurs : list de str
+        Les capteurs gardes (`contexte["capteurs"]`).
+    entree : dict
+        La description du modele (`charger_modeles_sans_origine`, cle "modeles") : "fenetre_variables", "feature_cols".
+    cache : dict ou None, optionnel
+        Taille de fenetre -> variables deja calculees ; rempli ici. Evite de recalculer les variables quand
+        plusieurs modeles partagent la meme fenetre. None : rien n'est garde.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Une ligne par moteur (son dernier cycle), colonnes = `entree["feature_cols"]` dans l'ordre du modele.
+    """
+    if cache is None:
+        cache = {}
+    fenetre = entree["fenetre_variables"]
+    if fenetre not in cache:
+        cache[fenetre] = calculer_variables(preparees, capteurs, fenetre, derniers_seulement=True)
+    return cache[fenetre][entree["feature_cols"]]
+
+
 def predire_sans_origine(mesures, sous_jeu, modeles=None):
     """
     RUL predite au DERNIER cycle observe de mesures quelconques, sans savoir quand le moteur a commence a voler.
@@ -1144,10 +1176,8 @@ def predire_sans_origine(mesures, sous_jeu, modeles=None):
     for cle in modeles["modeles"]:
         entree = modeles["modeles"][cle]
         fenetre = entree["fenetre_variables"]
-        if fenetre not in variables_par_fenetre:
-            variables_par_fenetre[fenetre] = calculer_variables(preparees, capteurs, fenetre, derniers_seulement=True)
         fenetre_max = max(fenetre_max, fenetre)
-        ligne = variables_par_fenetre[fenetre][entree["feature_cols"]]
+        ligne = ligne_variables_dernier_cycle(preparees, capteurs, entree, variables_par_fenetre)
         sortie = np.asarray(entree["objet"].predict(ligne), dtype=float)
         if sortie.shape != (1,) or not np.isfinite(sortie[0]):
             raise ValueError(f"Prédiction inexploitable de {LIBELLES[cle]} : {sortie}.")

@@ -93,6 +93,10 @@ export function fr(valeur, decimales) {
   if (decimales !== undefined) {
     nombre = decimales;
   }
+  // une valeur qui s'arrondit à zéro s'écrit « 0 », jamais « -0 » ni « -0,0 »
+  if (Number(valeur.toFixed(nombre)) === 0) {
+    valeur = 0;
+  }
   return valeur.toLocaleString("fr-FR", { minimumFractionDigits: nombre, maximumFractionDigits: nombre });
 }
 
@@ -103,6 +107,13 @@ export function fr(valeur, decimales) {
  * @returns {string} Le nombre signé.
  */
 export function frSigne(valeur, decimales) {
+  let nombre = 1;
+  if (decimales !== undefined) {
+    nombre = decimales;
+  }
+  if (Number(valeur.toFixed(nombre)) === 0) {
+    return fr(0, nombre); // un zéro après arrondi n'a pas de signe
+  }
   if (valeur >= 0) {
     return "+" + fr(valeur, decimales);
   }
