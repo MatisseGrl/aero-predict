@@ -49,3 +49,45 @@ Ce fichier garde, dans l'ordre, chaque campagne et chaque lancement, avec ses ch
 8. **Suite complète, environnement réinstallé** (`pytest tests`, hors `tests/ivvq`, 24 min 41 s) : 507 réussis, 19 échoués, 4 sautés. Échecs : ANO-02 (9), ANO-03 (5), ANO-04 (1), ANO-05 (1), ANO-07 (1) et **2 dus à une nouvelle anomalie, ANO-10**, cachée jusque-là par ANO-01. Plus aucun échec dû à ANO-06.
 
 9. **Correction d'ANO-10**, puis rejeu réel pour le jury sous Windows (`python scripts/rejouer_pour_le_jury.py`) : code 0, « Aucun écart », LSTM 11,16 / 227,2 identique au rapport, XGBoost 12,73 / 223,5 sans verdict (ANO-09), latence au 95e centile 112 ms (LSTM) et 73 ms (XGBoost), durée 61 s (8 s sur le Mac de l'archive).
+
+## 2026-12-09, macOS
+
+Ajouté le 2026-12-09, sous macOS. Les campagnes Windows ci-dessus ne sont pas modifiées. Ces deux campagnes ont été lancées par des agents (Claude Code), sans testeur humain.
+
+### Conditions d'essai
+
+| Élément | Valeur |
+|---|---|
+| Machine | macOS 26, Apple M5 Pro |
+| Artefacts | présents (modèles à arbres, sorties, réseaux versionnés) |
+| Branche | `docs/maj-phase-5` (PR 20), puis `claude/ivvq-validation-unifiee`, empilée sur la PR 20 |
+
+### Campagne macOS 1 : la PR 20 telle quelle
+
+Version testée : commit `63c33b0`, avant les changements ci-dessous.
+
+| Lancement | Résultat |
+|---|---|
+| `pytest tests/ivvq` | 87 réussis, 2 échecs attendus (VAL-A02 sur FD004, VAL-A04), 0 échec, 12 s |
+
+### Campagne macOS 2 : après les changements
+
+Changements des commits `bddb737` à `80cda8d` : nouveau fichier `tests/ivvq/test_3_validation_scenarios_314.py` (VAL-A10 à VAL-A17, dont deux contrôles négatifs) ; VAL-A01 et VAL-A02 recalculent la décision d'alerte dans le test ; VAL-A02 et VAL-A03 passent par l'inférence du produit au lieu de CSV archivés ; nouveau cas LSTM de VAL-A03 ; échecs attendus à état exact écrit en dur ; VAL-A05 refondé sur la validation croisée ; VAL-A06 vérifie le sous-jeu détecté ; seuil de 54 écrit en dur dans VAL-A08 ; VAL-A09 déclaré garde-fou de régression ; QUA-A02 en `raises=XGBoostError` ; INT-A01 sans SE-04 ; des tests IVVQ cités dans la colonne `tests` de `docs/exigences/exigences.csv`.
+
+Origine : une relecture par un agent a cassé le produit exprès (mutants). Elle a trouvé que VAL-A02, VAL-A03 et VAL-A05 restaient verts sans aucun modèle (ils lisaient des archives), que VAL-A01 jugeait avec la fonction même du produit, et que les échecs attendus avalaient les plantages. Ces points sont corrigés.
+
+Commit `0d7a008` :
+
+| Lancement | Résultat |
+|---|---|
+| `pytest tests` (machine chargée) | 636 réussis, 4 échecs attendus, 0 échec, 0 sauté, 496 s |
+| dont `tests/ivvq` | 100 réussis, 4 échecs attendus (I 4, V 17, Validation 13 + 4 échecs attendus, scénarios 11, Q 55) |
+| copie du dépôt sans artefacts | 470 réussis, 120 sautés, 3 échecs attendus, 0 échec |
+
+Les 4 échecs attendus : VAL-A02 sur FD004 (48/53), VAL-A03 du LSTM sur FD003 (1 moteur sur 20, moteur 3) et sur FD004 (1 moteur sur 53, moteur 77), VAL-A04.
+
+Rappel de l'alerte par le produit : FD001 25/25, FD002 61/61, FD003 19/20, FD004 48/53.
+
+Commit `80cda8d` (correctifs de relecture : échecs attendus exacts, badges écrits en dur, référence « sans origine » indépendante ; VAL-A05 sans compréhension de liste, règle 3 d'`AGENTS.md`) : `pytest tests` 640 tests, 636 réussis, 4 échecs attendus, 0 échec, 0 sauté, 408 s ; `pytest tests/ivvq` seul 100 réussis, 4 échecs attendus, 151 s ; copie du dépôt sans artefacts : 470 réussis, 120 sautés, 3 échecs attendus, 0 échec, 127 s. Matrice de conformité régénérée sur ce commit : 57 satisfaites, 16 partiellement, 6 non satisfaites, 1 non testée (inchangé), 28 lignes citant des tests IVVQ.
+
+Non fait : aucun lancement sous Windows de la version modifiée ; aucune relecture par un membre de l'équipe.

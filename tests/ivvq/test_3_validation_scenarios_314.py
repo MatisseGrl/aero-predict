@@ -32,7 +32,7 @@ Les identifiants VAL-Annn (A pour automatique) ne se confondent pas avec les fic
 docs/recette/ivvq/3_validation.md.
 
 Tests de ce fichier :
-- VAL-A10 « Le moteur 34 est suivi jusqu'a son dernier vol : l'outil me previent-il a temps ? » (scenario 1)
+- VAL-A10 « Le moteur 34 est suivi jusqu'a son dernier vol : l'outil m'alerte-t-il, et l'alerte est-elle juste ? » (scenario 1)
 - VAL-A11 « Mon moteur est loin de la panne : l'outil me laisse-t-il tranquille ? » (scenario 1, controle negatif)
 - VAL-A12 « L'explication porte-t-elle sur la RUL que je vois a l'ecran ? » (scenario 2)
 - VAL-A13 « Puis-je retrouver par l'API les criteres de succes et les chiffres publies ? » (scenario 4)
@@ -535,8 +535,8 @@ def verifier_evenement_estimation(evenement, source, cycle, modele, rul_referenc
 
 def test_val_a10_suivi_nominal_jusqu_a_l_alerte():
     """
-    VAL-A10 « Le moteur 34 est suivi jusqu'a son dernier vol : l'outil me previent-il a temps, et l'alerte est-elle
-    juste ? »
+    VAL-A10 « Le moteur 34 est suivi jusqu'a son dernier vol : l'outil m'alerte-t-il, et l'alerte est-elle juste ? »
+    (le test juge l'alerte au dernier vol observe ; il ne mesure pas l'avance de la premiere alerte)
 
     Scenario 1 de la fiche 314 (nominal). Exigences : IH-01, IH-03, IH-05, IH-07, PA-03, SE-04.
     Besoin : l'exploitant suit le moteur 34 de FD001 jusqu'a son dernier vol observe, voit une RUL pour chaque modele, peut

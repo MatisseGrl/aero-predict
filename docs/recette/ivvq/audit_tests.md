@@ -7,9 +7,11 @@ Chacun des 27 fichiers de `tests/` (hors `tests/ivvq/`) a été relu et rangé s
 ## Constat
 
 Avant la suite IVVQ :
-- la **Validation** n'avait **aucun** test : rien ne jugeait le produit sur le besoin du responsable de maintenance ;
+- la **Validation** n'avait **aucun** test : rien ne jugeait le produit sur le besoin du responsable de maintenance. Précision du 2026-12-09 : « aucun test » veut dire aucun test d'identifiant VAL-A ; des fichiers de `tests/` (listés plus bas) testaient déjà les fonctions d'alerte, d'intervalle et d'explication ; ce qui manquait est un scénario d'usage jugé sur la vraie RUL de la NASA ;
 - l'**Intégration** n'avait ni chaîne complète jusqu'à la GMAO simulée, ni test d'écriture du contrat de prédictions ;
 - la **Qualification** ne vérifiait ni la relecture des modèles sur une autre plateforme, ni l'environnement installé, ni la portabilité du code. La suite ne démarrait même pas sous Windows ([ANO-01](anomalies.md)).
+
+Même après l'ajout des tests VAL-A01 à VAL-A09, la Validation restait sans test de l'application elle-même : l'application n'était pas pilotée par un test VAL-A avant VAL-A10 (2026-12-09).
 
 La **Vérification** était déjà bien couverte, fonction par fonction. Il lui manquait le recalcul indépendant des chiffres publiés.
 
@@ -40,7 +42,7 @@ Niveaux : **unitaire** (une fonction), **intégration** (plusieurs modules ensem
 | `test_protocole_reseaux.py` | 15 | intégration | V | aucun |
 | `test_anti_triche.py` | 7 | système | V, I | causalité par suppression du futur → VER-A05 |
 | `test_api.py` | 29 | système | I, V | trois chemins comparés → INT-A03 ; suivi court vu par l'utilisateur → VAL-A08 ; démarrage sur la plateforme → QUA-A06 |
-| `test_application.py` | 24 | système | V | scénarios d'usage → VAL-A01 à VAL-A08 |
+| `test_application.py` | 24 | système | V | scénarios d'usage joués sur l'application elle-même → VAL-A10 à VAL-A12 et VAL-A14 à VAL-A17 (corrigé le 2026-12-09 : cette cellule disait « VAL-A01 à VAL-A08 », or aucun de ces tests n'utilisait l'application ; VAL-A01 à VAL-A09 appellent le code d'inférence du produit, sans `AppTest`) |
 | `test_page_estimer.py` | 11 | système | V | aucun |
 | `test_pannes.py` | 7 | système | Q | aucun |
 | `test_exigences.py` | 19 | acceptation | V | aucun (traçabilité des exigences vers les tests) |
