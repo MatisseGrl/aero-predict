@@ -30,14 +30,33 @@ A. MODELES A ARBRES (XGBoost, LightGBM, Random Forest) : intervalle EMPIRIQUE, c
    ("9 fois sur 10 inferieure a X cycles") est mesuree contre la RUL PLAFONNEE de la validation, pas contre la
    vraie RUL non plafonnee du test.
 
-B. ENSEMBLE DE 5 LSTM : l'enveloppe des 5 reseaux, c'est-a-dire le minimum et le maximum de leurs 5 predictions
-   au cycle t. Exemple : 5 predictions 110, 112, 114, 115, 119 donnent [110 ; 119]. Elle ne mesure que l'effet de
-   la graine aleatoire de l'entrainement : ce n'est PAS un intervalle calibre, aucune probabilite n'y est
-   attachee. L'ecran doit le dire.
+B. ENSEMBLE DE 5 LSTM : le MEME intervalle calibre que les arbres (fonctions `demi_largeurs_par_tranche` et
+   `intervalle_arbres`, dont le nom reste). Les demi-largeurs sont calibrees sur les predictions HORS PLI de
+   l'ensemble (moyenne des 5 reseaux), versionnees dans docs/resultats/protocole_reseaux/<SOUS_JEU>_plis2000/ :
+   validation croisee 5 plis par moteur, graine de decoupage 2000, qui n'a servi a aucun choix de configuration du reseau. Chaque cycle de
+   chaque moteur d'entrainement y est predit par des reseaux qui ne l'ont pas vu.
 
-C. COUVERTURE. Dans les deux cas, on mesure sur le jeu de TEST officiel la part des moteurs dont la vraie RUL,
+   Exemple chiffre. FD001, demi-largeurs 3,4 / 6,5 / 18,1 / 13,8 (tranches < 30, 30 a 60, 60 a 100, >= 100) :
+   une prediction de 45 cycles tombe dans la tranche 30 a 60, donc l'intervalle est [38,5 ; 51,5].
+
+   RESERVE. Ces predictions hors pli viennent de reseaux entraines avec arret precoce sur 4/5 des moteurs
+   d'entrainement de chaque pli, alors que les modeles finaux de la demo tournent a nombre d'epoques fixe sur
+   tous les moteurs. Les deux regimes n'ont peut-etre pas la meme echelle d'erreur : seule la couverture mesuree
+   sur le test le dit, apres coup.
+
+   L'enveloppe des 5 reseaux (`enveloppe` : minimum et maximum de leurs predictions au cycle t, par exemple
+   110, 112, 114, 115, 119 donnent [110 ; 119]) ne sert plus que de repli, quand le fichier de calibration n'a pas
+   d'entree "lstm". Elle ne mesure que l'effet de la graine : ce n'est PAS un intervalle calibre, l'ecran doit
+   alors la presenter comme « non calibree ».
+
+C. COUVERTURE. Dans tous les cas, on mesure sur le jeu de TEST officiel la part des moteurs dont la vraie RUL,
    au dernier cycle observe, tombe dans l'intervalle (`couverture`). On la publie telle quelle, a cote de la
-   valeur visee (90 %). Le test ne sert qu'a cette mesure : rien n'est regle dessus.
+   valeur visee (90 %). Le test ne sert qu'a cette mesure : aucune demi-largeur, tranche ou niveau n'est regle dessus.
+   HONNETETE pour le LSTM : l'enveloppe des 5 reseaux a d'abord ete mesuree sur le test (couverture de 48 / 38 / 19 / 45 %
+   sur FD001 a FD004) ; c'est APRES avoir vu ce chiffre qu'on a decide de la remplacer par l'intervalle calibre. La
+   methode n'est pas nouvelle (celle des arbres, fixee avant) et les demi-largeurs du LSTM ne dependent que de la
+   validation, mais le CHOIX de remplacer a suivi une mesure sur le test : c'est un deuxieme regard sur le meme jeu de
+   test, donc la couverture publiee du LSTM est un peu moins « neuve » que celle des arbres.
 
 Toutes les fonctions sont pures (pas de fichier, pas d'etat) : elles se verifient a la main sur de petits tableaux.
 """

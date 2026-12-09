@@ -411,7 +411,7 @@ LIGNES_STATUT_ATTENDUES = {
     "tester": ["prédictions, bornes de l'intervalle, alerte, journal : :green-badge[réel]", "flux de vols : :orange-badge[simulé]",
                "data/test_FD001.txt", "vraie RUL : :blue-badge[préenregistré]", "data/RUL_FD001.txt",
                "GMAO : :orange-badge[simulé]", "alertes_gmao.jsonl", "preuve anti-triche : :green-badge[réel]",
-               "demi-largeur et couverture de l'intervalle (arbres) : :blue-badge[préenregistré]", "données moteur : :violet-badge[fourni par un tiers]"],
+               "demi-largeur et couverture de l'intervalle (arbres et LSTM) : :blue-badge[préenregistré]", "données moteur : :violet-badge[fourni par un tiers]"],
     "comparer": [":blue-badge[préenregistré]", "sorties/predictions/FD001__<modèle>.json", ":violet-badge[fourni par un tiers]"],
     "expliquer": ["contributions des capteurs : :green-badge[réel]", ":violet-badge[fourni par un tiers]"],
     "explorer": ["mesures des capteurs : :violet-badge[fourni par un tiers]", "préparation", ":green-badge[réel]"],

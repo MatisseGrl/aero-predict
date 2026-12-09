@@ -450,6 +450,65 @@ def fichiers_versionnes_sous(dossier_relatif):
     return fichiers
 
 
+def morceaux_commande_cmd(dockerfile):
+    """
+    Decoupe la ligne CMD du Dockerfile en morceaux, qu'elle soit en forme exec ou en forme shell.
+
+    Forme exec : `CMD ["uvicorn", "api.principal:app", "--port", "7860"]` (une liste YAML valide, lue comme telle).
+    Forme shell : `CMD exec uvicorn api.principal:app --port ${PORT:-7860}` (decoupee sur les espaces ; le mot « exec »
+    du shell reste dans la liste, il est sans effet sur la recherche de `--port`).
+
+    Parameters
+    ----------
+    dockerfile : str
+        Le texte du Dockerfile.
+
+    Returns
+    -------
+    list of str
+        Les morceaux de la commande.
+    """
+    cmd = re.search(r"^CMD\s+(.+)$", dockerfile, re.MULTILINE)
+    assert cmd is not None, "pas de ligne CMD dans le Dockerfile"
+    texte = cmd.group(1).strip()
+    # forme exec : la liste entre crochets est une liste YAML valide
+    if texte.startswith("["):
+        return yaml.safe_load(texte)
+    # forme shell : on coupe sur les espaces
+    return texte.split()
+
+
+def resoudre_port(valeur, port_env):
+    """
+    Donne le port reel d'une valeur de `--port` : un nombre, `${PORT:-N}`, `${PORT}` ou `$PORT`.
+
+    Parameters
+    ----------
+    valeur : str
+        Le texte qui suit `--port` dans la commande.
+    port_env : str or None
+        La valeur de la ligne `ENV PORT=...` du Dockerfile, ou None s'il n'y en a pas.
+
+    Returns
+    -------
+    tuple
+        (port resolu, defaut N de `${PORT:-N}` ou None). Sans `ENV PORT`, `${PORT:-N}` vaut N ; sans `ENV PORT`,
+        `${PORT}` ou `$PORT` ne se resolvent pas : le test echoue.
+    """
+    avec_defaut = re.fullmatch(r"\$\{PORT:-(\d+)\}", valeur)
+    if avec_defaut is not None:
+        defaut = avec_defaut.group(1)
+        if port_env is not None:
+            return port_env, defaut
+        return defaut, defaut
+    sans_defaut = re.fullmatch(r"\$\{PORT\}|\$PORT", valeur)
+    if sans_defaut is not None:
+        assert port_env is not None, "CMD lit $PORT mais le Dockerfile n'a pas de ligne ENV PORT"
+        return port_env, None
+    assert re.fullmatch(r"\d+", valeur) is not None, f"valeur de --port illisible : {valeur}"
+    return valeur, None
+
+
 def test_int_a04_assemblage_docker_coherent():
     """
     INT-A04 : les fichiers Docker s'emboitent : meme port partout, l'interface trouve l'API sous le nom que sa page
@@ -462,23 +521,50 @@ def test_int_a04_assemblage_docker_coherent():
     app/vues/estimer.py ; l'adresse sondee (/sante) est une route de l'API ; le port de Streamlit (commande du service
     « app ») est celui publie et sonde ; aucun fichier de models/04h/, models/sans_origine/, src/, api/, app/, data/
     ni requirements-lock.txt n'est exclu par .dockerignore.
+
+    Les deux formes de CMD sont lues : la forme exec (`CMD ["uvicorn", ..., "--port", "7860"]`, liste YAML) et la forme
+    shell (`CMD exec uvicorn ... --port ${PORT:-7860}`, decoupee sur les espaces), avec `${PORT:-N}`, `${PORT}` et
+    `$PORT` resolus par la ligne `ENV PORT` (sans elle, `${PORT:-N}` vaut N). Controle ajoute : si le Dockerfile a une
+    ligne `ENV PORT`, sa valeur doit egaler EXPOSE, comme le defaut N de `${PORT:-N}` dans CMD. La sonde HEALTHCHECK
+    peut avoir un port ecrit en dur ou lu dans PORT avec un defaut (`(os.environ.get('PORT') or '7860')`) : le port
+    resolu, et le defaut quand il y en a un, doivent egaler EXPOSE.
     """
     dockerfile = lire_texte("Dockerfile")
     compose = yaml.safe_load(lire_texte("docker-compose.yml"))
 
-    # 1. Dockerfile : port de EXPOSE, de CMD et de la sonde
+    # 1. Dockerfile : port de EXPOSE, de ENV PORT, de CMD et de la sonde
     expose = re.search(r"^EXPOSE\s+(\d+)", dockerfile, re.MULTILINE)
     assert expose is not None, "pas de ligne EXPOSE dans le Dockerfile"
     port_api = expose.group(1)
-    cmd = re.search(r"^CMD\s+(\[.*\])", dockerfile, re.MULTILINE)
-    assert cmd is not None, "pas de ligne CMD dans le Dockerfile"
-    morceaux_cmd = yaml.safe_load(cmd.group(1))  # la forme exec ["a", "b"] est une liste YAML valide
+    env_port = re.search(r"^ENV\s+PORT[=\s]+(\d+)", dockerfile, re.MULTILINE)
+    port_env = None
+    if env_port is not None:
+        port_env = env_port.group(1)
+        assert port_env == port_api, "ENV PORT different de celui de EXPOSE"
+    morceaux_cmd = morceaux_commande_cmd(dockerfile)
     assert "api.principal:app" in morceaux_cmd, "CMD ne lance pas l'API api.principal:app"
     position_port = morceaux_cmd.index("--port")
-    assert morceaux_cmd[position_port + 1] == port_api, "port de CMD different de celui de EXPOSE"
-    sonde_docker = re.search(r"HEALTHCHECK.*?urlopen\('http://127\.0\.0\.1:(\d+)(/[^']*)'", dockerfile, re.DOTALL)
-    assert sonde_docker is not None, "sonde HEALTHCHECK introuvable dans le Dockerfile"
-    assert sonde_docker.group(1) == port_api, "port de la sonde HEALTHCHECK different de celui de EXPOSE"
+    port_cmd, defaut_cmd = resoudre_port(morceaux_cmd[position_port + 1], port_env)
+    assert port_cmd == port_api, "port de CMD different de celui de EXPOSE"
+    if defaut_cmd is not None:
+        assert defaut_cmd == port_api, "defaut de ${PORT:-N} dans CMD different de celui de EXPOSE"
+    # sonde : port ecrit en dur, ou lu dans PORT avec un defaut
+    sonde_dure = re.search(r"HEALTHCHECK.*?urlopen\('http://127\.0\.0\.1:(\d+)(/[^']*)'", dockerfile, re.DOTALL)
+    sonde_env = re.search(
+        r"HEALTHCHECK.*?urlopen\('http://127\.0\.0\.1:' \+ \(os\.environ\.get\('PORT'\) or '(\d+)'\) \+ '(/[^']*)'",
+        dockerfile, re.DOTALL)
+    assert sonde_dure is not None or sonde_env is not None, "sonde HEALTHCHECK introuvable dans le Dockerfile"
+    if sonde_dure is not None:
+        sonde_docker = sonde_dure
+        port_sonde = sonde_dure.group(1)
+    else:
+        sonde_docker = sonde_env
+        # le defaut de la sonde est egal a EXPOSE, et le port lu dans PORT (ENV PORT, deja egal a EXPOSE) aussi
+        assert sonde_env.group(1) == port_api, "defaut de la sonde HEALTHCHECK different de celui de EXPOSE"
+        port_sonde = port_api
+        if port_env is not None:
+            port_sonde = port_env
+    assert port_sonde == port_api, "port de la sonde HEALTHCHECK different de celui de EXPOSE"
 
     # 2. docker-compose.yml, service api : port publie et sonde
     service_api = compose["services"]["api"]

@@ -316,8 +316,12 @@ def test_intervalle_origine_connue_dit_son_niveau_et_sa_couverture():
             assert intervalle["niveau_vise"] == pytest.approx(calibration["niveau_vise"])
             assert intervalle["couverture_test"] == pytest.approx(calibration["modeles"][cle]["couverture_test"])
         else:
-            assert intervalle["niveau_vise"] is None  # une enveloppe de reseaux n'est pas calibree
-            assert intervalle["couverture_test"] == pytest.approx(calibration["lstm"]["couverture_test"])
+            # une enveloppe de reseaux (repli) n'a ni niveau ni couverture dans le fichier
+            assert intervalle["niveau_vise"] is None
+            assert intervalle["couverture_test"] is None
+    if "lstm" in corps["modeles"]:
+        assert corps["modeles"]["lstm"]["intervalle"] is not None  # le LSTM a toujours un intervalle
+        assert corps["modeles"]["lstm"]["intervalle"]["nature"] == "calibre"  # calibre depuis le fichier hors pli
     assert vus >= 1
 
 

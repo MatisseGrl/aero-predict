@@ -23,3 +23,9 @@ from src import journal  # noqa: E402  (apres l'ajout de la racine du depot au c
 def journal_dans_un_dossier_temporaire(tmp_path, monkeypatch):
     """Redirige le journal vers un dossier temporaire propre a chaque test : rien n'est ecrit dans sorties/journal/."""
     monkeypatch.setenv(journal.VARIABLE_ENV_DOSSIER, str(tmp_path / "journal"))
+
+
+@pytest.fixture(autouse=True)
+def base_dans_un_dossier_temporaire(tmp_path, monkeypatch):
+    """Redirige la base SQLite vers un fichier temporaire propre a chaque test : rien n'est ecrit dans sorties/base/."""
+    monkeypatch.setenv("AERO_PREDICT_BASE", str(tmp_path / "base" / "aero_predict.sqlite3"))

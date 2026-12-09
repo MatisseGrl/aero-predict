@@ -36,11 +36,20 @@ COPY --chown=aero:aero . .
 RUN mkdir -p sorties/journal && chown -R aero:aero sorties
 USER aero
 
+# Port d'ecoute : PORT s'il est defini par l'hebergeur (Azure Container Apps, Cloud Run...), sinon 7860
+ENV PORT=7860
+# Toute image deployee est en environnement « production » : la supervision (journal, alertes) reste FERMEE tant qu'une
+# cle d'au moins 16 caracteres n'est pas donnee (AERO_PREDICT_CLE_SUPERVISION). Un uvicorn lance a la main hors de
+# l'image reste en « local » (ouvert). Pour la demonstration locale de l'image : docker run -e AERO_PREDICT_ENVIRONNEMENT=local ...
+ENV AERO_PREDICT_ENVIRONNEMENT=production
 EXPOSE 7860
 
-# Sonde : GET /sante doit repondre 200 (python est la, curl n'est pas dans l'image slim). Le premier appel de
-# prediction charge les modeles ; /sante, lui, n'en charge aucun et repond tout de suite.
+# Sonde : GET /sante doit repondre 200 (python est la, curl n'est pas dans l'image slim), sur le meme port que le
+# serveur. Le premier appel de prediction charge les modeles ; /sante, lui, n'en charge aucun et repond tout de suite.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/sante', timeout=4)" || exit 1
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + (os.environ.get('PORT') or '7860') + '/sante', timeout=4)" || exit 1
 
-CMD ["uvicorn", "api.principal:app", "--host", "0.0.0.0", "--port", "7860"]
+# Forme « shell » (sh -c) pour que ${PORT} soit lu au demarrage ; « exec » garde uvicorn comme processus principal
+# (il recoit SIGTERM). --proxy-headers : derriere le proxy de l'hebergeur, l'adresse du client vient de X-Forwarded-For,
+# mais seulement pour les adresses de FORWARDED_ALLOW_IPS (127.0.0.1 par defaut : rien ne change hors deploiement).
+CMD exec uvicorn api.principal:app --host 0.0.0.0 --port ${PORT:-7860} --proxy-headers

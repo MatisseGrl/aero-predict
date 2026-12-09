@@ -22,7 +22,8 @@ Tests de ce fichier :
   predit par le code d'inference du produit ; FD004 en echec attendu : rappel 48/53 = 0,906 < 0,95, moteurs manques
   ecrits en dur)
 - VAL-A03 « Si je decide sur la borne basse de la fourchette, est-ce que je laisse passer un moteur dangereux ? »
-  (arbres a intervalle calibre ; cas LSTM a part, en xfail sur FD003 et FD004)
+  (arbres a intervalle calibre ; cas LSTM a part, a intervalle calibre depuis la PR 24 : plus aucune exception,
+  les 2 anciens echecs attendus FD003 moteur 3 et FD004 moteur 77 ont disparu)
 - VAL-A04 « Pourquoi le modele pense-t-il que ce moteur s'use ? L'explication est-elle credible ? » (echec attendu a etat ecrit en dur : le 2e
   element le plus influent est le numero de cycle, pas un capteur)
 - VAL-A09 complement de VAL-A04, critere ecrit APRES sa mesure : les 3 CAPTEURS les plus influents suivent l'usure
@@ -33,6 +34,7 @@ Tests de ce fichier :
 """
 
 import json
+import math
 import os
 import re
 
@@ -422,10 +424,9 @@ def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_danger
     celles que RENVOIE LE PRODUIT (`predire_au_cycle`, dernier cycle observe de chaque moteur de test), pas celles
     d'un CSV archive.
 
-    Le LSTM est EXCLU de ce critere principal : son enveloppe (min / max des 5 reseaux) n'est pas un intervalle
-    calibre, elle ne promet aucune couverture ; on ne peut donc pas lui imposer la meme garantie qu'aux arbres. Il est
-    pourtant juge ci-dessous, a part (test_val_a03_borne_basse_du_lstm_...), avec le meme critere, pour que sa limite
-    soit visible plutot que cachee.
+    Le LSTM n'entre pas dans ce test : il est juge a part (test_val_a03_borne_basse_du_lstm_...), avec le meme
+    critere. Depuis la PR 24 son intervalle est lui aussi calibre (90 % vises sur les predictions hors pli) ; il
+    n'est plus l'enveloppe min / max des 5 reseaux, qui ne promettait aucune couverture.
 
     Exigences : IH-06, CO-28.
     Critere : 0 moteur a vraie RUL <= 30 avec une borne basse > 30, sur les 12 couples (modele, sous-jeu).
@@ -466,53 +467,46 @@ def test_val_a03_decider_sur_la_borne_basse_ne_laisse_passer_aucun_moteur_danger
     )
 
 
-# limites reelles du LSTM, mesurees avec le produit (enveloppe min / max des 5 reseaux au dernier cycle) : un moteur a
-# vraie RUL <= 30 dont la borne basse depasse 30. L'etat connu est ECRIT EN DUR (sous-jeu -> moteurs laisses passer,
-# raison) ; pas de marque xfail en decorateur, qui accepterait n'importe quelle AssertionError.
-LIMITES_LSTM_BORNE_BASSE = {
-    "FD003": ([3], "FD003 : 1 moteur dangereux sur 20 laisse passer par la borne basse du LSTM (moteur 3 : vraie RUL 27, prediction 32,3, borne basse 30,9)."),
-    "FD004": ([77], "FD004 : 1 moteur dangereux sur 53 laisse passer par la borne basse du LSTM (moteur 77 : vraie RUL 25, prediction 38,5, borne basse 33,9)."),
-}
-
-
 @pytest.mark.parametrize("sous_jeu", LISTE_SOUS_JEUX)
 def test_val_a03_borne_basse_du_lstm_ne_laisse_passer_aucun_moteur_dangereux(inference_sous_jeu, sous_jeu):
     """
     VAL-A03 (cas « lstm ») « Si je decide sur la borne basse de la fourchette du LSTM, est-ce que je laisse passer un
-    moteur dangereux ? » : meme critere que pour les arbres, applique au modele retenu. Son enveloppe (min / max des 5
-    reseaux) n'est pas calibree : ce cas n'entre donc pas dans le critere principal de VAL-A03, il mesure ce que vaut
-    la fourchette du LSTM si un utilisateur la lit comme celle des arbres.
+    moteur dangereux ? » : meme critere que pour les arbres, applique au modele retenu. Depuis la PR 24, l'intervalle
+    du LSTM est calibre (90 % vises sur les predictions hors pli ; couverture mesuree sur le test de 77 / 68 / 72 /
+    67 % pour FD001 a FD004, docs/resultats/intervalles/README.md) : il a remplace l'enveloppe min / max des 5
+    reseaux. Les 2 cas en echec attendu de l'ancienne enveloppe (FD003 moteur 3, FD004 moteur 77) ont disparu : plus
+    aucune exception n'est toleree.
 
     Exigences : IH-06, CO-28.
-    Critere : 0 moteur a vraie RUL <= 30 avec une borne basse du LSTM > 30, par sous-jeu (bornes rendues par le
-    produit, `predire_au_cycle`).
+    Critere : 0 moteur a vraie RUL <= 30 avec une borne basse du LSTM > 30, sur les 4 sous-jeux, sans exception
+    (bornes rendues par le produit, `predire_au_cycle`). Invariants gardes : l'intervalle est rendu, ses valeurs sont
+    finies, et le sous-jeu contient au moins un moteur dangereux.
+
+    Cout mesure, a titre d'information et non comme critere. Le 2026-12-09, decider sur la borne basse donne 38 fausses
+    alertes sur 548 moteurs sains (vraie RUL > 30) : FD001 1/75, FD002 15/198, FD003 3/80, FD004 19/195. C'etait 14
+    avec l'ancienne enveloppe, et c'est 8 en decidant sur la RUL predite seule. Choisir entre la borne basse et la RUL
+    predite est une decision d'equipe, non tranchee.
     """
     inference = inference_sous_jeu(sous_jeu)
     exiger_modeles(inference, ["lstm"])
     flotte = predire_flotte(inference, sous_jeu, ["lstm"])
 
+    # moteurs dangereux laisses passer par la borne basse : la liste doit rester vide
     dangereux_manques = []
-    moteurs_manques = []  # numeros des moteurs laisses passer, compares a l'etat connu
     nb_dangereux = 0
     for position in range(len(flotte["moteurs"])):
         vraie = flotte["vraies"][position]
         borne_basse = flotte["bornes_basses"]["lstm"][position]
+        # l'intervalle doit etre rendu par le produit, et ses valeurs doivent etre finies
         assert borne_basse == borne_basse, f"{sous_jeu} lstm : le produit ne rend pas d'intervalle"
+        assert math.isfinite(borne_basse), f"{sous_jeu} lstm : borne basse non finie"
         if vraie <= SEUIL_ALERTE:
             nb_dangereux = nb_dangereux + 1
             if borne_basse > SEUIL_ALERTE:
-                moteurs_manques.append(int(flotte["moteurs"][position]))
                 dangereux_manques.append(f"moteur {flotte['moteurs'][position]} (vraie {vraie:g}, "
                                          f"borne basse {borne_basse:.1f})")
+    # sans moteur dangereux, le critere ne prouverait rien
     assert nb_dangereux > 0, f"{sous_jeu} : aucun moteur de test a vraie RUL <= 30"
-    if sous_jeu in LIMITES_LSTM_BORNE_BASSE:
-        # limite connue : l'etat mesure doit etre exactement l'etat connu (aggravation ou amelioration = rouge)
-        attendus, raison = LIMITES_LSTM_BORNE_BASSE[sous_jeu]
-        assert sorted(moteurs_manques) == attendus, (
-            f"{sous_jeu} : moteurs laisses passer {sorted(moteurs_manques)} au lieu de {attendus} : "
-            f"l'etat connu a change ({dangereux_manques}), mettre a jour la limite"
-        )
-        pytest.xfail(raison)
     assert len(dangereux_manques) == 0, (
         f"{sous_jeu} : {len(dangereux_manques)} moteur dangereux sur {nb_dangereux} laisse passer par le LSTM : "
         f"{dangereux_manques}"

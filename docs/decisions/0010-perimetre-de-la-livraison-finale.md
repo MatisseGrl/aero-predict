@@ -1,6 +1,6 @@
 # ADR-0010 : Périmètre de la livraison finale face aux services promis à la soutenance 1
 
-**Statut** : Proposée
+**Statut** : Acceptée le 2026-12-09 par l'équipe (décision transmise par Benjamin ; le Transformer, CO-19, n'est pas prévu pour le moment). Proposée le 2026-12-08.
 **Date** : 2026-12-08
 **Décideurs** : proposé par Benjamin (avec Claude Code), à valider par l'équipe
 

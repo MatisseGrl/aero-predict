@@ -91,3 +91,27 @@ Rappel de l'alerte par le produit : FD001 25/25, FD002 61/61, FD003 19/20, FD004
 Commit `80cda8d` (correctifs de relecture : échecs attendus exacts, badges écrits en dur, référence « sans origine » indépendante ; VAL-A05 sans compréhension de liste, règle 3 d'`AGENTS.md`) : `pytest tests` 640 tests, 636 réussis, 4 échecs attendus, 0 échec, 0 sauté, 408 s ; `pytest tests/ivvq` seul 100 réussis, 4 échecs attendus, 151 s ; copie du dépôt sans artefacts : 470 réussis, 120 sautés, 3 échecs attendus, 0 échec, 127 s. Matrice de conformité régénérée sur ce commit : 57 satisfaites, 16 partiellement, 6 non satisfaites, 1 non testée (inchangé), 28 lignes citant des tests IVVQ.
 
 Non fait : aucun lancement sous Windows de la version modifiée ; aucune relecture par un membre de l'équipe.
+
+### Campagne macOS 3 : après fusion de la branche de la finale
+
+Ajoutée le 2026-12-09. La branche de la finale (tête `3699aff`, avec les PR 19, 21 à 25 et 27) est fusionnée dans celle de la PR 20 (commit `c06c945`). Lancée par un agent (Claude Code), sans testeur humain.
+
+Avant correction, 3 échecs, avec et sans artefacts :
+
+| Test | Cause | Nature |
+|---|---|---|
+| INT-A04 | La PR 25 lance l'API en forme shell (`CMD exec uvicorn ... --port ${PORT:-7860}`, `ENV PORT=7860`) ; le test ne lisait que la forme exec `CMD [...]` | test périmé ; l'assemblage reste cohérent (vérifié par une copie du test qui lit la forme shell) |
+| VAL-A03 du LSTM, FD003 | La PR 24 calibre l'intervalle du LSTM : le moteur 3 (vraie RUL 27) n'est plus laissé passer (borne basse 30,91 devenue 23,19) | amélioration signalée par l'échec attendu à état exact |
+| VAL-A03 du LSTM, FD004 | Même cause : le moteur 77 (vraie RUL 25) n'est plus laissé passer (borne basse 33,86 devenue 25,66) | amélioration signalée par l'échec attendu à état exact |
+
+Correction, commit `a5b16ef` (décision de l'équipe du 2026-12-09) : INT-A04 lit les deux formes de `CMD` et ajoute trois contrôles de port ; VAL-A03 du LSTM exige 0 moteur dangereux manqué sur les 4 sous-jeux, sans exception tolérée. Coût de la borne basse publié dans [3_validation.md](3_validation.md) : 38 fausses alertes sur 548 moteurs sains, contre 14 avant la PR 24 et 8 sur la RUL prédite seule.
+
+| Lancement (commit `a5b16ef`) | Résultat |
+|---|---|
+| `pytest tests` avec artefacts | 828 tests : 826 réussis, 2 échecs attendus (VAL-A02 FD004, VAL-A04), 0 échec, 0 sauté, 411 s |
+| dont `tests/ivvq` | 102 réussis, 2 échecs attendus |
+| copie du dépôt sans artefacts | 649 réussis, 131 sautés, 1 échec attendu, 0 échec, 132 s |
+
+Matrice de conformité régénérée sur `a5b16ef` : 57 satisfaites, 16 partiellement, 6 non satisfaites, 1 non testée (inchangé), 828 tests dont 2 échecs attendus.
+
+Non fait : aucun lancement sous Windows ; aucune relecture par un membre de l'équipe.
