@@ -596,9 +596,16 @@ def main(argv=None):
             else:
                 afficher_ligne(f"      {'':<18}cohérence : {coherence['verdict']}")
             coherences.append(coherence["verdict"])
-        charge = os.getloadavg()
-        afficher_ligne(f"      charge de la machine (os.getloadavg, 1 / 5 / 15 min) : {charge[0]:.2f} / {charge[1]:.2f} / {charge[2]:.2f} "
-                       f"pour {os.cpu_count()} coeurs logiques")
+        # os.getloadavg n'existe que sous Unix : sous Windows, l'appel faisait planter le rejeu a cet endroit
+        # (anomalie ANO-10 de docs/recette/ivvq/anomalies.md). La charge n'est qu'une information :
+        # sous Windows, on le dit au lieu de s'arreter, et le reste du rejeu est inchange.
+        if hasattr(os, "getloadavg"):
+            charge = os.getloadavg()
+            afficher_ligne(f"      charge de la machine (os.getloadavg, 1 / 5 / 15 min) : {charge[0]:.2f} / {charge[1]:.2f} / {charge[2]:.2f} "
+                           f"pour {os.cpu_count()} coeurs logiques")
+        else:
+            afficher_ligne(f"      charge de la machine : non disponible sur ce système (os.getloadavg absent, Windows) "
+                           f"; {os.cpu_count()} coeurs logiques")
         if VERDICT_HORS_PLAGE in coherences:
             afficher_ligne(f"      COHÉRENCE DIRECT / ARCHIVE : {VERDICT_HORS_PLAGE} (n'est pas un écart à l'objectif de {objectif:.0f} ms)")
         elif VERDICT_COHERENT in coherences:

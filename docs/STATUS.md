@@ -23,7 +23,38 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 - **Pourquoi** : règle 11 d'`AGENTS.md` ; limite écrite à la Phase 4 (« courbe d'apprentissage et classification non démontrées pour les réseaux »).
 - **Impact** : décision d'équipe à prendre sur l'adoption des seuils choisis en validation (le produit garde 30 cycles).
 
-### 2026-12-09 — Phase 5 : première version du document (Matisse)
+### 2026-12-09 — Documentation IVVQ rangée par lettre (Matisse)
+
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : documentation IVVQ réorganisée dans [`docs/recette/ivvq/`](recette/ivvq/README.md) : un index, un fichier par lettre (`1_integration.md`, `2_verification.md`, `3_validation.md`, `4_qualification.md` : tests automatiques et fiches de test, avec leur état), `anomalies.md` (10 anomalies et leur statut), `audit_tests.md` (les 27 fichiers de `tests/` par lettre) et `campagnes.md` (l'historique daté des lancements). `docs/recette/fiches_ivvq_2026-12-09.md`, cité par l'entrée précédente, est retiré : son contenu est réparti dans ces fichiers, et les verdicts de sa première campagne sont recopiés dans `campagnes.md`. `tests/ivvq/README.md` ne garde que le mode d'emploi du code. Les fiches tiennent compte de ce qui a changé depuis la première campagne : VER-09, VER-10, QUA-03 et QUA-07 passent à OK ; VER-02 reste KO, à rejouer dans le navigateur. Total des fiches : 13 OK, 4 partielles, 2 KO, 10 non faites.
+- **Pourquoi** : un seul gros document mélangeait les quatre lettres, les anomalies et l'historique ; demande de Matisse.
+- **Impact** : aucun changement de code ni de test, hors chemins dans les commentaires.
+
+### 2026-12-09 — Suite de tests IVVQ et campagne Windows
+
+- **Qui** : Matisse (avec Claude Code ; tests écrits par quatre sessions d'agent en parallèle, relus et lancés par une cinquième)
+- **Date** : 2026-12-09
+- **Quoi** : suite de tests IVVQ (Intégration, Vérification, Validation, Qualification) et première campagne de tests sous Windows.
+  - [`tests/ivvq/`](../tests/ivvq/README.md) : 28 tests automatiques (89 cas), un fichier par lettre, et l'audit des 27 fichiers de `tests/` lettre par lettre. Avant cette suite, la Validation n'avait aucun test. Sur le poste Windows de l'équipe : 83 réussis, 6 échecs attendus (`xfail` strict, chiffre dans la raison), 0 échec. Échecs attendus : rappel des alertes du modèle retenu sur FD004 de 48/53 = 0,906, sous le 0,95 du protocole ; numéro de cycle 2e élément le plus influent de XGBoost sur FD001 ; 4 modèles XGBoost « sans origine » illisibles sous Windows (ANO-02).
+  - Constats de validation : avec les modèles à intervalle calibré, décider sur la borne basse signale 159 moteurs proches de la panne sur 159 (4 sous-jeux). Test « MCAS » : moteur 34 de FD001, 1 puis 3 capteurs les plus influents figés 30 vols avant la fin, LSTM 6,0 → 8,0 → 12,1 cycles, toujours en alerte.
+  - [`docs/recette/fiches_ivvq_2026-12-09.md`](recette/fiches_ivvq_2026-12-09.md) : 30 fiches classées par lettre, 10 anomalies. Les fiches manuelles (utilisateur qui n'a pas codé, installation par un tiers, répétition, procès-verbal) ne sont pas faites.
+  - Code : `scripts/mesurer_performances.py` n'importe plus `resource` sans condition (ANO-01 : la suite de tests ne se collectait pas sous Windows) ; `scripts/rejouer_pour_le_jury.py` ne s'arrête plus sous Windows sur `os.getloadavg` (ANO-10, défaut caché par ANO-01). Rejeu réel sous Windows : code 0, LSTM 11,16 / 227,2, identique au rapport, 61 s.
+  - Poste de l'équipe : `.venv` réinstallé depuis `requirements-lock.txt` (7 écarts avant, dont `torch` 2.14.0 au lieu de 2.15.0 et `streamlit` 1.64.0 au lieu de 1.66.1) ; `scripts/preparer_demo.py` relancé avant la réinstallation. Suite complète ensuite : 507 réussis, 19 échoués (17 dus aux anomalies Windows connues ANO-02 à ANO-07, 2 à ANO-10, corrigée depuis), 4 sautés. Latence au repos sous 200 ms au 95e centile pour les 6 modèles (LSTM 169 ms, Random Forest 193 ms).
+- **Pourquoi** : le dossier de recette (documents 205, 310, 312, 314) doit couvrir les quatre lettres de l'IVVQ ; aucun essai sous Windows n'avait été fait (205).
+- **Impact** : restent ouverts ANO-02 (format de sauvegarde de XGBoost, module de Benjamin), ANO-03 à ANO-05, ANO-07 et ANO-09 ; les fiches manuelles ; l'intégration continue ne tourne pas sous Windows. Aucun membre n'a relu la suite IVVQ.
+
+### 2026-12-09 — Signaler le document de Phase 5 (README, AGENTS)
+
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : la [PR 16](https://github.com/MatisseGrl/aero-predict/pull/16) (`docs/05_explicabilite_dashboard.md`) est fusionnée par Matisse dans la branche de la PR 15 (commit `d122972`). Mises à jour qui en découlent :
+  - `README.md` : ligne Phase 5 du tableau « Project status » et liste « Documentation » pointent vers le document, marqué « in progress ».
+  - `AGENTS.md` : état de la Phase 5 (section « État actuel du projet ») et règle 4, à laquelle s'ajoute l'exception décidée le 2026-12-09, limitée à ce document. La règle elle-même n'est pas modifiée.
+- **Pourquoi** : que les documents d'entrée (README, AGENTS) disent qu'un document de Phase 5 existe et qu'il décrit une phase non terminée.
+- **Impact** : aucun changement de code. La Phase 5 reste non validée ; les 7 manques de la section 4 du document restent ouverts.
+
+### 2026-12-09 — Document de la Phase 5, rédigé avant la fin de la phase
 
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-12-09

@@ -71,7 +71,6 @@ import importlib.metadata
 import json
 import os
 import platform
-import resource
 import shutil
 import subprocess
 import sys
@@ -79,6 +78,15 @@ import tempfile
 import time
 
 import numpy as np
+
+# le module resource n'existe que sous Unix (macOS, Linux) : sous Windows, l'importer sans condition empechait
+# meme de COLLECTER la suite de tests (tests/test_mesures.py importe ce script ; anomalie ANO-01 de
+# docs/recette/ivvq/anomalies.md). On l'importe donc seulement s'il existe ; sinon la memoire maximale
+# n'est pas mesuree (NaN), et le reste du script garde le meme comportement sous Unix.
+try:
+    import resource  # Unix seulement
+except ImportError:  # Windows
+    resource = None
 
 # racine du depot = dossier parent de scripts/ ; elle est ajoutee au chemin d'import pour "import src..."
 DOSSIER_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -352,7 +360,10 @@ def memoire_max_mo():
     -------
     float
         Mo (1 Mo = 1 048 576 octets). Sous macOS getrusage donne des octets, sous Linux des kilo-octets.
+        NaN sous Windows, ou le module resource n'existe pas (mesure non faite, jamais inventee).
     """
+    if resource is None:  # Windows : pas de getrusage, on ne mesure pas
+        return float("nan")
     valeur = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     octets = float(valeur)
     if sys.platform != "darwin":
