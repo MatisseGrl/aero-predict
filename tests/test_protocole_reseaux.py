@@ -324,3 +324,42 @@ def test_csv_compresse_identique_d_une_ecriture_a_l_autre(tmp_path):
     with gzip.open(premier, "rt", encoding="utf-8", newline="") as fichier:
         relues = list(csv.DictReader(fichier))
     assert relues[1]["a"] == "2.25" and relues[1]["b"] == "y"
+
+
+def test_les_sorties_du_script_ne_rendent_pas_l_arbre_non_propre():
+    """Les dossiers de sortie du script sont ignores ; tout autre fichier modifie reste signale."""
+    lignes = ["?? docs/resultats/protocole_reseaux/", "?? docs/figures/protocole_reseaux/", " M src/deep_learning.py"]
+    prefixes = ["docs/resultats/protocole_reseaux/", "docs/figures/protocole_reseaux/"]
+    gardees, ignorees = cp.filtrer_sorties_du_script(lignes, prefixes)
+    assert gardees == [" M src/deep_learning.py"]  # du code modifie : toujours signale
+    assert len(ignorees) == 2
+    gardees, ignorees = cp.filtrer_sorties_du_script(['?? "docs/resultats/protocole_reseaux/a b.csv"'], prefixes)
+    assert gardees == [] and len(ignorees) == 1  # chemin entre guillemets (espace) : reconnu aussi
+
+
+@pytest.mark.parametrize("sous_jeu", ["FD001", "FD002", "FD003", "FD004"])
+def test_archive_versionnee_courbe_d_apprentissage(sous_jeu):
+    """EX-13 : l'archive versionnee a une courbe d'apprentissage du LSTM retenu par sous-jeu (decoupage neuf), avec sa figure."""
+    dossier = os.path.join(cp.DOSSIER_SORTIE_DEFAUT, sous_jeu + "_plis2000")
+    resume = os.path.join(dossier, "courbe_apprentissage_resume_" + sous_jeu + ".csv")
+    if not os.path.exists(resume):
+        pytest.skip("archive absente ; la fabriquer avec : python scripts/completer_protocole_reseaux.py --sous-jeu " + sous_jeu)
+    with open(resume, encoding="utf-8", newline="") as fichier:
+        lignes = list(csv.DictReader(fichier))
+    # cinq tailles d'entrainement, de 1/8 a tous les moteurs, chacune mesuree sur les 5 plis
+    fractions = []
+    for ligne in lignes:
+        fractions.append(float(ligne["fraction"]))
+        assert int(ligne["nb_mesures"]) == 5
+        # erreur d'entrainement ET erreur de validation, toutes deux finies et positives
+        assert 0.0 < float(ligne["rmse_train_moyen"]) < 100.0
+        assert 0.0 < float(ligne["rmse_validation_moyen"]) < 100.0
+    assert fractions == [0.125, 0.25, 0.5, 0.75, 1.0]
+    # le nombre de moteurs d'entrainement croit avec la fraction
+    moteurs = []
+    for ligne in lignes:
+        moteurs.append(float(ligne["nb_moteurs_entrainement_moyen"]))
+    for indice in range(1, len(moteurs)):
+        assert moteurs[indice] > moteurs[indice - 1]
+    figure = os.path.join(cp.DOSSIER_FIGURES_DEFAUT, sous_jeu + "_plis2000", "courbe_apprentissage_" + sous_jeu + ".png")
+    assert os.path.getsize(figure) > 5000

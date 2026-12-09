@@ -160,6 +160,40 @@ def lire_git(arguments):
     return sortie.stdout.rstrip()
 
 
+def filtrer_sorties_du_script(lignes_porcelain, prefixes_ignores):
+    """
+    Retire des lignes de `git status --porcelain` celles qui designent les dossiers de sortie de ce script.
+
+    Quand plusieurs calculs s'enchainent (FD001 puis FD002...), les sorties du premier, pas encore
+    commitees, ne sont pas des modifications du code : les compter ferait dire « arbre non propre » a tort.
+
+    Parameters
+    ----------
+    lignes_porcelain : list de str
+        Les lignes de `git status --porcelain` (deux caracteres d'etat, une espace, le chemin).
+    prefixes_ignores : list de str
+        Chemins relatifs a la racine du depot, termines par « / » (dossiers de sortie de ce script).
+
+    Returns
+    -------
+    tuple (list de str, list de str)
+        Les lignes gardees, puis les lignes ignorees.
+    """
+    gardees = []
+    ignorees = []
+    for ligne in lignes_porcelain:
+        chemin = ligne[3:].strip().strip('"')  # le chemin apres l'etat ; git le met entre guillemets s'il a des espaces
+        est_une_sortie = False
+        for prefixe in prefixes_ignores:
+            if chemin.startswith(prefixe):
+                est_une_sortie = True
+        if est_une_sortie:
+            ignorees.append(ligne)
+        else:
+            gardees.append(ligne)
+    return gardees, ignorees
+
+
 def lister_arbre_non_propre():
     """
     Les lignes de `git status --porcelain` (fichiers modifies ou non suivis) ; liste vide si l'arbre est propre.
@@ -1848,13 +1882,22 @@ def lancer(arguments):
     # etat de git lu AVANT toute ecriture : sinon les sorties de ce script passent pour des modifications du code
     commit = lire_git(["rev-parse", "--short", "HEAD"])
     arbre = lister_arbre_non_propre()
+    sorties_ignorees = []
+    if arbre is not None:
+        # les dossiers de sortie de ce script (calculs precedents de la meme serie) ne sont pas du code
+        prefixes = []
+        for dossier in [DOSSIER_SORTIE_DEFAUT, DOSSIER_FIGURES_DEFAUT]:
+            prefixes.append(os.path.relpath(dossier, RACINE_DEPOT).replace(os.sep, "/") + "/")
+        arbre, sorties_ignorees = filtrer_sorties_du_script(arbre, prefixes)
     date = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     if arbre is None:
         etat_arbre = "inconnu (git indisponible)"
     elif len(arbre) == 0:
         etat_arbre = "propre"
+        if len(sorties_ignorees) > 0:
+            etat_arbre = etat_arbre + " (hors sorties non commitées de ce script : " + ", ".join(sorties_ignorees) + ")"
     else:
-        etat_arbre = f"NON propre ({len(arbre)} fichier(s) modifié(s) ou non suivi(s))"
+        etat_arbre = f"NON propre ({len(arbre)} fichier(s) modifié(s) ou non suivi(s) : " + ", ".join(arbre) + ")"
 
     verifier_essai_rapide_absent()
 
