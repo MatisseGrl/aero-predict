@@ -14,11 +14,15 @@ qui lit son propre fichier ; la liste des moteurs (--tous) vient de GET /moteurs
 
 Enregistrement. Chaque appel ajoute UNE ligne à un fichier JSON Lines (une ligne = un objet JSON) : horodatage, étape
 (« prédiction » ou « lecture » des mesures), sous-jeu, moteur, cycle, mode, nombre de lignes envoyées, statut HTTP réel, temps
-de réponse (ms), cycle_final et nb_cycles_recus renvoyés par l'API, et par modèle : rul, alerte, intervalle ; fiabilité
-(mode sans origine). Un fichier existant n'est jamais écrasé (option --ajouter pour y ajouter des lignes). Il n'y a PAS
-de base de données : l'exigence EX-21 (base conçue en entité-relation avant le SQL) n'est pas faite, et la règle 7 d'AGENTS.md
-demande d'expliquer et de valider le modèle entité-relation avec l'équipe avant de coder. Le fichier JSON Lines en tient
-lieu, sans que la base existe.
+de réponse (ms), cycle_final et nb_cycles_recus renvoyés par l'API, id_moteur (identifiant en base), et par modèle : rul,
+alerte, intervalle ; fiabilité (mode sans origine). Un fichier existant n'est jamais écrasé (option --ajouter pour y ajouter
+des lignes). Ce fichier est la trace côté CLIENT.
+
+Base de données (EX-21). Chaque envoi porte le champ « suivi » {origine : « flux_simule », référence : « <SOUS_JEU>-<numéro> »} :
+l'API enregistre alors le moteur, ses lectures, ses prédictions et ses alertes dans sa base SQLite (src/base_donnees.py ;
+rejouer le même moteur n'ajoute aucune ligne). À la fin, le script affiche l'identifiant en base de chaque moteur rejoué
+(GET /historique/<id_moteur>). Sans --url, le service lancé en local écrit dans la base par défaut (sorties/base/aero_predict.sqlite3,
+ou le fichier de la variable AERO_PREDICT_BASE) ; la remise à zéro est scripts/reinitialiser_base.py.
 
 Usage :
     python scripts/simuler_flux.py --moteurs 1 2 --intervalle 0.2            # lance l'API en local, rejoue, l'arrête
@@ -46,6 +50,8 @@ DOSSIER_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(DOSSIER_SCRIPTS)
 if DOSSIER_SCRIPTS not in sys.path:
     sys.path.insert(0, DOSSIER_SCRIPTS)  # pour "import verifier_api", quel que soit le dossier de lancement
+if RACINE not in sys.path:
+    sys.path.insert(0, RACINE)  # pour "import src.base_donnees" (import paresseux : voir main)
 
 import verifier_api as va  # noqa: E402  (après l'ajout du dossier des scripts au chemin d'import)
 
@@ -62,6 +68,7 @@ ATTENTE_429_DEFAUT_S = 5.0  # attente si la réponse 429 n'annonce pas de délai
 ESSAIS_429_MAX = 3  # nombre maximal d'attentes (donc de nouveaux essais) après un 429, pour un même appel
 dormir = time.sleep  # remplaçable par les tests : ils n'attendent pas vraiment
 ETAPE_PREDICTION = "prédiction"
+ORIGINE_SUIVI = "flux_simule"  # origine du moteur dans la base (champ « suivi » envoyé à l'API)
 ETAPE_LECTURE = "lecture des mesures"
 
 
@@ -484,7 +491,7 @@ def construire_enregistrement(arguments, numero, cycle, nb_lignes, code, duree_m
     -------
     dict
         L'enregistrement : horodatage, etape, sous_jeu, moteur, cycle, mode, nb_lignes, statut_http, temps_reponse_ms,
-        cycle_final et nb_cycles_recus (renvoyés par l'API), modeles (rul, alerte, intervalle), fiabilite, erreur.
+        cycle_final, nb_cycles_recus et id_moteur (renvoyés par l'API), modeles (rul, alerte, intervalle), fiabilite, erreur.
     """
     enregistrement = {}
     enregistrement["horodatage"] = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -503,6 +510,7 @@ def construire_enregistrement(arguments, numero, cycle, nb_lignes, code, duree_m
     fiabilite = None
     cycle_final = None
     nb_cycles_recus = None
+    id_moteur = None
     if reponse is not None:
         for cle in reponse.get("modeles", {}):
             un = reponse["modeles"][cle]
@@ -510,6 +518,8 @@ def construire_enregistrement(arguments, numero, cycle, nb_lignes, code, duree_m
         fiabilite = reponse.get("fiabilite")
         cycle_final = reponse.get("cycle_final")  # preuve côté serveur : ce que l'API dit avoir reçu
         nb_cycles_recus = reponse.get("nb_cycles_recus")
+        id_moteur = reponse.get("id_moteur")  # identifiant du moteur dans la base de l'API (absent si rien n'a été enregistré)
+    enregistrement["id_moteur"] = id_moteur
     enregistrement["cycle_final"] = cycle_final
     enregistrement["nb_cycles_recus"] = nb_cycles_recus
     enregistrement["modeles"] = modeles
@@ -663,7 +673,8 @@ def rejouer_moteur(appel, base, arguments, numero, fichier, enregistrements, ent
         position = positions[indice]
         envoyees = lignes[:position]
         cycle = int(envoyees[-1][INDEX_COLONNE_CYCLE])
-        corps = {"sous_jeu": arguments.sous_jeu, "origine_connue": arguments.mode == "origine_connue", "mesures": envoyees}
+        corps = {"sous_jeu": arguments.sous_jeu, "origine_connue": arguments.mode == "origine_connue", "mesures": envoyees,
+                 "suivi": {"origine": ORIGINE_SUIVI, "reference": arguments.sous_jeu + "-" + str(numero)}}
         if arguments.seuil is not None:
             corps["seuil_alerte"] = arguments.seuil
 
@@ -776,6 +787,40 @@ def afficher_resume(resume):
                  + " ms sur " + str(resume["nb_premiers_appels"]) + " appel(s).")
 
 
+def identifiants_en_base(enregistrements):
+    """
+    Relève, pour chaque moteur rejoué, l'identifiant que l'API a donné en base (dernier identifiant reçu).
+
+    Parameters
+    ----------
+    enregistrements : list
+        Les enregistrements de `construire_enregistrement`.
+
+    Returns
+    -------
+    dict
+        numéro de moteur -> id_moteur (None si aucune réponse n'en contenait : moteur non enregistré).
+    """
+    identifiants = {}
+    for enregistrement in enregistrements:
+        numero = enregistrement["moteur"]
+        if numero not in identifiants:
+            identifiants[numero] = None
+        if enregistrement.get("id_moteur") is not None:
+            identifiants[numero] = enregistrement["id_moteur"]
+    return identifiants
+
+
+def afficher_identifiants(identifiants, sous_jeu):
+    """Affiche l'identifiant en base de chaque moteur rejoué (ou dit qu'il n'a pas été enregistré)."""
+    for numero in identifiants:
+        if identifiants[numero] is None:
+            afficher("Moteur " + sous_jeu + "-" + str(numero) + " : non enregistré en base (aucune réponse avec id_moteur).")
+        else:
+            afficher("Moteur " + sous_jeu + "-" + str(numero) + " : id_moteur " + str(identifiants[numero])
+                     + " en base (GET /historique/" + str(identifiants[numero]) + ").")
+
+
 def executer(arguments, base, appel, chemin_sortie):
     """
     Rejoue les moteurs demandés sur le service `base`, écrit le fichier JSON Lines et affiche le résumé.
@@ -832,6 +877,7 @@ def executer(arguments, base, appel, chemin_sortie):
 
     resume = resumer(enregistrements)
     afficher_resume(resume)
+    afficher_identifiants(identifiants_en_base(enregistrements), arguments.sous_jeu)
     if interrompu:
         return CODE_INTERRUPTION
     if resume["nb_erreurs_predictions"] > 0 or resume["nb_lectures_en_echec"] > 0 or resume["nb_predictions"] == 0:
@@ -875,7 +921,10 @@ def main(argv=None, appel=None):
         else:
             port = va.port_libre()
             dossier = tempfile.TemporaryDirectory()
-            processus = va.lancer_serveur_local(port, dossier.name, niveau_journal="warning")
+            from src import base_donnees as bd  # import paresseux : il tire sklearn, xgboost et lightgbm (inutiles sans serveur local)
+            # le service local écrit dans la base par défaut (celle de AERO_PREDICT_BASE si elle est définie), pas dans une base jetable
+            processus = va.lancer_serveur_local(port, dossier.name, niveau_journal="warning",
+                                                environnement_supplementaire={"AERO_PREDICT_BASE": bd.chemin_base()})
             base = "http://127.0.0.1:" + str(port)
             va.attendre_sante(base, processus)
         return executer(arguments, base, appel, chemin_sortie)
