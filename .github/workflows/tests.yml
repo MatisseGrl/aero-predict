@@ -93,3 +93,22 @@ jobs:
       - name: Journal du conteneur (si echec)
         if: failure()
         run: docker logs api
+      # Second conteneur, configure comme en production (port 7861) : lecture ouverte, supervision protegee par une cle,
+      # CORS limite a une origine, limitation de debit. La cle ci-dessous est une valeur de TEST, NON SECRETE, ecrite en
+      # clair a dessein : elle ne protege rien (le conteneur est detruit a la fin du job). Ne jamais y mettre un vrai secret.
+      - name: Lancer l'image configuree comme en production (cle de test non secrete)
+        run: |
+          docker run -d --name api-securite -p 7861:7860 \
+            -e AERO_PREDICT_ENVIRONNEMENT=production \
+            -e AERO_PREDICT_CLE_SUPERVISION=cle-de-test-non-secrete-ci \
+            -e AERO_PREDICT_ORIGINES_CORS=https://exemple-interface.vercel.app \
+            -e AERO_PREDICT_LIMITE_PAR_MINUTE=600 \
+            aero-predict-api
+      - name: Verifier la securite (lecture ouverte, supervision protegee, CORS)
+        run: |
+          python3 scripts/verifier_api.py --url http://localhost:7861 --securite \
+            --cle-supervision cle-de-test-non-secrete-ci \
+            --origine-autorisee https://exemple-interface.vercel.app
+      - name: Journal du conteneur de securite (si echec)
+        if: failure()
+        run: docker logs api-securite

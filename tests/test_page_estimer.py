@@ -183,10 +183,10 @@ def test_les_intervalles_disent_leur_couverture_mesuree():
     for legende in application.caption:
         if legende.value.startswith("Entre "):
             intervalles.append(legende.value)
-    assert len(intervalles) >= 2  # arbres calibres et enveloppe du LSTM
+    assert len(intervalles) >= 4  # 3 arbres + LSTM (la reference naive et le CNN 1D n'ont pas d'intervalle)
     for texte in intervalles:
         assert "couverture" in texte, texte
-    assert any_contient(intervalles, "non calibrée ; couverture mesurée")
+    assert not any_contient(intervalles, "non calibrée")  # le LSTM a lui aussi un intervalle calibre
     assert any_contient(intervalles, "calibré en validation croisée ; couverture mesurée sur le test")
 
 
