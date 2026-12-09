@@ -161,7 +161,7 @@ Lecture : XGBoost prédit 3,2 cycles, entre 0 et 9 (couverture mesurée sur le t
 
 Lecture : valeur de base 86,8 cycles ; `sensor_11` −20,7 ; `sensor_4` −12,0 ; `sensor_15` −11,9 ; numéro de cycle +9,1 ; `sensor_20` −7,7 ; `sensor_7` −7,6 ; `sensor_12` −6,7 ; `sensor_21` −6,4 ; les 8 autres capteurs ensemble −19,7. Total : 3,2 cycles, la prédiction de la figure 1 (vraie RUL : 7 cycles). Écart entre ce total et la sortie du modèle : 6,1e-6 cycle. Sur ce moteur, le numéro de cycle allonge la RUL prédite. Les limites de la section 6 s'appliquent : une contribution dit ce que le modèle a utilisé, pas ce qui cause la panne.
 
-**Classement global des capteurs** (section 2.3 ; section 4, point 3) : il n'est pas refait ici. Un autre travail en cours prépare l'explicabilité des arbres et du LSTM, dont un classement global des capteurs (branche `claude/interface-web`, PR à venir au 2026-12-09). Le fichier versionné et la figure demandés au point 3 de la section 4 doivent venir de ce travail.
+**Classement global des capteurs** (section 2.3 ; section 4, point 3) : il n'est pas refait ici. Un autre travail en cours prépare l'explicabilité des arbres et du LSTM, dont un classement global des capteurs (branche `claude/explicabilite`, non poussée au 2026-12-09, PR à venir ; la PR 21, `claude/interface-web`, ne contient que l'interface web). Le fichier versionné et la figure demandés au point 3 de la section 4 doivent venir de ce travail : la branche contient `docs/resultats/explicabilite/`, dont `importance_capteurs.csv` et une figure par sous-jeu.
 
 ### Correction 7. Matrice citée sans son commit ; statut des exigences de la phase (sections 4 et 6)
 
@@ -191,9 +191,9 @@ Décisions annoncées par Benjamin le 2026-12-09, après les corrections ci-dess
 
 | Point | Sujet | État au 2026-12-09 |
 |---|---|---|
-| 1 | Explicabilité du modèle retenu (LSTM) | ouvert ; travail en cours sur la branche `claude/interface-web` (PR 21) |
+| 1 | Explicabilité du modèle retenu (LSTM) | ouvert ; travail en cours sur la branche `claude/explicabilite` (gradients intégrés du LSTM, PR à venir) |
 | 2 | Paquet `shap` non utilisé | choix couvert par l'ADR-0010, acceptée ; le critère de PA-02 (« SHAP listé et importé ») reste non tenu à la lettre |
-| 3 | Classement global non archivé | ouvert (correction 6) |
+| 3 | Classement global non archivé | ouvert ; archivé sur la branche `claude/explicabilite`, pas encore fusionné (correction 6) |
 | 4 | Intervalle du LSTM non calibré | ouvert ; travail lancé le 2026-12-09 sur une autre branche, PR à venir |
 | 5 | Seuil d'alerte non choisi | fermé par l'ADR-0013 (30 cycles) |
 | 6 | Tableau de bord autonome | inchangé (Phase 6, bonus) |
