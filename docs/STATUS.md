@@ -12,6 +12,16 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-09
+- **Quoi** : première version de [`docs/05_explicabilite_dashboard.md`](05_explicabilite_dashboard.md), document de la Phase 5, **rédigé avant la fin de la phase**, statut « en cours, non validée ».
+  - Contenu : méthode et vérifications de l'explicabilité (contributions natives de XGBoost et LightGBM, `src/explicabilite.py`), les 5 pages de l'application, l'intervalle et sa couverture mesurée, la règle d'alerte et le journal ; chiffres repris des sources versionnées citées (lot 3 du 2026-12-08, `resultats/intervalles/README.md`), aucun recalcul.
+  - Section 4 : 7 manques pour terminer la phase, dont l'absence d'explicabilité pour l'ensemble de 5 LSTM retenu, le paquet `shap` non utilisé (PA-02 partielle, ADR-0010 « Proposée »), le classement global des capteurs archivé dans aucun fichier versionné, l'enveloppe LSTM non calibrée (couverture de 19 à 48 %), le seuil d'alerte de 30 cycles non choisi.
+- **Pourquoi** : décision de Matisse le 2026-12-09, en exception à la règle 4 d'`AGENTS.md` (pas de document de phase avant validation), pour avoir le document avant la soutenance du 2026-12-17 pendant que Benjamin termine la Phase 4 (`scripts/completer_protocole_reseaux.py`, commit `15c7df1`).
+- **Impact** : le document décrit une phase non terminée ; il sera complété par des sections datées, pas réécrit. La règle 4 d'`AGENTS.md` n'est pas modifiée : l'exception vaut pour ce document seulement. Branche `phase-05/doc-explicabilite-dashboard`, créée depuis celle de la PR 15. Code de la Phase 5 non relu par l'équipe à cette date.
+
+### 2026-12-09 — Finale, lot 12 : protocole du modèle sans origine étendu, latence de l'API, document de la Phase 4
+
 - **Qui** : Benjamin (avec Claude Code)
 - **Date** : 2026-12-09
 - **Quoi** : douzième lot (commits `2457ce4` à `ee91f5e`, puis documents) : protocole du modèle sans origine étendu, latence HTTP de l'API, document de la Phase 4.
