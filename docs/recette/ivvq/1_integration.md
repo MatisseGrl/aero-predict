@@ -17,9 +17,11 @@ Un composant peut marcher seul et casser une fois branché aux autres : format d
 
 Fichier : [`tests/ivvq/test_1_integration.py`](../../../tests/ivvq/test_1_integration.py). Lancement : `python -m pytest tests/ivvq/test_1_integration.py -v`.
 
+Corrigé le 2026-12-09 : INT-A01 citait aussi SE-04 (tracer les prédictions et alertes) parmi ses exigences. Le commit `0d7a008` l'a retirée de la liste (le code du test n'a pas changé). SE-04 est désormais citée par VAL-A10 ([3_validation.md](3_validation.md)).
+
 | Test | Ce qu'il prouve | Exigences | Résultat (2026-12-09, Windows) |
 |---|---|---|---|
-| INT-A01 | Le fichier d'un moteur proche de la panne (moteur 34 de FD001, 7 cycles restants) traverse toute la chaîne (lecture, prédiction, journal) et chaque alerte arrive dans la boîte de la GMAO simulée, avec le statut « alerte correcte ». | IH-07, CO-29, PA-03, SE-04 | Réussi |
+| INT-A01 | Le fichier d'un moteur proche de la panne (moteur 34 de FD001, 7 cycles restants) traverse toute la chaîne (lecture, prédiction, journal) et chaque alerte arrive dans la boîte de la GMAO simulée, avec le statut « alerte correcte ». | IH-07, CO-29, PA-03 | Réussi |
 | INT-A02 | Des prédictions écrites au format du contrat (`src/contrat_predictions.py`) se relisent sans perte, et leurs métriques se recalculent à l'identique. L'écriture n'avait aucun test (document 312). | DO-05, CO-31 | Réussi |
 | INT-A03 | Pour le même moteur, l'application, l'API en JSON et l'API par fichier téléversé donnent la même RUL, modèle par modèle. | EX-20, CO-31 | Réussi |
 | INT-A04 | Les fichiers Docker s'emboîtent : même port partout, l'interface trouve l'API sous le nom que sa page lit, les sondes visent des adresses qui existent, l'image embarque les modèles. Contrôle statique : Docker n'a jamais été lancé sur ce poste. | EX-24 | Réussi |

@@ -78,6 +78,56 @@ def inference_fd001(tmp_path_factory):
     return inference
 
 
+@pytest.fixture(scope="session")
+def inference_sous_jeu(tmp_path_factory):
+    """
+    Fabrique de modeles « origine connue » pour un sous-jeu quelconque (FD001 a FD004), charges UNE seule fois chacun.
+
+    Meme principe que `inference_fd001` (rien n'est entraine ni sauvegarde, le journal du chargement est redirige vers
+    un dossier temporaire), mais pour les scenarios qui parcourent toute la flotte de test des quatre sous-jeux.
+
+    Returns
+    -------
+    function
+        `charger(sous_jeu)` : rend le resultat de `src.inference.charger_modeles(sous_jeu, ...)`, mis en cache.
+    """
+    # dossier temporaire du journal de chargement, commun a tous les sous-jeux
+    dossier_journal = tmp_path_factory.mktemp("journal_chargement_sous_jeux")
+    deja_charges = {}
+
+    def charger(sous_jeu):
+        """
+        Charge (une fois) les modeles d'un sous-jeu.
+
+        Parameters
+        ----------
+        sous_jeu : str
+            "FD001" a "FD004".
+
+        Returns
+        -------
+        dict
+            Le resultat de `src.inference.charger_modeles(sous_jeu, ...)`.
+        """
+        # un sous-jeu deja charge n'est pas recharge
+        if sous_jeu in deja_charges:
+            return deja_charges[sous_jeu]
+        ancien = os.environ.get(journal.VARIABLE_ENV_DOSSIER)
+        os.environ[journal.VARIABLE_ENV_DOSSIER] = str(dossier_journal)
+        try:
+            inference = inf.charger_modeles(sous_jeu, entrainer_si_absent=False, sauvegarder=False)
+        finally:
+            # on remet la variable d'environnement dans son etat d'avant
+            if ancien is None:
+                del os.environ[journal.VARIABLE_ENV_DOSSIER]
+            else:
+                os.environ[journal.VARIABLE_ENV_DOSSIER] = ancien
+        deja_charges[sous_jeu] = inference
+        return inference
+
+    return charger
+
+
 def exiger_modeles(inference, modeles):
     """
     Saute le test (avec la commande a lancer) si l'un des modeles demandes n'est pas disponible.

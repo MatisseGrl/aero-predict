@@ -54,6 +54,8 @@ from tests.ivvq.conftest import (
 from src import inference as inf  # noqa: E402
 from src import robustesse  # noqa: E402
 from src import sans_origine as so  # noqa: E402
+# xgboost est deja charge par src.inference (ordre voulu : avant torch) ; on n'en reprend que la classe d'erreur
+from xgboost.core import XGBoostError  # noqa: E402
 
 
 # ===================================================================================================
@@ -362,8 +364,9 @@ def parametres_artefacts():
         marques = []
         if chemin.endswith("__xgboost_sans_origine.joblib"):
             # sous Windows : echec attendu (ANO-02) ; strict=True : si la lecture se met a marcher, le test devient
-            # rouge pour qu'on retire la marque. Ailleurs (macOS, Linux), le test doit passer normalement.
-            marques.append(pytest.mark.xfail(sys.platform == "win32", strict=True, reason=RAISON_ANO_02))
+            # rouge pour qu'on retire la marque. raises=XGBoostError (et non ValueError) : une ValueError, comme
+            # « Artefact d'un autre format », serait un autre defaut et doit rester rouge. Ailleurs (macOS, Linux), le test doit passer normalement.
+            marques.append(pytest.mark.xfail(sys.platform == "win32", strict=True, raises=XGBoostError, reason=RAISON_ANO_02))
         parametres.append(pytest.param(chemin, id=identifiant, marks=marques))
     if len(parametres) == 0:
         parametres.append(pytest.param(None, id="aucun_artefact"))
@@ -485,7 +488,9 @@ def test_qua_a03_versions_installees_egales_aux_versions_figees():
     defaut de qualification de cette machine, pas une limite du produit.
 
     Exigences : EX-16 (resultats reproductibles : environnement fige, ADR-0009), PA-02 (bibliotheques ML/DL).
-    Critere : pour chaque ligne nom==version, importlib.metadata.version(nom) == version ; le message liste TOUS les ecarts.
+    Critere : pour chaque ligne nom==version, importlib.metadata.version(nom) == version, a l'etiquette locale PEP 440
+    pres (« 2.15.0+cpu » est conforme a « ==2.15.0 », comme pour pip : le fichier fige fixe la version, pas la
+    variante de construction) ; le message liste TOUS les ecarts.
     """
     chemin = os.path.join(RACINE_DEPOT, "requirements-lock.txt")
     if not os.path.exists(chemin):
@@ -495,9 +500,15 @@ def test_qua_a03_versions_installees_egales_aux_versions_figees():
     ecarts = []
     for nom, attendue in couples:
         installee = version_installee(nom)
+        # PEP 440 : « nom==2.15.0 » accepte une version locale « 2.15.0+cpu » (meme version publiee, roue
+        # construite pour le processeur seul, celle que l'integration continue installe) ; pip la juge conforme
+        # au fichier fige. On compare donc la version publiee, sans l'etiquette locale, sauf si le fichier en fixe une.
+        version_comparee = installee
+        if installee is not None and "+" not in attendue:
+            version_comparee = installee.split("+")[0]
         if installee is None:
             ecarts.append(f"{nom} : attendu {attendue}, ABSENT")
-        elif installee != attendue:
+        elif version_comparee != attendue:
             ecarts.append(f"{nom} : attendu {attendue}, installe {installee}")
     assert len(ecarts) == 0, (
         f"{len(ecarts)} ecart(s) entre cette machine et requirements-lock.txt :\n" + "\n".join(ecarts)
