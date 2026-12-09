@@ -410,7 +410,7 @@ def lancer_serveur_local(port, dossier_journal, niveau_journal="info", environne
     port : int
         Port d'ecoute (127.0.0.1).
     dossier_journal : str
-        Dossier du journal : temporaire, pour ne rien ecrire dans sorties/.
+        Dossier du journal : temporaire, pour ne rien ecrire dans sorties/ (la base SQLite y est creee aussi).
     niveau_journal : str, optional
         Niveau de journal d'uvicorn (« info » par defaut ; « warning » pour un serveur silencieux).
     environnement_supplementaire : dict, optional
@@ -423,6 +423,8 @@ def lancer_serveur_local(port, dossier_journal, niveau_journal="info", environne
     """
     environnement = dict(os.environ)
     environnement["AERO_PREDICT_DOSSIER_JOURNAL"] = dossier_journal
+    # la base SQLite (src/base_donnees.py) est jetable comme le journal : un essai n'ecrit rien dans sorties/base/
+    environnement["AERO_PREDICT_BASE"] = os.path.join(dossier_journal, "aero_predict.sqlite3")
     if environnement_supplementaire is not None:
         for nom in environnement_supplementaire:
             environnement[nom] = environnement_supplementaire[nom]

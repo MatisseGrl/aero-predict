@@ -9,7 +9,10 @@ adresses /predire et /predire/fichier appellent aussi : un seul calcul, deux fac
 
 Adresses : GET /sante, GET /modeles, POST /predire, POST /predire/fichier, POST /expliquer,
 GET /explicabilite/importance/{sous_jeu}, GET /moteurs-test/{sous_jeu}, GET /moteurs-test/{sous_jeu}/{numero},
-GET /supervision/alertes et GET /supervision/journal (sécurité : limitation de débit, CORS et clés dans api/securite.py).
+GET /historique/{id_moteur}, GET /supervision/alertes, GET /supervision/journal et GET /supervision/lectures/{id_moteur}
+(sécurité : limitation de débit, CORS et clés dans api/securite.py). Avec le champ facultatif « suivi » de /predire et
+de /predire/fichier, le moteur, ses lectures, les prédictions et les alertes sont enregistrés dans la base SQLite
+(src/base_donnees.py) ; sans « suivi », rien n'est écrit.
 L'interface web de demonstration (api/interface/) est servie sous /interface, la racine y redirige.
 Chaque appel est journalise (src/journal.py : type « appel_api » pour chaque adresse, plus une ligne « prediction »
 par modele). Les modeles sont charges une seule fois puis gardes en memoire. Seuls les refus de fichier et de requete
@@ -18,16 +21,18 @@ message ; toute autre exception devient une phrase generique (500), le detail va
 """
 
 import csv
+import hashlib
 import json
 import math
 import mimetypes
 import os
+import sqlite3
 import subprocess
 import threading
 import time
 from typing import Annotated, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +40,7 @@ from pydantic import BaseModel, Field
 
 from api import securite
 from src import inference as inf
+from src import base_donnees as bd
 from src import explicabilite as ex
 from src import explicabilite_reseaux as exr
 from src import journal
@@ -65,6 +71,7 @@ STATUT_PREENREGISTRE = "préenregistré"
 STATUT_TIERS = "fourni par un tiers"
 STATUT_SIMULE = "simulé"
 TAILLE_CORPS_MAX_OCTETS = 2 * inf.TAILLE_MAX_FICHIER_OCTETS  # borne de transport : le corps JSON ou multipart est refuse (413) au-dela
+ID_MAX = 2**63 - 1  # plus grand entier que SQLite sait ranger : un identifiant plus grand est refuse (422) au lieu de planter
 CYCLE_MAX = 1_000_000  # un moteur ne vole pas un million de fois ; au-dela de 2**53 les entiers perdraient leur precision
 
 # fichiers de chiffres de test versionnes (relus a chaque appel de /modeles : ils peuvent etre regeneres)
@@ -91,6 +98,9 @@ LIBELLE_REFERENCE_RESEAUX = ("moteur neuf moyen du jeu d'entraînement : moyenne
 VERROU_CALCUL = threading.RLock()
 MODELES_ORIGINE = {}  # (sous-jeu, dossier) -> resultat de src.inference.charger_modeles
 MODELES_SANS_ORIGINE = {}  # (sous-jeu, dossier) -> resultat de src.sans_origine.charger_modeles_sans_origine
+COMMIT_EN_MEMOIRE = {}  # "commit" -> commit du depot, lu une seule fois (voir commit_en_memoire)
+ETAT_SANTE_BASE = {"erreur": None}  # derniere erreur de base deja journalisee par /sante (None : base saine ou absente)
+REMARQUE_BASE_PRODUCTION = "base de démonstration, vidée au redémarrage du conteneur"
 
 # cinq premieres lignes du moteur 1 du jeu de test FD001 (format C-MAPSS) : l'exemple qui marche de la documentation
 EXEMPLE_MESURES = [
@@ -571,7 +581,7 @@ def modeles_origine(sous_jeu):
             journal.enregistrer("erreur_serveur", {"mode": MODE_ORIGINE_CONNUE, "sous_jeu": sous_jeu,
                                                    "indisponibles": inference["indisponibles"]})
             raise ModelesIndisponibles(f"Modèles indisponibles pour {sous_jeu} (mode origine connue).")
-        MODELES_ORIGINE[cle] = inference
+        MODELES_ORIGINE[cle] = memoriser_empreintes(inference)
     return MODELES_ORIGINE[cle]
 
 
@@ -602,7 +612,7 @@ def modeles_sans_origine(sous_jeu):
             journal.enregistrer("erreur_serveur", {"mode": MODE_SANS_ORIGINE, "sous_jeu": sous_jeu,
                                                    "indisponibles": modeles["indisponibles"]})
             raise ModelesIndisponibles(f"Modèles sans origine indisponibles pour {sous_jeu}.")
-        MODELES_SANS_ORIGINE[cle] = modeles
+        MODELES_SANS_ORIGINE[cle] = memoriser_empreintes(modeles)
     return MODELES_SANS_ORIGINE[cle]
 
 
@@ -714,7 +724,7 @@ def charges_pour_sante(mode, sous_jeu):
         else:
             charges = inf.charger_modeles(sous_jeu, dossier=dossier, entrainer_si_absent=False, sauvegarder=False)
         if len(charges["modeles"]) > 0:
-            memoire[cle] = charges
+            memoire[cle] = memoriser_empreintes(charges)
         return charges
 
 
@@ -824,7 +834,173 @@ def journaliser_reponse(reponse, mesures, calcul, source):
                                    reponse["seuil_alerte"])
 
 
-def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil_alerte=None, source="api"):
+def memoriser_empreintes(charges):
+    """
+    Calcule, UNE FOIS au chargement des modeles, l'empreinte des fichiers REELLEMENT lus, et la garde avec eux.
+
+    Elle vient de `src.inference.lister_artefacts_lus` (memes chemins que ceux du journal « chargement_modeles ») : un
+    fichier modifie sur le disque apres le chargement ne change donc pas l'empreinte tant que ces modeles sont en memoire,
+    ce qui est exact (ce sont eux qui predisent). Un ensemble de reseaux a plusieurs fichiers : l'empreinte est celle du
+    texte forme des empreintes de chaque fichier. Un fichier illisible vaut « illisible » (voir
+    `src.inference.empreinte_fichier`) ; un modele entraine en memoire vaut « entraîné en mémoire ».
+
+    Parameters
+    ----------
+    charges : dict
+        Le resultat du chargement des modeles (cle "modeles"). Il recoit la cle "empreintes" : cle de modele -> empreinte.
+
+    Returns
+    -------
+    dict
+        La meme structure `charges`, enrichie.
+    """
+    par_modele = {}
+    for fichier in inf.lister_artefacts_lus(charges["modeles"]):
+        if fichier["modele"] not in par_modele:
+            par_modele[fichier["modele"]] = []
+        par_modele[fichier["modele"]].append(fichier["sha256_8"])
+    empreintes = {}
+    for cle in par_modele:
+        if len(par_modele[cle]) == 1:
+            empreintes[cle] = par_modele[cle][0]
+        else:
+            empreintes[cle] = hashlib.sha256("|".join(par_modele[cle]).encode("utf-8")).hexdigest()[:8]
+    charges["empreintes"] = empreintes
+    return charges
+
+
+def commit_en_memoire():
+    """Le commit du depot (`version_commit`), lu une seule fois par processus : le code qui tourne ne change pas."""
+    if "commit" not in COMMIT_EN_MEMOIRE:
+        COMMIT_EN_MEMOIRE["commit"] = version_commit()
+    return COMMIT_EN_MEMOIRE["commit"]
+
+
+def enregistrer_en_base(reponse, mesures, calcul, mode, suivi, charges):
+    """
+    Ecrit dans la base (src/base_donnees.py) le moteur, ses lectures, les modeles, les predictions et les alertes d'un appel.
+
+    Parameters
+    ----------
+    reponse : dict
+        La reponse construite par `construire_reponse` (sous-jeu, cycle final, seuil, modeles, fiabilite).
+    mesures : pandas.DataFrame
+        Les mesures lues (une ligne par cycle recu, 26 colonnes).
+    calcul : dict
+        Le resultat du calcul (temps par modele pour le mode origine connue).
+    mode : str
+        MODE_ORIGINE_CONNUE ou MODE_SANS_ORIGINE.
+    suivi : dict
+        {"origine", "reference"} : l'identification du moteur donnee par l'appelant (deja nettoyee).
+    charges : dict
+        Les modeles charges du mode (cle "empreintes" : voir `memoriser_empreintes`).
+
+    Returns
+    -------
+    dict
+        Le bilan de `src.base_donnees.enregistrer_suivi` (cle "id_moteur" notamment).
+
+    Raises
+    ------
+    src.base_donnees.ConflitLecture
+        Un cycle deja en base arrive avec d'autres valeurs : rien n'est ecrit.
+    src.base_donnees.BasePleine, sqlite3.Error, OSError
+        Base pleine ou en panne : rien n'est ecrit (voir `ajouter_enregistrement`, qui les traduit en avertissement).
+    """
+    sous_jeu = reponse["sous_jeu"]
+    commit = commit_en_memoire()
+    fiabilite = reponse.get("fiabilite")
+    fiable = None
+    if fiabilite is not None:
+        fiable = bool(fiabilite["fiable"])
+    temps_par_modele = calcul.get("temps_ms", {})
+    predictions = []
+    for cle in reponse["modeles"]:
+        un = reponse["modeles"][cle]
+        temps = float(reponse["temps_ms"])  # mode sans origine : duree de l'appel entier
+        if isinstance(temps_par_modele, dict) and cle in temps_par_modele:
+            temps = float(temps_par_modele[cle])
+        borne_basse = None
+        borne_haute = None
+        nature = None
+        if un["intervalle"] is not None:
+            borne_basse = float(un["intervalle"]["bas"])
+            borne_haute = float(un["intervalle"]["haut"])
+            nature = str(un["intervalle"]["nature"])
+        predictions.append({
+            "modele": {"cle": cle, "nom": un["nom"], "mode": mode, "sous_jeu": sous_jeu,
+                       "empreinte_fichier": charges["empreintes"].get(cle, "illisible"), "commit": commit},
+            "rul_predite": float(un["rul"]), "borne_basse": borne_basse, "borne_haute": borne_haute,
+            "nature_intervalle": nature, "fiable": fiable, "temps_ms": temps, "alerte": bool(un["alerte"]),
+        })
+    lectures = mesures[COLUMNS].to_dict("records")
+    return bd.enregistrer_suivi(suivi, sous_jeu, mode == MODE_ORIGINE_CONNUE, lectures, reponse["cycle_final"],
+                                predictions, reponse["seuil_alerte"])
+
+
+def ajouter_enregistrement(reponse, mesures, calcul, mode, suivi, charges):
+    """
+    Ecrit en base (`enregistrer_en_base`) et ajoute a la reponse ce qui est VRAIMENT en base : « enregistre », « id_moteur », « enregistrement ».
+
+    « enregistre » n'est vrai que si tout ce que la reponse annonce est en base : une prediction deja presente avec une
+    AUTRE valeur (la premiere n'est jamais remplacee) ou une alerte qui contredit la reponse le rend faux, avec un
+    avertissement en francais. Base pleine ou en panne : la prediction est quand meme renvoyee (« enregistre » faux,
+    avertissement, evenement « erreur_serveur » au journal). Un conflit de lecture reste un refus du client (il remonte).
+
+    Parameters
+    ----------
+    reponse : dict
+        La reponse construite par `construire_reponse` (modifiee sur place).
+    mesures, calcul, mode, suivi, charges :
+        Voir `enregistrer_en_base`.
+
+    Raises
+    ------
+    src.base_donnees.ConflitLecture
+        Un cycle deja en base arrive avec d'autres valeurs (409) : rien n'est ecrit.
+    """
+    reponse["enregistre"] = False
+    reponse["id_moteur"] = None
+    reponse["enregistrement"] = None
+    try:
+        bilan = enregistrer_en_base(reponse, mesures, calcul, mode, suivi, charges)
+    except bd.BasePleine as erreur:
+        journal.enregistrer("erreur_serveur", {"message": f"base_pleine : {erreur}", "source": "api"})
+        reponse["avertissements"].append("Base pleine : remise à zéro nécessaire. La prédiction est renvoyée mais n'a pas été enregistrée.")
+        return
+    except (sqlite3.Error, OSError) as erreur:  # disque, fichier corrompu, verrou depasse : l'estimation reussie est renvoyee quand meme
+        journal.enregistrer("erreur_serveur", {"message": f"base inutilisable : {type(erreur).__name__} : {erreur}", "source": "api"})
+        reponse["avertissements"].append("Enregistrement en base impossible (la base est inutilisable, détail dans le journal du "
+                                         "serveur) : la prédiction est renvoyée mais n'a pas été enregistrée.")
+        return
+    reponse["id_moteur"] = int(bilan["id_moteur"])
+    reponse["enregistrement"] = {
+        "lectures_nouvelles": int(bilan["lectures_nouvelles"]),
+        "predictions_nouvelles": int(bilan["predictions_nouvelles"]),
+        "predictions_deja_presentes_identiques": int(bilan["predictions_identiques"]),
+        "predictions_deja_presentes_differentes": bilan["predictions_differentes"],
+        "alertes_nouvelles": int(bilan["alertes_nouvelles"]),
+        "alertes_deja_presentes": int(bilan["alertes_deja_presentes"]),
+        "alertes_contradictoires": bilan["alertes_contradictoires"],
+    }
+    for ecart in bilan["predictions_differentes"]:
+        reponse["avertissements"].append(
+            f"{nom_du_modele(mode, ecart['modele'])}, cycle {ecart['cycle']} : une prédiction est déjà enregistrée "
+            f"({ecart['rul_gardee']:.2f} cycles) et diffère de celle calculée ici ({ecart['rul_calculee']:.2f}) ; la première "
+            f"prédiction d'un cycle n'est jamais remplacée, c'est elle qui reste en base.")
+    for ecart in bilan["alertes_contradictoires"]:
+        if ecart["en_base"]:
+            reponse["avertissements"].append(
+                f"{nom_du_modele(mode, ecart['modele'])}, cycle {ecart['cycle']} : une alerte est déjà enregistrée (autre seuil "
+                f"ou autre prédiction gardée) alors que cet appel n'en annonce pas ; la première alerte reste en base.")
+        else:
+            reponse["avertissements"].append(
+                f"{nom_du_modele(mode, ecart['modele'])}, cycle {ecart['cycle']} : cet appel annonce une alerte mais la prédiction "
+                f"gardée en base n'en déclenche pas ; aucune alerte n'a été écrite.")
+    reponse["enregistre"] = len(bilan["predictions_differentes"]) == 0 and len(bilan["alertes_contradictoires"]) == 0
+
+
+def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil_alerte=None, source="api", suivi=None):
     """
     Estime la RUL d'un moteur a partir du contenu d'un fichier de mesures : le calcul commun de l'API et de la page.
 
@@ -844,6 +1020,10 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
         Seuil d'alerte en cycles (None : 30, SEUIL_ALERTE_DEFAUT).
     source : str, optionnel
         "api" ou "page", ecrit dans le journal.
+    suivi : dict ou None, optionnel
+        {"origine": "test_nasa" | "fichier" | "flux_simule", "reference": texte de 1 a 80 caracteres} : si l'appelant
+        identifie le moteur, le moteur, ses lectures, les predictions et les alertes sont ecrits dans la base
+        (`src.base_donnees`) apres le calcul. None : rien n'est ecrit (cas de la page de l'application).
 
     Returns
     -------
@@ -851,12 +1031,15 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
         La reponse : "sous_jeu", "sous_jeu_detecte", "raison_sous_jeu", "mode", "nb_cycles_recus", "cycle_final",
         "seuil_alerte", "modeles" (cle -> {"nom", "rul", "intervalle", "alerte"}), "nb_modeles_en_alerte",
         "message_intervalle", "avertissements" (dont un par modele indisponible), "fiabilite" (mode sans origine : voir
-        `src.sans_origine.evaluer_fiabilite` ; None en origine connue), "temps_ms", "statuts".
+        `src.sans_origine.evaluer_fiabilite` ; None en origine connue), "temps_ms", "statuts", "enregistre" (vrai
+        seulement si tout ce que la reponse annonce est en base), "id_moteur" et "enregistrement" (None sans « suivi »).
 
     Raises
     ------
+    src.base_donnees.ConflitLecture
+        Un cycle deja en base pour ce moteur arrive avec d'autres valeurs (409 cote HTTP) : rien n'est ecrit.
     src.inference.ErreurFichierMesures, RequeteInvalide
-        Erreur du client : fichier invalide, sous-jeu inconnu, seuil invalide (message en francais, journalise en
+        Erreur du client : fichier invalide, sous-jeu inconnu, seuil invalide, suivi invalide (message en francais, journalise en
         « entree_refusee »).
     ModelesIndisponibles
         Erreur du serveur : aucun modele disponible (message sans chemin).
@@ -873,6 +1056,11 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
     try:
         if not math.isfinite(seuil) or seuil <= 0 or seuil > SEUIL_ALERTE_MAX:
             raise RequeteInvalide(f"Seuil d'alerte invalide : {seuil_alerte!r} (nombre de cycles entre 0 et {SEUIL_ALERTE_MAX:g}).")
+        if suivi is not None:  # identification du moteur refusee AVANT tout calcul
+            try:
+                suivi = bd.verifier_suivi(suivi)  # reference nettoyee de ses espaces
+            except ValueError as erreur_suivi:
+                raise RequeteInvalide(str(erreur_suivi))
         utilise, raison, detecte, mesures = preparer_mesures(contenu, sous_jeu, origine_connue)
         with VERROU_CALCUL:
             noms = {}
@@ -900,6 +1088,12 @@ def predire_contenu(contenu, sous_jeu=SOUS_JEU_AUTO, origine_connue=False, seuil
     if source == "api":
         lieu = "API"
     reponse["statuts"] = statuts_elements(lieu)
+    reponse["enregistre"] = False  # sans « suivi », rien n'est ecrit en base
+    reponse["id_moteur"] = None
+    reponse["enregistrement"] = None
+    if suivi is not None:
+        # ecrit AVANT le journal : un conflit de lecture (409) ne laisse ni ligne en base ni « prediction » au journal
+        ajouter_enregistrement(reponse, mesures, calcul, mode, suivi, charges)
     journaliser_reponse(reponse, mesures, calcul, source)
     return reponse
 
@@ -1246,11 +1440,24 @@ class MesuresMoteur(BaseModel):
     )
 
 
+class Suivi(BaseModel):
+    """Identification du moteur : l'appelant dit qui il est, l'API écrit alors dans la base (sans ce champ, rien n'est écrit)."""
+
+    model_config = {"extra": "forbid"}  # un champ inconnu est refuse (422)
+
+    origine: str = Field(description="« test_nasa » (moteur du jeu de test NASA), « fichier » (fichier d'un utilisateur) ou « flux_simule » (rejeu simulé).")
+    reference: str = Field(description="Texte court de 1 à 80 caractères, sans caractère de contrôle (par exemple « FD001-49 »). Avec l'origine et le sous-jeu, il identifie le moteur.")
+
+
 class DemandePrediction(MesuresMoteur):
     """Corps de POST /predire : les mesures d'UN moteur, en lignes de nombres ou en texte, le mode voulu et le seuil d'alerte."""
 
     seuil_alerte: Optional[float] = Field(
         None, gt=0, le=SEUIL_ALERTE_MAX, description="Seuil d'alerte en cycles : alerte si la RUL prédite est inférieure ou égale (30 par défaut).",
+    )
+    suivi: Optional[Suivi] = Field(
+        None, description="Facultatif. Identifie le moteur : le moteur, ses lectures, les prédictions et les alertes sont alors enregistrés "
+                          "(réponse : enregistre = true et id_moteur). Un cycle déjà enregistré avec d'autres valeurs est refusé (409).",
     )
 
     model_config = {
@@ -1309,6 +1516,36 @@ class MoteursTest(BaseModel):
     statuts: List[ElementStatut]
 
 
+class EcartPrediction(BaseModel):
+    """Une prédiction déjà en base avec une autre valeur : la première est gardée, jamais remplacée."""
+
+    modele: str = Field(description="Clé du modèle.")
+    cycle: int
+    rul_gardee: float = Field(description="RUL restée en base (première prédiction de ce cycle).")
+    rul_calculee: float = Field(description="RUL calculée par cet appel, non enregistrée.")
+
+
+class EcartAlerte(BaseModel):
+    """Une alerte qui contredit la réponse : annoncée mais absente de la base, ou présente en base alors que l'appel n'en annonce pas."""
+
+    modele: str
+    cycle: int
+    annoncee: bool = Field(description="Ce que dit « alerte » dans la réponse.")
+    en_base: bool = Field(description="Ce qui est réellement en base.")
+
+
+class BilanEnregistrement(BaseModel):
+    """Ce que l'appel a changé en base, et ce qui y était déjà."""
+
+    lectures_nouvelles: int
+    predictions_nouvelles: int
+    predictions_deja_presentes_identiques: int = Field(description="Déjà en base avec la même RUL (au millionième de cycle près).")
+    predictions_deja_presentes_differentes: List[EcartPrediction] = Field(description="Déjà en base avec une autre RUL : la valeur gardée est donnée.")
+    alertes_nouvelles: int
+    alertes_deja_presentes: int
+    alertes_contradictoires: List[EcartAlerte]
+
+
 class ReponsePrediction(BaseModel):
     """Reponse de POST /predire et POST /predire/fichier."""
 
@@ -1326,6 +1563,9 @@ class ReponsePrediction(BaseModel):
     fiabilite: Optional[Fiabilite] = Field(None, description="Mode sans origine : « fiable » est faux sous nb_vols_min vols observés. Null en mode origine connue.")
     temps_ms: float = Field(description="Durée du calcul des modèles, en millisecondes.")
     statuts: List[ElementStatut]
+    enregistre: bool = Field(False, description="Vrai seulement si « suivi » était donné ET que tout ce que cette réponse annonce est en base. Faux sinon : rien écrit (pas de « suivi », base pleine ou en panne) ou une valeur différente est restée en base (voir « avertissements » et « enregistrement »).")
+    id_moteur: Optional[int] = Field(None, description="Identifiant du moteur en base, quand quelque chose a été écrit : GET /historique/{id_moteur}. Null sinon.")
+    enregistrement: Optional[BilanEnregistrement] = Field(None, description="Ce qui est réellement en base après l'appel. Null sans « suivi » ou si rien n'a pu être écrit.")
 
 
 class ContributionCapteur(BaseModel):
@@ -1420,6 +1660,7 @@ TAGS = [
     {"name": "Prédiction", "description": "Estimer la RUL d'un moteur."},
     {"name": "Explication", "description": "Pourquoi un modèle prédit cette RUL : contributions des capteurs."},
     {"name": "Essai", "description": "Mesures d'un moteur de test pour essayer l'API."},
+    {"name": "Historique", "description": "Moteurs enregistrés (champ « suivi » de POST /predire) : prédictions et alertes par cycle."},
     {"name": "Supervision", "description": "Journal et alertes du serveur (clé de supervision exigée hors local)."},
 ]
 
@@ -1449,13 +1690,14 @@ async def refuser_requete_invalide(requete: Request, erreur: RequestValidationEr
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
-def estimer(contenu, sous_jeu, origine_connue, seuil_alerte):
+def estimer(contenu, sous_jeu, origine_connue, seuil_alerte, suivi=None):
     """
-    Appelle `predire_contenu` et traduit ses exceptions en reponses HTTP : 422 (refus du client), 503 (modeles absents), 500 (tout le reste).
+    Appelle `predire_contenu` et traduit ses exceptions en reponses HTTP : 422 (refus du client), 409 (lecture en conflit),
+    503 (modeles absents), 500 (tout le reste).
 
     Parameters
     ----------
-    contenu, sous_jeu, origine_connue, seuil_alerte :
+    contenu, sous_jeu, origine_connue, seuil_alerte, suivi :
         Voir `predire_contenu`.
 
     Returns
@@ -1466,14 +1708,18 @@ def estimer(contenu, sous_jeu, origine_connue, seuil_alerte):
     Raises
     ------
     fastapi.HTTPException
-        Avec un message en francais. Seuls les messages de nos deux refus (ErreurFichierMesures, RequeteInvalide) et de
-        ModelesIndisponibles sont renvoyes ; une ValueError ou une RuntimeError venue d'une bibliotheque (torch, xgboost,
-        pandas...) ou d'un chemin du serveur est une panne : phrase generique, detail au journal.
+        Avec un message en francais. Seuls les messages de nos refus (ErreurFichierMesures, RequeteInvalide,
+        ConflitLecture) et de ModelesIndisponibles sont renvoyes ; une ValueError ou une RuntimeError venue d'une
+        bibliotheque (torch, xgboost, pandas, sqlite...) ou d'un chemin du serveur est une panne : phrase generique,
+        detail au journal.
     """
     try:
-        return predire_contenu(contenu, sous_jeu, origine_connue, seuil_alerte, source="api")
+        return predire_contenu(contenu, sous_jeu, origine_connue, seuil_alerte, source="api", suivi=suivi)
     except (inf.ErreurFichierMesures, RequeteInvalide) as erreur:
         raise HTTPException(status_code=422, detail=str(erreur))
+    except bd.ConflitLecture as erreur:
+        journal.enregistrer("entree_refusee", {"message": str(erreur), "source": "api", "mode": "suivi"})
+        raise HTTPException(status_code=409, detail=str(erreur))
     except ModelesIndisponibles as erreur:
         raise HTTPException(status_code=503, detail=str(erreur))
     except Exception as erreur:  # noqa: BLE001 : le client ne voit jamais l'exception, le journal la garde
@@ -1536,6 +1782,44 @@ ORIGINES_CORS = securite.origines_configurees()
 installer_middlewares(app, ORIGINES_CORS)
 
 
+def bloc_base():
+    """
+    Etat de la base pour /sante, SANS jamais la creer ni l'ecrire (lecture seule) : active ou non, nombre de moteurs, de predictions et d'alertes.
+
+    Returns
+    -------
+    dict
+        {"active": bool, "nb_moteurs", "nb_predictions", "nb_alertes", "remarque"}. Fichier absent : « active » vrai,
+        compteurs a 0 et remarque « pas encore creee » (elle le sera au premier appel avec « suivi »). Base inaccessible
+        (corrompue, verrouillee) : « active » faux, remarque sans chemin ; l'evenement « erreur_serveur » n'est ecrit
+        au journal qu'UNE fois par etat d'erreur (pas a chaque appel de /sante). En production (Azure), la remarque
+        previent que la base vit dans le conteneur et est videe a son redemarrage.
+    """
+    bloc = {"active": True, "nb_moteurs": 0, "nb_predictions": 0, "nb_alertes": 0, "remarque": ""}
+    if not os.path.exists(bd.chemin_base()):
+        bloc["remarque"] = "pas encore créée (elle le sera au premier appel avec « suivi »)."
+        ETAT_SANTE_BASE["erreur"] = None
+    else:
+        try:
+            nombres = bd.compter_lecture_seule()
+            bloc["nb_moteurs"] = nombres["nb_moteurs"]
+            bloc["nb_predictions"] = nombres["nb_predictions"]
+            bloc["nb_alertes"] = nombres["nb_alertes"]
+            ETAT_SANTE_BASE["erreur"] = None
+        except (sqlite3.Error, OSError) as erreur:  # disque, fichier corrompu ou verrouille
+            bloc["active"] = False
+            bloc["remarque"] = "base inaccessible (détail dans le journal du serveur) ; les prédictions avec « suivi » ne seront pas enregistrées."
+            texte = f"base inaccessible : {type(erreur).__name__} : {erreur}"
+            if ETAT_SANTE_BASE["erreur"] != texte:  # une seule ligne de journal par etat, pas une par appel de /sante
+                ETAT_SANTE_BASE["erreur"] = texte
+                journal.enregistrer("erreur_serveur", {"message": texte, "source": "api"})
+    if securite.environnement() == "production":
+        if bloc["remarque"] != "":
+            bloc["remarque"] = bloc["remarque"] + " "
+        bloc["remarque"] = bloc["remarque"] + REMARQUE_BASE_PRODUCTION
+    return bloc
+
+
 @app.get("/sante", tags=["État"], summary="État du service")
 def sante():
     """
@@ -1594,7 +1878,8 @@ def sante():
             remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
                              f"({', '.join(absents)}) ; {suite}")
     return {"statut": statut, "commit": version_commit(), "version_api": VERSION_API, "modeles": disponibles,
-            "illisibles": illisibles, "remarques": remarques, "securite": securite.bloc_securite(ORIGINES_CORS)}
+            "illisibles": illisibles, "remarques": remarques, "securite": securite.bloc_securite(ORIGINES_CORS),
+            "base": bloc_base()}
 
 
 @app.get("/modeles", tags=["État"], summary="Modèles disponibles et chiffres de test", dependencies=CONSULTATION)
@@ -1636,10 +1921,12 @@ def liste_modeles():
 
 
 # « /predict » : le nom de l'exigence EX-20 (rapport de prototypage), garde comme alias de « /predire », hors documentation
-@app.post("/predict", response_model=ReponsePrediction, include_in_schema=False, dependencies=CONSULTATION)
-@app.post("/predire", response_model=ReponsePrediction, tags=["Prédiction"], summary="Estimer la RUL d'un moteur (JSON)",
-          dependencies=CONSULTATION,
-          responses={422: {"description": "Mesures invalides : le message dit quoi corriger."},
+@app.post("/predict", response_model=ReponsePrediction, include_in_schema=False,
+          dependencies=CONSULTATION)
+@app.post("/predire", response_model=ReponsePrediction, tags=["Prédiction"],
+          summary="Estimer la RUL d'un moteur (JSON)", dependencies=CONSULTATION,
+          responses={409: {"description": "« suivi » donné et un cycle déjà enregistré pour ce moteur arrive avec d'autres valeurs : rien n'est écrit."},
+                     422: {"description": "Mesures invalides : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
 def predire(demande: DemandePrediction):
     """
@@ -1647,6 +1934,10 @@ def predire(demande: DemandePrediction):
 
     Le fichier est valide par les memes regles que dans l'application (plages d'entrainement, un seul moteur, nombres
     finis, au plus 1000 cycles). En mode sans origine, les numeros de cycle n'ont pas a partir de 1.
+
+    Avec le champ facultatif « suivi » (origine et reference du moteur), le moteur, ses lectures, les predictions et les
+    alertes sont aussi enregistres (reponse : enregistre = true, id_moteur ; historique : GET /historique/{id_moteur}).
+    Sans « suivi », rien n'est ecrit.
     """
     if demande.mesures is None and demande.texte is None:
         raise HTTPException(status_code=422, detail="Fournir « mesures » (lignes de 26 nombres) ou « texte » (contenu d'un fichier).")
@@ -1655,29 +1946,41 @@ def predire(demande: DemandePrediction):
     contenu = demande.texte
     if contenu is None:
         contenu = mesures_en_texte(demande.mesures)
-    return estimer(contenu, demande.sous_jeu, demande.origine_connue, demande.seuil_alerte)
+    suivi = None
+    if demande.suivi is not None:
+        suivi = {"origine": demande.suivi.origine, "reference": demande.suivi.reference}
+    return estimer(contenu, demande.sous_jeu, demande.origine_connue, demande.seuil_alerte, suivi)
 
 
 @app.post("/predire/fichier", response_model=ReponsePrediction, tags=["Prédiction"],
           summary="Estimer la RUL d'un moteur (fichier téléversé)", dependencies=CONSULTATION,
-          responses={422: {"description": "Fichier invalide : le message dit quoi corriger."},
+          responses={409: {"description": "Suivi donné et un cycle déjà enregistré pour ce moteur arrive avec d'autres valeurs : rien n'est écrit."},
+                     422: {"description": "Fichier invalide : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
 def predire_fichier(
     fichier: UploadFile = File(..., description="Fichier C-MAPSS (.txt, espaces) ou CSV avec en-tête, un seul moteur."),
     sous_jeu: str = Form(SOUS_JEU_AUTO, description="« FD001 » à « FD004 » ou « auto »."),
     origine_connue: bool = Form(False, description="Vrai si le premier vol du moteur est connu (fichier à partir du cycle 1)."),
     seuil_alerte: Optional[float] = Form(None, gt=0, le=SEUIL_ALERTE_MAX, description="Seuil d'alerte en cycles (30 par défaut)."),
+    suivi_origine: Optional[str] = Form(None, description="Facultatif, avec suivi_reference : « test_nasa », « fichier » ou « flux_simule » (le moteur est alors enregistré)."),
+    suivi_reference: Optional[str] = Form(None, description="Facultatif, avec suivi_origine : texte de 1 à 80 caractères qui identifie le moteur."),
 ):
     """
     Meme estimation que POST /predire, avec un fichier televerse (multipart/form-data) :
     `curl -F "fichier=@moteur.txt" -F "sous_jeu=auto" -F "origine_connue=false" http://.../predire/fichier`.
+    Avec `suivi_origine` et `suivi_reference` (les deux ou aucun), le moteur est enregistre comme avec « suivi » de /predire.
     """
+    suivi = None
+    if suivi_origine is not None or suivi_reference is not None:
+        if suivi_origine is None or suivi_reference is None:
+            raise HTTPException(status_code=422, detail="Suivi : donner suivi_origine ET suivi_reference (ou aucun des deux).")
+        suivi = {"origine": suivi_origine, "reference": suivi_reference}
     contenu = fichier.file.read(inf.TAILLE_MAX_FICHIER_OCTETS + 1)  # un octet de plus : on voit le depassement sans tout lire
     if len(contenu) > inf.TAILLE_MAX_FICHIER_OCTETS:
         message = f"Fichier trop gros (plus de {inf.TAILLE_MAX_FICHIER_OCTETS} octets) : un seul moteur attendu."
         journal.enregistrer("entree_refusee", {"message": message, "source": "api", "mode": "fichier"})
         raise HTTPException(status_code=422, detail=message)
-    return estimer(contenu, sous_jeu, origine_connue, seuil_alerte)
+    return estimer(contenu, sous_jeu, origine_connue, seuil_alerte, suivi)
 
 
 @app.post("/expliquer", response_model=ReponseExplication, tags=["Explication"],
@@ -1849,6 +2152,84 @@ def supervision_journal(n: int = Query(50, ge=1, le=NB_MAX_SUPERVISION, descript
     statuts = [{"noms": "journal d'événements", "statut": STATUT_REEL,
                 "source": "fichier evenements.jsonl écrit par le serveur à chaque appel"}]
     return {"n": n, "nb": len(evenements), "evenements": evenements, "statuts": statuts}
+
+
+def statut_des_mesures(origine):
+    """
+    Statut des mesures d'un moteur enregistre : l'origine est DECLAREE par l'appelant, l'API ne peut pas la verifier.
+
+    Parameters
+    ----------
+    origine : str
+        « test_nasa », « flux_simule » ou « fichier » (valeur donnee par l'appelant dans « suivi »).
+
+    Returns
+    -------
+    dict
+        Un element de statut (noms, statut, source) : toujours « fourni par un tiers » sauf le rejeu declare simule.
+    """
+    if origine == "test_nasa":
+        return {"noms": "mesures du moteur", "statut": STATUT_TIERS,
+                "source": "fourni par un tiers : origine déclarée par l'appelant (jeu de test NASA)"}
+    if origine == "flux_simule":
+        return {"noms": "mesures du moteur", "statut": STATUT_SIMULE,
+                "source": "rejeu déclaré simulé par l'appelant : aucun avion réel n'envoie de données"}
+    return {"noms": "mesures du moteur", "statut": STATUT_TIERS,
+            "source": "fichier ou données envoyés par l'appelant : l'équipe ne les a pas produits"}
+
+
+@app.get("/historique/{id_moteur}", tags=["Historique"], summary="Historique d'un moteur enregistré", dependencies=CONSULTATION,
+         responses={404: {"description": "Moteur inconnu."}})
+def historique(
+    id_moteur: int = Path(ge=1, le=ID_MAX, description="Identifiant du moteur (champ « id_moteur » de la réponse de /predire)."),
+    limite: int = Query(bd.LIMITE_PAGE_DEFAUT, ge=1, le=bd.LIMITE_PAGE_MAX, description="Nombre maximal de CYCLES renvoyés (tous les modèles de ces cycles)."),
+    depuis_cycle: int = Query(1, ge=1, le=CYCLE_MAX, description="Premier cycle renvoyé (inclus) ; pour la page suivante, prendre « cycle_suivant »."),
+):
+    """
+    Renvoie un moteur enregistre (champ « suivi » de POST /predire) : ses informations, son nombre de lectures, ses
+    predictions par cycle et par modele (avec le modele precis : mode, empreinte des fichiers, commit) et ses alertes.
+
+    Les lectures brutes ne sont pas renvoyees ici : elles sont reservees au role supervision (GET /supervision/lectures/{id_moteur}).
+    Les predictions sont celles qui ont ete calculees et enregistrees par l'API, a partir des seules lectures du cycle et avant
+    (« premier_cycle_utilise » donne le premier cycle de la fenetre de chaque prediction). Reponse paginee par `limite` cycles :
+    « cycle_suivant » est le `depuis_cycle` de la page d'apres (null a la derniere), « nb_predictions_total » et
+    « nb_cycles_total » donnent la taille de l'historique entier.
+    """
+    contenu = bd.lire_historique(id_moteur, limite, depuis_cycle)
+    if contenu is None:
+        raise HTTPException(status_code=404, detail=f"Moteur inconnu : {id_moteur} (aucun moteur enregistré sous cet identifiant).")
+    contenu["statuts"] = [
+        {"noms": "prédictions et alertes enregistrées", "statut": STATUT_REEL,
+         "source": "enregistrées par l'API à chaque appel avec « suivi » (base SQLite du serveur)"},
+        statut_des_mesures(contenu["moteur"]["origine"]),
+        {"noms": "transmission des alertes à la GMAO", "statut": STATUT_SIMULE,
+         "source": "fichier alertes_gmao.jsonl du serveur, pas de vraie GMAO"},
+    ]
+    return contenu
+
+
+@app.get("/supervision/lectures/{id_moteur}", tags=["Supervision"], summary="Lectures brutes d'un moteur enregistré",
+         dependencies=SUPERVISION,
+         responses={401: {"description": "Clé de supervision absente ou incorrecte."},
+                    404: {"description": "Moteur inconnu."},
+                    503: {"description": "Clé de supervision non configurée (hors environnement local)."}})
+def supervision_lectures(
+    id_moteur: int = Path(ge=1, le=ID_MAX, description="Identifiant du moteur."),
+    limite: int = Query(bd.LIMITE_PAGE_DEFAUT, ge=1, le=NB_MAX_SUPERVISION, description="Nombre maximal de lectures renvoyées."),
+    depuis_cycle: int = Query(1, ge=1, le=CYCLE_MAX, description="Premier cycle renvoyé (inclus) ; pour la page suivante, prendre « cycle_suivant »."),
+):
+    """
+    Renvoie les lectures brutes (3 reglages et 21 capteurs de chaque cycle) d'un moteur enregistre, par cycle croissant.
+
+    Reservee au role supervision : le contenu brut envoye par les appelants n'est pas public, contrairement aux predictions.
+    Reponse paginee : « nb_total » est le nombre de lectures du moteur, « cycle_suivant » le `depuis_cycle` de la page d'apres.
+    """
+    contenu = bd.lire_lectures(id_moteur, limite, depuis_cycle)
+    if contenu is None:
+        raise HTTPException(status_code=404, detail=f"Moteur inconnu : {id_moteur} (aucun moteur enregistré sous cet identifiant).")
+    contenu["nb"] = len(contenu["lectures"])  # lectures de cette page ; le total est « nb_total »
+    contenu["statuts"] = [statut_des_mesures(contenu["moteur"]["origine"])]
+    return contenu
 
 
 # ---------------------------------------------------------------------------------------------------
