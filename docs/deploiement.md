@@ -6,9 +6,9 @@ Hugging Face (Docker), puis ce qui reste possible sans ce Space (section « Héb
 de Benjamin a été refusée le 2026-12-09 : les Spaces Docker demandent un abonnement PRO ([STATUS](STATUS.md), entrée du
 2026-12-09). L'hébergeur reste à décider. L'image n'a jamais été construite sur la machine de l'équipe (le moteur Docker
 n'y tournait pas) ; elle l'a été sous Linux par le job « image » de `.github/workflows/tests.yml` : `scripts/verifier_api.py`
-l'interroge dans les trois modes. Dernier run vert : 48231082961 (tête 72c0f27, 2026-12-09), 3 jobs verts ; job « tests » :
-403 réussis, 92 sautés, aucun échec attendu. Les runs antérieurs (48198673518 sur 3623b40, 48201405097 sur 10ea5fc,
-48224302337 sur c20998b) sont des étapes datées. `docker compose up` n'a jamais été lancé.
+l'interroge dans les trois modes. Run vérifié à la rédaction : 48255399564 (tête ee91f5e, 2026-12-09), 3 jobs verts ; job « tests » :
+422 réussis, 93 sautés, aucun échec attendu. Les runs antérieurs (48198673518 sur 3623b40, 48201405097 sur 10ea5fc,
+48224302337 sur c20998b, 48231082961 sur 72c0f27, 48247747051 sur 2457ce4) sont des étapes datées. `docker compose up` n'a jamais été lancé.
 
 ## Ce que contient l'image
 
@@ -16,7 +16,7 @@ l'interroge dans les trois modes. Dernier run vert : 48231082961 (tête 72c0f27,
 |---|---|---|
 | Code (`api/`, `src/`, `app/`), données C-MAPSS (`data/`), chiffres de test (`docs/resultats/`) | oui | |
 | Poids des réseaux (`models/04h/*.pt`, versionnés) | oui | mode « origine connue » : LSTM (ensemble de 5) et CNN 1D |
-| Modèles sans origine (`models/sans_origine/*.joblib`, 8 fichiers, 12,8 Mo au total, de 0,55 Mo (FD004, LightGBM) à 2,97 Mo (FD002, XGBoost), versionnés ; réentraînés au lot 10) | oui | mode « sans origine » : XGBoost et LightGBM. Sans eux, le job « image » échouerait (`/sante` « degrade », 503) |
+| Modèles sans origine (`models/sans_origine/*.joblib`, 8 fichiers, 12,8 Mo au total, de 0,55 Mo (FD004, LightGBM) à 2,97 Mo (FD002, XGBoost), versionnés ; réécrits au lot 12, commit e310e37, mêmes chiffres de test) | oui | mode « sans origine » : XGBoost et LightGBM. Sans eux, le job « image » échouerait (`/sante` « degrade », 503) |
 | Modèles à arbres « origine connue » (`models/*.joblib`, 231 Mo, non versionnés) | **non** | Random Forest, XGBoost, LightGBM et référence naïve de ce mode sont absents |
 | `sorties/` (prédictions préparées, journal) | non (le journal est recréé vide) | les pages de l'interface qui lisent `sorties/` disent ce qui manque |
 
@@ -42,6 +42,10 @@ docker run -p 7860:7860 aero-predict-api
 Sans Docker : `uvicorn api.principal:app --port 8000`. Pour vérifier de bout en bout (lance l'API, fait les appels,
 l'arrête) : `python scripts/verifier_api.py` ; pour un service déjà lancé : `python scripts/verifier_api.py --url <adresse>`.
 Le script sort avec le code 1 si une réponse n'est pas un 200 ou si une RUL n'est pas finie.
+
+## Latence mesurée (hors Docker, hors réseau)
+
+Mesure du 2026-12-09 par `python scripts/mesurer_performances.py --api` (code au commit 2457ce4) : un processus uvicorn, un client sur 127.0.0.1, 240 appels par cas après 10 de chauffe, charge de la machine 5,6 à 6,5. 95e centile : 68,4 ms pour `/predire` avec l'origine connue (moteur de 31 cycles ; 48,5 ms pour un moteur de 303 cycles), 11,3 et 18,8 ms en mode « sans origine » (mêmes moteurs ; modèles de FD003, choisis par la détection « auto »), 59,4 ms pour `/predire/fichier`, 35,5 ms pour `/sante` ; démarrage : 7,0 s jusqu'à la première réponse de `/sante`. Donné pour information face à EX-23 (200 ms), qui mesure une prédiction par modèle et non un appel HTTP complet. **Non mesuré** : l'image Docker, un vrai réseau (TLS, répartiteur), des clients simultanés (le serveur calcule sous un verrou), les moteurs de FD002 à FD004, la latence par modèle (préparation + modèle) des modèles « sans origine ». Un hébergeur à 512 Mo ou un Space qui s'endort ajouteraient leurs propres temps. Valeurs et données brutes : [`resultats/mesures/`](resultats/mesures/README.md), section « Latence HTTP de l'API ».
 
 ## Mettre l'API en ligne sur Hugging Face Spaces
 

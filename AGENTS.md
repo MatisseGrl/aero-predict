@@ -87,7 +87,7 @@ Avant de coder le schéma SQL (`engines` / `sensor_readings` / `predictions`), m
 - **Phase 1 (EDA et préparation) : terminée**, voir [`docs/01_eda_preparation.md`](docs/01_eda_preparation.md).
 - **Phase 2 (Target engineering) : terminée**, voir [`docs/02_target_engineering.md`](docs/02_target_engineering.md).
 - **Phase 3 (Modélisation baseline XGBoost) : terminée**, voir [`docs/03_modelisation.md`](docs/03_modelisation.md) (dont le diagnostic biais/variance, section 6 : RMSE train 10.94 vs validation 16.86 ; et l'échelle de l'erreur, section 7 : 2.5 fois mieux que la baseline moyenne, R² validation 0.835, benchmark exploratoire 18.97 battu depuis : EX-06 satisfaite, RMSE de test de FD001 de 11,16 pour l'ensemble de 5 LSTM et de 12,78 pour XGBoost, voir le README et la matrice de conformité).
-- **Phase 4 (Évaluation) : terminée, validée par Matisse le 2026-11-07**, selon le protocole d'évaluation ([`docs/protocole_evaluation.md`](docs/protocole_evaluation.md)). Limites connues listées dans l'entrée « Phase 4 marquée terminée » (2026-11-07) de [`docs/STATUS.md`](docs/STATUS.md) : courbe d'apprentissage et métriques de classification non démontrées pour les réseaux 04h. La recherche Optuna des réseaux a été faite sur FD003 et FD004 le 2026-11-08 (FD004 non confirmé, réglages du 03b gardés) ; seuls les arbres de FD002 à FD004 ne sont pas réglés (CO-23 partielle).
+- **Phase 4 (Évaluation) : terminée, validée par Matisse le 2026-11-07**, selon le protocole d'évaluation ([`docs/protocole_evaluation.md`](docs/protocole_evaluation.md)). Limites connues listées dans l'entrée « Phase 4 marquée terminée » (2026-11-07) de [`docs/STATUS.md`](docs/STATUS.md) : courbe d'apprentissage et métriques de classification non démontrées pour les réseaux 04h. La recherche Optuna des réseaux a été faite sur FD003 et FD004 le 2026-11-08 (FD004 non confirmé, réglages du 03b gardés) ; les arbres de FD002 à FD004 ne sont pas réglés (CO-23 partielle) ; ceux de FD001 sont réglés en partie : Random Forest et LightGBM par Optuna (40 essais, code non versionné, sans règle écrite ni confirmation), XGBoost final adopté à +0,229 cycle, sous le seuil de 0,3, par une exception décidée après coup, sans ADR (détail : `docs/04_evaluation.md` §3.3 et §4). Le document de la Phase 4, [`docs/04_evaluation.md`](docs/04_evaluation.md), a été écrit le 2026-12-09 et n'a pas été relu par l'équipe.
 - **Phase 5 (Explicabilité + dashboard) : en partie.** Tableau de bord Streamlit depuis le 2026-11-05 (5 pages depuis le 2026-12-09) ; influence des capteurs (arbres seulement) et intervalle autour de la RUL livrés le 2026-12-08, avec des limites écrites ; pas encore validés par l'équipe.
 - **Phase 6 (plateforme, bonus) : en partie, depuis le 2026-12-09.** Construits : API FastAPI (`api/`), modèles « sans origine » (`src/sans_origine.py`), image Docker (construite et interrogée par le job `image` de l'intégration continue), page « Estimer un nouveau moteur ». **Non faits** : mise en ligne (rien n'est en ligne, hébergement à décider ; le Space Hugging Face a été refusé sans abonnement PRO), `docker compose up` (jamais lancé), authentification, base de données, MLflow, Transformer. Les ADR-0009 à 0012 sont « Proposée » : aucun membre de l'équipe ne les a validées. Détail et chiffres : [`docs/STATUS.md`](docs/STATUS.md), lot 10.
 - Un notebook exploratoire pré-existant avait établi un **benchmark empirique** sur FD001 avant la mise en place de ce process : Random Forest, RMSE test = 18.97, Score NASA test = 1053.9 (détail dans le README). Il n'a suivi ni la normalisation, ni le lissage, ni la documentation par phase. Le fichier a depuis été supprimé (voir [ADR-0006](docs/decisions/0006-suppression-baseline-exploratoire.md)) ; seul le chiffre de référence est conservé, dans le README et `docs/00_etat_de_l_art.md`.
@@ -100,7 +100,7 @@ Avant de coder le schéma SQL (`engines` / `sensor_readings` / `predictions`), m
 
 ## Structure du repo
 
-Arborescence vérifiée le 2026-12-09 avec `git ls-files` (état du lot 10). Les dossiers `sorties/` (journaux et sorties de calcul) et `.venv/` ne sont pas versionnés.
+Arborescence vérifiée le 2026-12-09 avec `git ls-files` (état du lot 12). Les dossiers `sorties/` (journaux et sorties de calcul) et `.venv/` ne sont pas versionnés.
 
 ```
 aero-predict/
@@ -157,7 +157,7 @@ aero-predict/
 │   ├── nuit_04h.sh, nuit_04h_fd003_fd004_mac.sh         # calculs de nuit (arrêt : arreter_04h*.sh)
 │   ├── sauvegarder_poids_04h.py, publier_reseaux_04h.py # poids des réseaux (models/04h/)
 │   ├── generer_predictions_arbres.py, valider_arbres_finaux.py # arbres finaux
-│   ├── mesurer_performances.py, mesurer_incertitude.py, mesurer_robustesse.py, calibrer_intervalles.py # mesures (docs/resultats/)
+│   ├── mesurer_performances.py (latence des modèles ; `--api` : latence HTTP de l'API), mesurer_incertitude.py, mesurer_robustesse.py, calibrer_intervalles.py # mesures (docs/resultats/)
 │   ├── entrainer_sans_origine.py # entraîne et évalue les 8 modèles « sans origine » ; écrit docs/resultats/sans_origine/
 │   ├── essayer_remplacement.py # essai de remplacement de XGBoost par LightGBM dans une copie ; écrit docs/resultats/remplacement/
 │   ├── verifier_api.py        # lance l'API, l'interroge comme un client, l'arrête (code 1 au moindre échec ; utilisé par le job image)
@@ -184,12 +184,13 @@ aero-predict/
     ├── cahier_des_charges.md  # référence complète du projet
     ├── 00_brief_original.md   # brief pédagogique source (Digityser)
     ├── 00_etat_de_l_art.md ... 03_modelisation.md # documentation technique par phase (phases terminées)
+    ├── 04_evaluation.md       # document de la Phase 4 (écrit le 2026-12-09, non relu par l'équipe) : ce que le protocole couvre, par famille de modèles
     ├── 04_pistes_non_retenues.md # ce qui a été essayé et écarté
     ├── protocole_evaluation.md   # protocole d'évaluation obligatoire (règle 11)
     ├── comparaison_v1_v2.md   # comparaison avant / après la réorganisation
     ├── plan_refonte_notebooks.md # plan de la réorganisation (historique, ADR-0008)
     ├── retour_experience.md   # retour d'expérience du projet
-    ├── deploiement.md         # lancer l'API avec Docker ; étapes de mise en ligne (non faite ; écrit pour un Space refusé ; mis à jour au lot 10 : état de l'API, options gratuites)
+    ├── deploiement.md         # lancer l'API avec Docker ; étapes de mise en ligne (non faite ; écrit pour un Space refusé ; mis à jour aux lots 10 et 12 : état de l'API, options gratuites, latence mesurée)
     ├── STATUS.md              # état global : phase actuelle, dernière modif (qui/quoi/pourquoi)
     ├── decisions/             # ADR : décisions structurantes, jamais réécrites une fois actées
     │   ├── template.md
@@ -197,17 +198,17 @@ aero-predict/
     ├── exigences/             # exigences testables (exigences.csv) et leur mode d'emploi
     ├── recette/               # matrice de conformité (matrice_conformite.md, générée)
     ├── livrables/             # 13 des 15 documents à déposer, en Markdown (103 et 209 : exports fournis par l'équipe), `pdf/` (générés), `figures/`
-    ├── figures/               # figures citées par les documents de phase
+    ├── figures/               # figures citées par les documents de phase ; `sans_origine/` : 7 figures du modèle sans origine
     ├── soutenances/           # consignes de la soutenance 2 (PDF)
     └── resultats/             # chiffres versionnés, produits par les scripts
         ├── 03b/               # réseaux à réglages fixés à l'avance (exécution du 2026-11-04) : validation croisée, test, candidats
         ├── 04h/               # recherche Optuna et confirmations des réseaux
         ├── incertitude/       # bootstrap sur les moteurs de test
         ├── intervalles/       # calibration des intervalles de prédiction
-        ├── mesures/           # latence, performances et durées de la démonstration
+        ├── mesures/           # latence des modèles, latence HTTP de l'API (`api_*.json`) et durées de la démonstration
         ├── remplacement/      # essai de remplacement de XGBoost par LightGBM (généré)
         ├── robustesse/        # historique tronqué, bruit, capteur figé
-        └── sans_origine/      # protocole des modèles « sans origine », étendu au lot 10 mais partiel (tableau fait / partiel / non fait dans son README ; généré par scripts/entrainer_sans_origine.py)
+        └── sans_origine/      # protocole des modèles « sans origine », étendu aux lots 10 et 12 mais partiel (tableau fait / partiel / non fait dans son README ; généré par scripts/entrainer_sans_origine.py)
 ```
 
 ## Ce que je ne veux pas

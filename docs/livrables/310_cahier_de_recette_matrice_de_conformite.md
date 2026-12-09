@@ -5,9 +5,11 @@ pages_max: 3
 date_redaction: 2026-12-09
 ---
 
+<style>table{font-size:8pt} p{font-size:9pt}</style>
+
 ## Version testée et taux de conformité
 
-**Version testée** : commit `935de3b`, run du 2026-12-09 (05:46 CET), Python 3.13.9, macOS arm64 ; **495 tests réussis**, 0 échoué, 0 sauté (pytest : 228 s) ; sans artefact (`c20998b`, [STATUS](../STATUS.md)) : 391 réussis, 103 sautés, 1 échec attendu (un test sauté ne prouve rien). Intégration continue : 3 jobs verts, dont « image », sur la tête `72c0f27` ([run 48231082961](https://github.com/MatisseGrl/aero-predict/actions/runs/48231082961)) : sous Linux, 403 réussis, 92 sautés, aucun échec attendu. « Satisfaite » : tous les tests liés réussissent ; les autres statuts viennent de [exigences.csv](../exigences/exigences.csv) ou d'un test en échec. Tests et code écrits en grande partie avec Claude Code, relus par des agents, sans relecture par un membre ([STATUS.md](../STATUS.md)).
+**Version testée** : commit `6f02751` (matrice écrite au commit `ee91f5e`), run du 2026-12-09 (08:50 CET), Python 3.13.9, macOS arm64 ; **515 tests réussis**, 0 échoué, 0 sauté (pytest : 247 s) ; sans artefact (message du commit `2457ce4`) : 410 réussis, 105 sautés (un test sauté ne prouve rien). Intégration continue : 3 jobs verts, dont « image », sur la tête `ee91f5e` ([run 48255399564](https://github.com/MatisseGrl/aero-predict/actions/runs/48255399564)) : sous Linux, 422 réussis, 93 sautés ; même résultat vert sur `2457ce4` (run 48247747051). « Satisfaite » : tous les tests liés réussissent ; les autres statuts viennent de [exigences.csv](../exigences/exigences.csv) ou d'un test en échec. Tests et code écrits en grande partie avec Claude Code, relus par des agents, sans relecture par un membre ([STATUS.md](../STATUS.md)).
 
 | Statut | Périmètre initial | Hors bonus |
 |---|---|---|
@@ -21,7 +23,7 @@ date_redaction: 2026-12-09
 
 **Périmètre initial** : 80 lignes ([204](204_specifications_exigences_testables.md)). **Hors bonus** : 73 lignes, sans les 7 lignes bonus (CO-19, EX-19 à EX-24) ; **pas un périmètre décidé par l'équipe**, seulement le calcul dans le sens de l'[ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md), **proposée et non validée** ; SE-01 et SE-02 (non satisfaites) et SE-05 (partiellement) restent des écarts hors bonus ; EX-20 (bonus) est satisfaite, EX-22 et EX-24 partielles. SE-03 est passée à partiellement satisfaite le 2026-12-09. Indispensables (58) : 49 satisfaites, 8 partiellement, 1 non testée, 0 non satisfaite.
 
-**Preuves datées.** EX-23 : mesure du 2026-12-08, commit `9781d44`. Revues (PA-02, DO-04, DO-06, CO-02, CO-30, EX-13, EX-21) : **non relues**, ni date ni relecteur ; démonstrations (SE-01, SE-02, DO-03, CO-19, EX-19) : non livrées ; EX-24 : `docker compose up` jamais lancé. **API** : prête, **non mise en ligne**, hébergement à décider (Space Hugging Face refusé le 2026-12-09). Le mode sans origine n'a pas d'exigence écrite et son protocole d'évaluation est incomplet ([205](205_plan_de_validation.md)). **IH-06, IH-08** : affichage tenu ; limites en CO-28 et CO-25.
+**Preuves datées.** EX-23 : mesure du 2026-12-08, commit `9781d44` ; latence HTTP de l'API mesurée à part le 2026-12-09 (commit `2457ce4`), pour information. Revues (PA-02, DO-04, DO-06, CO-02, CO-30, EX-13, EX-21) : **non relues**, ni date ni relecteur ; démonstrations (SE-01, SE-02, DO-03, CO-19, EX-19) : non livrées ; EX-24 : `docker compose up` jamais lancé. **API** : prête, **non mise en ligne**, hébergement à décider (Space Hugging Face refusé le 2026-12-09). Le mode sans origine n'a pas d'exigence écrite et son protocole d'évaluation, étendu le 2026-12-09, reste partiel ([205](205_plan_de_validation.md)). **IH-06, IH-08** : affichage tenu ; limites en CO-28 et CO-25.
 
 ## Exigences satisfaites (56)
 
@@ -65,10 +67,10 @@ Méthode : test automatique, sauf EX-23 (mesure). Énoncés : [document 204](204
 | <span style="white-space:nowrap">EX-09</span> | décisions des 8 fichiers de confirmation conformes à la règle | [exigences](../../tests/test_exigences.py) |
 | <span style="white-space:nowrap">EX-11</span>, <span style="white-space:nowrap">EX-12</span> | fichier sans ces métriques refusé ; 4 sous-jeux calculés, tableaux complets par sous-jeu et par modèle | [contrat_predictions](../../tests/test_contrat_predictions.py), [exigences](../../tests/test_exigences.py), [evaluation_sous_jeu](../../tests/test_evaluation_sous_jeu.py) |
 | <span style="white-space:nowrap">EX-15</span> | écart maximal < 1e-4, 6 modèles × 4 sous-jeux | [anti_triche](../../tests/test_anti_triche.py) |
-| <span style="white-space:nowrap">EX-17</span> | 0 échec, 0 test sauté, macOS et Python 3.13 | [tests/](../../tests/) : 495 réussis avec les modèles ; sans artefact : 391 réussis, 103 sautés, 1 échec attendu (`c20998b`) |
+| <span style="white-space:nowrap">EX-17</span> | 0 échec, 0 test sauté, macOS et Python 3.13 | [tests/](../../tests/) : 515 réussis avec les modèles ; sans artefact : 410 réussis, 105 sautés (`2457ce4`) |
 | <span style="white-space:nowrap">EX-18</span> | 100 % des fonctions et classes de src/, app/, scripts/, tests/ (le test contrôle aussi api/) | [exigences](../../tests/test_exigences.py) |
 | <span style="white-space:nowrap">EX-20</span> | API FastAPI, `POST /predict` (alias de `/predire`) : tests sans serveur, dont un avertissement par modèle indisponible ; image interrogée sous Linux (« origine connue » : LSTM et CNN 1D seulement) ; non mise en ligne, hébergement à décider | [api](../../tests/test_api.py), [verifier_api.py](../../scripts/verifier_api.py) |
-| <span style="white-space:nowrap">EX-23</span> | p95 ≤ 200 ms par modèle, 4 sous-jeux (mesuré : 27,2 ms au pire ; 7 modèles × 4 sous-jeux, au commit `9781d44` ; modèles sans origine et API non mesurés) | [mesures](../../tests/test_mesures.py), [données de mesure](../resultats/mesures/README.md) |
+| <span style="white-space:nowrap">EX-23</span> | p95 ≤ 200 ms par modèle, 4 sous-jeux (mesuré : 27,2 ms au pire ; 7 modèles × 4 sous-jeux, au commit `9781d44` ; modèles sans origine non mesurés en direct ; API mesurée à part, p95 de 11,3 à 68,4 ms, 240 appels par cas, pour information : autre geste) | [mesures](../../tests/test_mesures.py), [données de mesure](../resultats/mesures/README.md) |
 | <span style="white-space:nowrap">SC-01</span>, <span style="white-space:nowrap">SC-02</span> | meilleur modèle < 18,91 (RMSE) et < 1082,6 (score NASA), XGBoost à la soutenance 1 | [exigences](../../tests/test_exigences.py) |
 
 ## Écarts : critère, cause, conséquence, action (24)

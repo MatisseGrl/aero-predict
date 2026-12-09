@@ -40,7 +40,7 @@ orientation: paysage
 
 **Livré le 2026-12-09** : une API (EX-20 et CO-31 satisfaites). **Partiel** : image Docker construite en intégration continue, `docker compose up` jamais lancé (EX-24) ; rejeu sans appel de l'API ni base (EX-22) ; validation des entrées (SE-03), passée de satisfaite à partielle le 2026-12-09 : deux sous-jeux à un régime de vol sont indiscernables, et sous 10 cycles le nombre de régimes n'est pas fiable. **Non livré** : mise en ligne de l'API (Space refusé, hébergeur à décider), MLflow, authentification et rôles, base SQL, Transformer, séquences conservées (DO-03, écartées sans décision écrite ; les données prétraitées, DO-02, sont partielles). **Non satisfaites** : SE-01, SE-02, DO-03, CO-19, EX-19, EX-21.
 
-<p class="petit">80 exigences = 54 services (soutenance 1, 2026-10-01) + 24 exigences (rapport de prototypage, 2026-11-08) + 2 critères de réussite. Périmètre des autres lignes : ADR-0010, statut « Proposée », non validée par l'équipe. Sources : [matrice de conformité](../recette/matrice_conformite.md) (commit 935de3b, 495 tests réussis), [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée).</p>
+<p class="petit">80 exigences = 54 services (soutenance 1, 2026-10-01) + 24 exigences (rapport de prototypage, 2026-11-08) + 2 critères de réussite. Périmètre des autres lignes : ADR-0010, statut « Proposée », non validée par l'équipe. Sources : [matrice de conformité](../recette/matrice_conformite.md) (commit testé 6f02751, 515 tests réussis), [ADR-0010](../decisions/0010-perimetre-de-la-livraison-finale.md), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée).</p>
 
 </div>
 <div class="diapo">
@@ -74,9 +74,10 @@ orientation: paysage
 
 | Élément | État au 2026-12-09 | Preuve |
 |---|---|---|
-| API FastAPI : `/sante`, `/modeles`, `POST /predire` (alias `/predict`), `/predire/fichier`, `/docs` | **livrée** ; mêmes refus que l'application, chaque appel journalisé ; un avertissement par modèle indisponible, `/sante` « degrade » si un modèle présent est illisible, champ « fiabilité » (mode sans origine) | [tests/test_api.py](../../tests/test_api.py) |
+| API FastAPI : `/sante`, `/modeles`, `POST /predire`, `/predire/fichier`, `/moteurs-test/…`, `/docs` | **livrée** ; mêmes refus que l'application, chaque appel journalisé ; un avertissement par modèle indisponible, `/sante` « degrade » si un modèle présent est illisible, champ « fiabilité » (mode sans origine) | [tests/test_api.py](../../tests/test_api.py) |
 | Page « Estimer un nouveau moteur » | **livrée** ; mode « sans origine » par défaut, son coût affiché à l'écran, estimation « peu fiable » sous 54 vols observés | [tests/test_page_estimer.py](../../tests/test_page_estimer.py) |
-| Image Docker | **construite et interrogée** sous Linux, dans les 3 modes, par l'intégration continue (3 jobs verts, dernier run 48231082961, tête 72c0f27) | [tests.yml](../../.github/workflows/tests.yml) |
+| Image Docker | **construite et interrogée** sous Linux, dans les 3 modes, par l'intégration continue (3 jobs verts, run 48255399564, tête ee91f5e) | [tests.yml](../../.github/workflows/tests.yml) |
+| Latence HTTP de l'API | **mesurée** en local, un processus, 240 appels par cas après 10 de chauffe : p95 de 68,4 ms (`/predire`, origine connue, moteur de 31 cycles), 48,5 ms (303 cycles), 11,3 et 18,8 ms (sans origine), 59,4 ms (`/predire/fichier`), 35,5 ms (`/sante`) ; **pour information** face à EX-23 (200 ms, autre geste), sans réseau réel ni appels simultanés | [mesures](../resultats/mesures/README.md) |
 | `docker compose up` | **jamais lancé** : le moteur Docker est arrêté sur la machine de l'équipe | [déploiement](../deploiement.md) |
 | Mise en ligne | **non faite** : le Space Hugging Face prévu a été refusé à la création le 2026-12-09 (les Spaces Docker demandent un abonnement PRO) ; **non mise en ligne, hébergement à décider** par l'équipe | [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) |
 
@@ -101,7 +102,7 @@ Scénarios 1 à 3 et 6 observés le 2026-12-08, 7 à 9 le 2026-12-09 (durées de
 | 6. Cas limite | FD004, moteur 25 : XGBoost surestime de 26 cycles, dit et non caché |
 | 7. Moteur suivi en cours de vie | page « Estimer » : mêmes valeurs avec ou sans les premiers cycles en mode sans origine ; le mode « premier vol connu » refuse le fichier |
 | 8. L'API | `uvicorn`, `/docs`, `POST /predire` : même réponse que la page ; calcul local, **non en ligne** |
-| 9. Manipulations imprévues | réglage changé : résultat effacé ; bruit plausible accepté sans avertissement ; « Tester un moteur » refuse un suivi en cours de vie ; modèle illisible : réponse avec l'autre modèle, `/sante` « dégradé » |
+| 9. Manipulations imprévues | réglage changé : résultat effacé ; bruit plausible accepté sans avertissement ; « Tester un moteur » refuse un suivi en cours de vie ; modèle illisible : réponse avec l'autre modèle, `/sante` « degrade » |
 
 <p class="petit">Durées de la fiche 314 : 5, 5, 6, 2, 5, 4, 3, 3 et 3 minutes. Préenregistrés : vraie RUL, tableau « Comparer », couvertures, chiffres publiés ; simulés : flux de vols, boîte GMAO ; non montrés : image Docker (vérifiée en intégration continue seulement), base, authentification, MLflow, Transformer. Plan B : `notebooks/resultats/FD001.ipynb`. Résultats chiffrés, statuts et durées : [314 scénarios](314_scenarios_de_demonstration.md), [durées mesurées](../resultats/mesures/README.md).</p>
 
@@ -118,9 +119,9 @@ Scénarios 1 à 3 et 6 observés le 2026-12-08, 7 à 9 le 2026-12-09 (durées de
 </div>
 <div>
 
-- **Problème** : les modèles actuels supposent d'avoir vu le moteur neuf. Dans l'usage visé (demande du 2026-12-09), on ne connaît sûrement pas le premier vol ; aucun utilisateur ne l'a confirmé.
+- **Problème** : les modèles actuels supposent d'avoir vu le moteur neuf. L'usage visé (demande du 2026-12-09) ne connaît sûrement pas le premier vol ; aucun utilisateur ne l'a confirmé.
 - **Solution** : dernière valeur lissée et pente de chaque capteur sur les W derniers vols : W = 50 (40 pour FD003), réglages Optuna en validation croisée. Invariance prouvée à 1e-9 près ([tests](../../tests/test_sans_origine.py)).
-- **Ce que l'extension du protocole (lot 10, partiel) a changé** : le RMSE baisse (13,82 à 13,73 sur FD001) mais l'écart au suivi tardif passe de 0,116 à 1,884 cycle (21,63 pour les modèles actuels) ; diagnostic pli par pli : sur-apprentissage dans 17 plis sur 20 pour XGBoost (erreur de validation de 1,5 à 3,5 fois celle d'entraînement dans ces plis) ; avec les 10 derniers vols seulement, le rappel des alertes tombe à 19,8 % en validation croisée sur FD001 (88,5 % avec tout le suivi).
+- **Ce que l'extension du protocole (lot 10, partielle) a changé** : le RMSE baisse (13,82 à 13,73 sur FD001) mais l'écart au suivi tardif passe de 0,116 à 1,884 cycle (21,63 pour les modèles actuels) ; diagnostic pli par pli : sur-apprentissage dans 17 plis sur 20 pour XGBoost ; avec les 10 derniers vols seulement, le rappel des alertes tombe à 19,8 % en validation croisée sur FD001 (88,5 % avec tout le suivi). Lot 12 : classifieur dédié, courbes, importance, 7 figures ; chiffres de test inchangés.
 - **Arbitrage, décision de l'équipe, non tranchée** : précision avec un suivi long (W = 50) ou suivi plus court (W plus petit, moins précis) ; sous 54 vols, l'API et la page marquent l'estimation « peu fiable ».
 
 | RMSE de test, XGBoost | K = 0, sans origine | K = 0, actuel | K = 100, sans origine | K = 100, actuel |
@@ -133,7 +134,7 @@ Scénarios 1 à 3 et 6 observés le 2026-12-08, 7 à 9 le 2026-12-09 (durées de
 </div>
 </div>
 
-<p class="petit">K = cycles retirés au début (K = 0 : premier vol connu) ; pour K = 100 il reste moins de moteurs, les plus longs : seule la figure compare à moteurs constants. Limites : pas de réseau sans origine ; protocole partiel (ni importance par variable, ni figures) ; la limite de 54 vols découle de W (W + 4), pas d'une mesure ; pas de classifieur d'alerte dédié. Fichier inconnu : FD001 lu par le modèle de FD003, RMSE 11,10 contre 10,55 hors pli avec le modèle de FD001. Source : [résultats sans origine](../resultats/sans_origine/README.md) (commit c20998b et modifications locales non commitées), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée, complément du 2026-12-09).</p>
+<p class="petit">K = cycles retirés au début (K = 0 : premier vol connu) ; à K = 100 il reste moins de moteurs : seule la figure compare à moteurs constants. Limites : pas de réseau sans origine ; protocole avancé, pas complet (entre autres : §3 partiel, ni recherche aléatoire ni validation croisée imbriquée, courbes de validation et permutation pour XGBoost seulement) ; 54 vols = W + 4, pas une mesure. Fichier inconnu : FD001 lu par le modèle de FD003, RMSE 11,10 contre 10,55 hors pli avec le modèle de FD001. Source : [résultats sans origine](../resultats/sans_origine/README.md) (commit aa2e9b8, arbre propre), [ADR-0012](../decisions/0012-api-modele-sans-origine-et-mise-en-ligne.md) (proposée, complément du 2026-12-09).</p>
 
 </div>
 <div class="diapo grand">
@@ -142,16 +143,16 @@ Scénarios 1 à 3 et 6 observés le 2026-12-08, 7 à 9 le 2026-12-09 (durées de
 
 | Preuve | Résultat |
 |---|---|
-| Avec les modèles (Mac arm64) | **495 réussis**, 0 échec, 0 sauté (commit `935de3b`) |
-| Copie sans artefact | **391 réussis, 103 sautés**, 1 échec attendu, sur 495 (commit `c20998b`, [STATUS](../STATUS.md)) |
-| Intégration continue (Linux x86_64) | **3 jobs verts** : tests (403 réussis, 92 sautés), rejeu de FD001, image (dernier run 48231082961, tête 72c0f27) |
+| Avec les modèles (Mac arm64) | **515 réussis**, 0 échec, 0 sauté (commit testé `6f02751`) |
+| Copie sans artefact | **410 réussis, 105 sautés** sur 515 (commit `2457ce4`, message du commit ; un test sauté ne prouve rien) |
+| Intégration continue (Linux x86_64) | **3 jobs verts** : tests (422 réussis, 93 sautés), rejeu de FD001, image (run 48255399564, tête ee91f5e ; antérieur : 48247747051) |
 | XGBoost final de FD001, RMSE (score NASA) | Machine de Matisse **12,73** (223,5) ; Mac arm64 **12,78** (232,5) ; Linux **12,44** (210,1) |
 
 - **XGBoost dépend de la plateforme** : cause non établie ; la tolérance de 0,10 (ADR-0009) est **infirmée** ; [ADR-0011](../decisions/0011-reference-xgboost-par-plateforme.md), proposée. Rejoués à l'identique sous Linux : référence naïve, Random Forest, LightGBM, ensemble de 5 LSTM.
 - **Remplacer un composant** : XGBoost par LightGBM, essayé dans une copie ; 2 lignes changées, l'entraînement s'arrête sur un chiffre figé, 12 tests échouent sur 495 ([rapport](../resultats/remplacement/README.md)). Un défaut de forme de sortie, corrigé au même commit (464fd11, [test](../../tests/test_remplacement.py)), n'apparaît pas dans le rapport.
 - **Non détecté** : corruption silencieuse d'un `.pt`. **Non essayé** : Windows, une personne extérieure à l'équipe, `docker compose up`, la recette complète sur l'état final du code.
 
-<p class="petit">Sources : [matrice](../recette/matrice_conformite.md) (935de3b), [STATUS](../STATUS.md), [tests.yml](../../.github/workflows/tests.yml), [tests/test_pannes.py](../../tests/test_pannes.py), [312](312_qualite_technique_et_integration.md) §4.</p>
+<p class="petit">Sources : [matrice](../recette/matrice_conformite.md) (6f02751), [STATUS](../STATUS.md), [tests.yml](../../.github/workflows/tests.yml), [tests/test_pannes.py](../../tests/test_pannes.py), [312](312_qualite_technique_et_integration.md) §4.</p>
 
 </div>
 <div class="diapo">
@@ -164,7 +165,7 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 |---|---|---|---|
 | RMSE (cycles) | FD001 < 18,97 (cb523ed, 2026-09-21), puis < 18,91 (SC-01) : 9d15fe0, 2026-09-27, repris slide 1 de la soutenance 1 (2026-10-01, hors dépôt) | Ensemble LSTM : FD001 **11,16** [9,06 ; 13,47] ; FD002 22,38 ; FD003 13,30 ; FD004 23,75 | [incertitude](../resultats/incertitude/README.md) |
 | Score NASA | FD001 < 1 053,9 (cb523ed), puis < 1 082,6 (SC-02) : mêmes sources | FD001 **227** [114 ; 421] | incertitude |
-| Latence p95 (ms) | ≤ 200 : commit `0bf69cd`, 2026-11-04, écrit pour un autre geste, appliqué tel quel | pire p95 **27,2** (CNN 1D, FD003) | [mesures](../resultats/mesures/README.md) |
+| Latence p95 (ms) | ≤ 200 : commit `0bf69cd`, 2026-11-04, écrit pour un autre geste, appliqué tel quel | pire p95 **27,2** (CNN 1D, FD003) ; appel HTTP de l'API, pour information : p95 de **11,3 à 68,4** (`/predire`) | [mesures](../resultats/mesures/README.md) |
 | Couverture de l'intervalle | 90 % : fixé le 2026-12-08, avec la mesure | arbres **66,5 à 84 %** sur les 4 sous-jeux | [intervalles](../resultats/intervalles/README.md) |
 | Surestimés de plus de 20 cycles, alertes manquées | aucun objectif antérieur ; 20 et 30 cycles sont des hypothèses de travail | FD001, ensemble LSTM : 4 surestimés sur 100 moteurs ; 0 alerte manquée sur 25 moteurs à vraie RUL au plus 30 | incertitude |
 | Exigences satisfaites | aucun objectif antérieur | **70 %** strict (56 sur 80) | [matrice](../recette/matrice_conformite.md) |
@@ -179,11 +180,13 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 
 ## 8. Résultats avec leur incertitude : le classement ne tient pas partout
 
-<img src="figures/fig_b_rmse_incertitude.png" alt="RMSE de test par sous-jeu et par modèle, avec l'intervalle à 95 % par bootstrap sur les moteurs" style="width:92%">
+<img src="figures/fig_b_rmse_incertitude.png" alt="RMSE de test par sous-jeu et par modèle, avec l'intervalle à 95 % par bootstrap sur les moteurs" style="width:80%">
 
 - **FD001** : ensemble LSTM 11,16 [9,06 ; 13,47] contre XGBoost 12,78 [10,61 ; 14,97] ; écart apparié −1,62 [−3,47 ; +0,15], il contient 0 : **non concluant**.
 - **FD002 et FD004** : l'ensemble est meilleur (−1,22 [−2,02 ; −0,44] et −0,92 [−1,72 ; −0,21]). **FD003** : XGBoost fait mieux dans 92 % des tirages, non concluant.
-- **Deux méthodes, deux conclusions** : ces intervalles viennent d'un bootstrap sur les moteurs (2 000 tirages) ; le test de Wilcoxon sur l'erreur absolue par moteur, corrigé par Bonferroni sur 21 paires, ne trouve l'écart ensemble LSTM contre XGBoost significatif sur aucun sous-jeu (FD002 : p = 0,10, [notebook FD002](../../notebooks/resultats/FD002.ipynb) ; FD004 : p = 0,12, [notebook FD004](../../notebooks/resultats/FD004.ipynb), section 6).
+- **Deux méthodes, deux conclusions** : ces intervalles viennent d'un bootstrap sur les moteurs (2 000 tirages) ; Wilcoxon sur l'erreur absolue par moteur, corrigé par Bonferroni sur 21 paires : écart ensemble LSTM contre XGBoost significatif sur aucun sous-jeu (FD002 : p = 0,10, [notebook FD002](../../notebooks/resultats/FD002.ipynb) ; FD004 : p = 0,12, [notebook FD004](../../notebooks/resultats/FD004.ipynb), section 6).
+
+- **Règle de départage de FD001 écrite après coup** : le choix entre 5 LSTM et 5 LSTM + 5 CNN 1D a été écrit après le calcul de nuit , sur la validation (écart de 0,02 cycle) ; elle écarte l'ensemble meilleur au test (10,97 contre 11,16). FD003 et FD004 (calcul du 2026-11-08) : règle avant le calcul. FD002, calculé la même nuit que FD001, elle est écrite après, sans effet (gain 0,17 face au LSTM seul ; 9,72 contre 9,50 face aux 5 LSTM). La [Phase 4](../04_evaluation.md) §5 dit « avant » pour FD002 : fausse, à corriger dans ce document.
 
 <p class="petit">Sources : [incertitude](../resultats/incertitude/README.md) (mesure faite une fois sur le test, rien choisi d'après). XGBoost : valeur du Mac arm64, elle varie selon la plateforme (diapositive 6).</p>
 
@@ -221,10 +224,11 @@ Mesures sur les tests officiels C-MAPSS, une prédiction par moteur à son derni
 
 - **Essayée par un agent** (Claude Code) dans une copie propre, plus l'intégration continue sous Linux. Aucun membre ni tiers ne l'a suivie ; ni Windows, ni navigateur réel.
 - **Aucun document de la finale (101 à 315) n'a été relu par un membre.** Écrit avec Claude Code, dirigé par des membres ; deux jurys blancs d'agents : 77 corrections au premier, aucun critère au vert au second.
+- **Document de Phase 4** ([04_evaluation](../04_evaluation.md)) : Phase validée le 2026-11-07, document écrit le 2026-12-09, non relu par l'équipe. Il révèle la règle de départage de FD001 écrite après coup (diapositive 8) et Random Forest et LightGBM réglés par Optuna (40 essais) dont le code n'est pas versionné, sans règle ni confirmation : partiel. Aucun modèle n'a le protocole complet.
 - **Qui a fait quoi** : chaque membre présente sa part à l'oral ; ce support n'attribue aucune contribution.
 - **Hypothèses infirmées** : « un réseau entraîné une fois représente le modèle » (CNN 1D du 03b : 17,3 à 21,3 selon la graine ; CNN 1D retenu, test FD001 : 11,68 à 15,78) ; « XGBoost redonne les mêmes arbres sur toute machine » (12,44 à 12,78) ; « le premier vol du moteur est connu » (infirmée par l'usage visé, non par un essai : demande de Benjamin du 2026-12-09, « on ne sait sûrement pas quand commence le premier vol » ; mesure : jusqu'à +21,63 de RMSE à moteurs constants).
 - **Erreur et imprévu** : protection de `main` affirmée, non appliquée ; hébergement prévu refusé le 2026-12-09 (Space Docker payant) : API non mise en ligne, hébergement à décider.
-- **Enseignement** : finir le protocole avant de proposer un modèle par défaut. Le protocole étendu au lot 10, encore partiel, a changé la fenêtre (W de 30 à 50, 40 pour FD003), révélé un sur-apprentissage et un coût sur le suivi court (écart 0,116 puis 1,884).
+- **Enseignement** : finir le protocole avant de proposer un modèle par défaut. Le protocole étendu au lot 10, encore partiel (lot 12 : 8 `.joblib` réécrits, chiffres inchangés), a changé la fenêtre (W de 30 à 50, 40 pour FD003), révélé un sur-apprentissage et un coût sur le suivi court (écart 0,116 puis 1,884).
 
 <p class="petit">À faire différemment (à confirmer par l'équipe) : tester sur une machine extérieure dès les premiers modèles ; ne déclarer une exigence vérifiée qu'avec une preuve versionnée (EX-10). 3 membres sans commit ; référents et testeurs non confirmés ; ADR-0009 à 0012 « Proposée ». Retour d'expérience proposé, à valider par l'équipe : [texte complet](../retour_experience.md). Sources : [kit 313](313_kit_de_transmission.md), [312](312_qualite_technique_et_integration.md), [STATUS](../STATUS.md).</p>
 

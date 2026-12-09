@@ -1779,7 +1779,7 @@ def lignes_section_api(archive, nom_json, nom_brut):
                   + str(longueurs["cycles_max"]) + " cycles, le plus long) pour les deux cas « moteur long » de `/predire`. "
                   "`/predire/fichier` n'est mesuré que sur le moteur court ; aucun moteur de FD002 à FD004 n'est envoyé. En sous-jeu auto, la détection aiguille les moteurs de FD001 (un seul régime) vers "
                   "les modèles sans origine de FD003 : ce sont eux que mesurent ces deux cas. Les modèles origine connue de FD002 à FD004 et les modèles "
-                  "sans origine de FD002 et FD004 ne sont pas mesurés.")
+                  "sans origine de FD001, FD002 et FD004 ne sont pas mesurés.")
     lignes.append("- Une seule machine, une charge non contrôlée (voir ci-dessus) : des ordres de grandeur, pas des garanties. Pas de conteneur Docker.")
     lignes.append("")
     return lignes
