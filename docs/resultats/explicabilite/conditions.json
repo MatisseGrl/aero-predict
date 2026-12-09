@@ -1,7 +1,7 @@
 {
-  "commit": "cdc2b7fcbd2493c167960714787e3f63d29e6f18",
-  "modifications_non_commitees": true,
-  "date": "2026-12-09T15:18:20",
+  "commit": "bd9380d7bdda9bad08a7577d1770add6f88f0705",
+  "modifications_non_commitees": false,
+  "date": "2026-12-09T15:32:26",
   "versions": {
     "python": "3.13.9",
     "numpy": "2.5.3",
@@ -43,7 +43,7 @@
       "nb_entrees": 31
     },
     "FD002": {
-      "duree_s": 8.5,
+      "duree_s": 8.6,
       "completude_max": 0.006151,
       "completude_moyenne": 0.000846,
       "nb_moteurs": 259,
@@ -59,7 +59,7 @@
       "nb_entrees": 35
     },
     "FD003": {
-      "duree_s": 6.0,
+      "duree_s": 6.3,
       "completude_max": 0.004403,
       "completude_moyenne": 0.000925,
       "nb_moteurs": 100,
@@ -75,7 +75,7 @@
       "nb_entrees": 33
     },
     "FD004": {
-      "duree_s": 12.9,
+      "duree_s": 13.3,
       "completude_max": 0.035328,
       "completude_moyenne": 0.001767,
       "nb_moteurs": 248,
@@ -180,7 +180,7 @@
     "torch_fils_inter_operations": 1,
     "omp_num_threads": "1"
   },
-  "duree_totale_s": 47.1,
+  "duree_totale_s": 49.9,
   "figures": [
     "docs/resultats/explicabilite/importance_FD001.png",
     "docs/resultats/explicabilite/importance_FD002.png",
