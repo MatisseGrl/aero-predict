@@ -228,6 +228,8 @@ mlartifacts/
 *.pth
 *.pkl
 *.joblib
+# exception : les modeles sans origine (src/sans_origine.py) sont versionnes, chaque fichier fait moins de 10 Mo
+!models/sans_origine/*.joblib
 
 # Resultats et predictions regeneres par les scripts (scripts/generer_predictions_arbres.py, scripts/entrainer_deep_learning.py)
 sorties/

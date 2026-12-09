@@ -1,0 +1,204 @@
+{
+  "type": "demonstration",
+  "date": "2026-12-09",
+  "heure_debut": "01:47:00",
+  "heure_fin": "01:48:04",
+  "script": "scripts/mesurer_performances.py --demonstration",
+  "conditions": {
+    "systeme": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "processeur": "Apple M5 Pro",
+    "nb_coeurs_logiques": 15,
+    "memoire_totale_go": 24.0,
+    "python": "3.13.9",
+    "paquets": {
+      "numpy": "2.5.3",
+      "pandas": "3.0.6",
+      "scikit-learn": "1.9.1",
+      "xgboost": "3.4.1",
+      "lightgbm": "4.7.0",
+      "torch": "2.15.0",
+      "joblib": "1.6.0"
+    },
+    "commit": "380d4116c88f6cfade5e1ada83c7dcbc61d96c63",
+    "arbre_de_travail_propre": true,
+    "calcul": "1 coeur (OMP_NUM_THREADS=1, comme l'application ; src.inference regle PyTorch sur 1 coeur)"
+  },
+  "commit_affiche": "380d4116c88f6cfade5e1ada83c7dcbc61d96c63",
+  "charge_systeme": {
+    "debut": [
+      6.51,
+      5.57,
+      5.25
+    ],
+    "fin": [
+      6.33,
+      5.73,
+      5.33
+    ]
+  },
+  "rejeux": [
+    {
+      "nom": "FD001 (rejeu 1)",
+      "commande": "python scripts/rejouer_pour_le_jury.py",
+      "duree_s": 6.83,
+      "code_sortie": 0,
+      "delai_depasse": false,
+      "lignes_verdict": [
+        "LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport",
+        "XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme",
+        "LSTM (5 réseaux)     14.0 ms  14.6 ms  15.7 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu",
+        "XGBoost               6.9 ms   7.4 ms   8.4 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu",
+        "Aucun écart. Durée totale (imports compris) : 6.5 s"
+      ]
+    },
+    {
+      "nom": "FD001 (rejeu 2)",
+      "commande": "python scripts/rejouer_pour_le_jury.py",
+      "duree_s": 6.49,
+      "code_sortie": 0,
+      "delai_depasse": false,
+      "lignes_verdict": [
+        "LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport",
+        "XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme",
+        "LSTM (5 réseaux)     14.1 ms  15.8 ms  19.1 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu",
+        "XGBoost               7.0 ms   8.0 ms  10.4 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu",
+        "Aucun écart. Durée totale (imports compris) : 6.1 s"
+      ]
+    },
+    {
+      "nom": "FD001 (rejeu 3)",
+      "commande": "python scripts/rejouer_pour_le_jury.py",
+      "duree_s": 6.5,
+      "code_sortie": 0,
+      "delai_depasse": false,
+      "lignes_verdict": [
+        "LSTM (5 réseaux)     11.16   11.16   -0.00        227.2   227.2    -0.0   identique au rapport",
+        "XGBoost              12.78   12.73   +0.05        232.5   223.5    +9.0   identique à la référence de cette plateforme",
+        "LSTM (5 réseaux)     14.1 ms  15.2 ms  16.4 ms   13.4 / 14.2 ms (2026-12-08)     objectif tenu",
+        "XGBoost               7.1 ms   7.9 ms   8.6 ms   6.4 / 7.1 ms (2026-12-08)       objectif tenu",
+        "Aucun écart. Durée totale (imports compris) : 6.1 s"
+      ]
+    },
+    {
+      "nom": "FD002",
+      "commande": "python scripts/rejouer_pour_le_jury.py --sous-jeu FD002",
+      "duree_s": 17.75,
+      "code_sortie": 0,
+      "delai_depasse": false,
+      "lignes_verdict": [
+        "LSTM (5 réseaux)     22.38   22.38   +0.00       3432.5  3432.5    +0.0   identique au fichier de prédictions",
+        "XGBoost              23.60   23.60   +0.00       4394.7  4394.7    +0.0   identique au fichier de prédictions",
+        "LSTM (5 réseaux)     18.3 ms  18.7 ms  19.6 ms   17.5 / 18.3 ms (2026-12-08)     objectif tenu",
+        "XGBoost               9.8 ms  10.2 ms  10.9 ms   9.1 / 9.9 ms (2026-12-08)       objectif tenu",
+        "Aucun écart. Durée totale (imports compris) : 17.4 s"
+      ]
+    },
+    {
+      "nom": "FD004 moteur 25",
+      "commande": "python scripts/rejouer_pour_le_jury.py --sous-jeu FD004 --moteur 25",
+      "duree_s": 20.68,
+      "code_sortie": 0,
+      "delai_depasse": false,
+      "lignes_verdict": [
+        "LSTM (5 réseaux)     23.75   23.75   +0.00       3529.2  3529.2    +0.0   identique au fichier de prédictions",
+        "XGBoost              24.67   24.67   +0.00       3715.2  3715.2    +0.0   identique au fichier de prédictions",
+        "LSTM (5 réseaux)     24.2 ms  24.7 ms  25.6 ms   23.2 / 23.9 ms (2026-12-08)     objectif tenu",
+        "XGBoost              10.0 ms  10.4 ms  10.9 ms   9.2 / 9.9 ms (2026-12-08)       objectif tenu",
+        "Aucun écart. Durée totale (imports compris) : 20.3 s"
+      ]
+    }
+  ],
+  "resume_rejeux_fd001": {
+    "nb": 3,
+    "min_s": 6.49,
+    "mediane_s": 6.5,
+    "max_s": 6.83
+  },
+  "page_tester_un_moteur": {
+    "ouvertures": [
+      {
+        "rang": 1,
+        "imports_s": 1.658,
+        "ouverture_s": 1.214,
+        "choix_moteur_s": 0.105,
+        "prediction_s": 0.299,
+        "total_s": 3.276,
+        "exceptions": 0,
+        "prediction_affichee": true
+      },
+      {
+        "rang": 2,
+        "imports_s": 0.0,
+        "ouverture_s": 0.09,
+        "choix_moteur_s": 0.055,
+        "prediction_s": 0.236,
+        "total_s": 0.381,
+        "exceptions": 0,
+        "prediction_affichee": true
+      },
+      {
+        "rang": 3,
+        "imports_s": 0.0,
+        "ouverture_s": 0.095,
+        "choix_moteur_s": 0.051,
+        "prediction_s": 0.214,
+        "total_s": 0.361,
+        "exceptions": 0,
+        "prediction_affichee": true
+      }
+    ],
+    "changements": [
+      {
+        "sous_jeu_s": 1.335,
+        "choix_moteur_s": 0.019,
+        "prediction_s": 0.017,
+        "total_s": 1.37,
+        "exceptions": 0,
+        "prediction_affichee": true,
+        "vers": "FD002"
+      },
+      {
+        "sous_jeu_s": 0.015,
+        "choix_moteur_s": 0.016,
+        "prediction_s": 0.017,
+        "total_s": 0.048,
+        "exceptions": 0,
+        "prediction_affichee": true,
+        "vers": "FD001"
+      }
+    ],
+    "cycle": 5,
+    "duree_processus_s": 6.05,
+    "code_sortie": 0
+  },
+  "mesure_sans_navigateur": true,
+  "premiere_ouverture_total_s": 3.276,
+  "premiere_ouverture_imports_s": 1.658,
+  "ouvertures_suivantes_total_s": {
+    "nb": 2,
+    "min_s": 0.36,
+    "mediane_s": 0.37,
+    "max_s": 0.38
+  },
+  "changements_de_sous_jeu": [
+    {
+      "sous_jeu_s": 1.335,
+      "choix_moteur_s": 0.019,
+      "prediction_s": 0.017,
+      "total_s": 1.37,
+      "exceptions": 0,
+      "prediction_affichee": true,
+      "vers": "FD002"
+    },
+    {
+      "sous_jeu_s": 0.015,
+      "choix_moteur_s": 0.016,
+      "prediction_s": 0.017,
+      "total_s": 0.048,
+      "exceptions": 0,
+      "prediction_affichee": true,
+      "vers": "FD001"
+    }
+  ]
+}

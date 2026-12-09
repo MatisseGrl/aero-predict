@@ -43,6 +43,7 @@ import pandas as pd
 # segmentation, ou "OMP: Error #179") ; dans l'ordre inverse il fonctionne (voir aussi NB_THREADS_DEFAUT). Trois
 # copies d'OpenMP coexistent : celle de Homebrew (xgboost, lightgbm), celle de scikit-learn et celle de PyTorch.
 # Importer ce module en premier est donc sans danger ; importer `torch` directement avant xgboost ne l'est pas.
+from src.alertes import SEUIL_ALERTE_DEFAUT  # seuil d'alerte par defaut, defini une seule fois (src/alertes.py)
 from src.config_modele import RACINE_DEPOT, convertir_en_types_python
 from src.evaluation import alertes_manquees, fausses_alertes, mae, nb_surestimes, rmse, score_nasa
 
@@ -1176,7 +1177,7 @@ def entrainer_modele(
 # Metriques, separation par moteurs et validation croisee
 # ---------------------------------------------------------------------------------------------------
 
-def calculer_metriques(y_true, y_pred, seuil_surestimation=20, seuil_alerte=30):
+def calculer_metriques(y_true, y_pred, seuil_surestimation=20, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Calcule les metriques usuelles du projet sur un ensemble de predictions (ex. moteurs de validation).
 
@@ -1189,7 +1190,7 @@ def calculer_metriques(y_true, y_pred, seuil_surestimation=20, seuil_alerte=30):
     seuil_surestimation : float, optionnel
         Seuil des surestimations dangereuses (20 cycles par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention (30 cycles par defaut, hypothese de travail).
+        Seuil d'intervention (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------
@@ -1508,7 +1509,7 @@ def preparer_taches_validation_croisee(
 
 
 def assembler_validation_croisee(y, plis, resultats_taches, moteurs_arret_precoce_par_pli, seuil_surestimation=20,
-                                 seuil_alerte=30, etiquette="", verbeux=True):
+                                 seuil_alerte=SEUIL_ALERTE_DEFAUT, etiquette="", verbeux=True):
     """
     Assemble les resultats des taches d'une validation croisee : predictions hors-pli et metriques.
 
@@ -1527,7 +1528,7 @@ def assembler_validation_croisee(y, plis, resultats_taches, moteurs_arret_precoc
     seuil_surestimation : float, optionnel
         Seuil des surestimations dangereuses (20 par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention (30 par defaut, hypothese de travail).
+        Seuil d'intervention (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
     etiquette : str, optionnel
         Texte affiche dans la progression.
     verbeux : bool, optionnel
@@ -1624,7 +1625,7 @@ def evaluer_en_validation_croisee_sequentielle(
     graine=42,
     appareil="cpu",
     seuil_surestimation=20,
-    seuil_alerte=30,
+    seuil_alerte=SEUIL_ALERTE_DEFAUT,
     nb_processus=1,
     nb_threads=1,
     verbeux=True,
@@ -1672,7 +1673,7 @@ def evaluer_en_validation_croisee_sequentielle(
     seuil_surestimation : float, optionnel
         Seuil des surestimations dangereuses (20 par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention (30 par defaut, hypothese de travail).
+        Seuil d'intervention (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
     nb_processus : int, optionnel
         Nombre de plis entraines en meme temps (1 = l'un apres l'autre ; resultats identiques).
     nb_threads : int, optionnel

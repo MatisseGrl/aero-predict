@@ -5,6 +5,8 @@ Pourquoi ce module existe : l'application ne doit contenir que de l'affichage. C
 recalcule une metrique est ici, dans des fonctions simples :
 
 - fichiers de predictions precalcules (page "Comparer les modeles") : contrat `src/contrat_predictions.py` ;
+- encadre « LSTM : 1 reseau ou 5 ? » (meme page) : resultats de test du notebook 04h, graine par graine
+  (docs/resultats/04h/04h*_test.json) ;
 - decision d'alerte (page "Tester un moteur") : `classer_alerte` de `src/alertes.py`, libelles affiches ici ;
 - signatures de fichiers : cles de cache de l'application (un fichier reecrit est relu automatiquement).
 
@@ -13,6 +15,7 @@ ecrit en dur : ils sont lus dans les fichiers ou recalcules par ces fonctions.
 """
 
 import inspect
+import json
 import os
 
 import pandas as pd
@@ -22,11 +25,13 @@ from src.contrat_predictions import (
     MODELES_CONNUS,
     SOUS_JEUX,
     dossier_par_defaut,
+    lire_metadonnees,
     lire_predictions,
     lister_predictions,
     metriques_dernier_cycle,
     verifier_coherence,
 )
+from src.config_modele import RACINE_DEPOT
 from src.sous_jeux import DESCRIPTION_SOUS_JEUX
 
 # ---------------------------------------------------------------------------------------------------
@@ -57,6 +62,15 @@ EXPLICATIONS_STATUTS = {
 
 # colonnes du tableau de comparaison, dans l'ordre d'affichage (cle de metriques_test -> cle du tableau)
 METRIQUES_COMPAREES = ["rmse", "score_nasa", "nb_surestimes", "alertes_manquees"]
+
+# Encadre « LSTM : 1 reseau ou 5 ? » : resultats de test du calcul de nuit du notebook 04h (copie versionnee),
+# un fichier par sous-jeu : docs/resultats/04h/04h_test.json (FD001), 04h_fd00X_test.json (les autres)
+DOSSIER_RESULTATS_04H = os.path.join(RACINE_DEPOT, "docs", "resultats", "04h")
+# dans "metriques_test" de ces fichiers : "lstm_g<graine>" = un LSTM seul, "lstm_5_graines" = moyenne des 5
+PREFIXE_LSTM_SEUL = "lstm_g"
+CLE_MOYENNE_LSTM = "lstm_5_graines"
+# metriques montrees dans l'encadre, dans l'ordre d'affichage
+METRIQUES_LSTM_GRAINES = ["rmse", "score_nasa", "alertes_manquees"]
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -333,3 +347,190 @@ def controler_coherence(df, metadonnees):
     resultat["ecart_max"] = ecart_max
     resultat["nb_metriques"] = int(len(tableau))
     return resultat
+
+
+# ---------------------------------------------------------------------------------------------------
+# Encadre « LSTM : 1 reseau ou 5 ? » (graines du notebook 04h, prises seules, et leur moyenne)
+# ---------------------------------------------------------------------------------------------------
+
+def chemin_resultats_test_04h(sous_jeu):
+    """
+    Chemin du fichier de resultats de test du notebook 04h pour un sous-jeu (copie versionnee dans docs/).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    str
+        docs/resultats/04h/04h_test.json pour FD001, docs/resultats/04h/04h_fd00X_test.json pour les autres.
+    """
+    if sous_jeu == "FD001":
+        nom = "04h_test.json"  # FD001 : fichier sans numero de sous-jeu (le premier calcul de nuit)
+    else:
+        nom = "04h_" + sous_jeu.lower() + "_test.json"  # ex. "04h_fd004_test.json"
+    return os.path.join(DOSSIER_RESULTATS_04H, nom)
+
+
+def graines_lstm_seul_demo(sous_jeu, dossier=None):
+    """
+    Graines du LSTM seul de la demo ("lstm_1_reseau"), lues dans les metadonnees de son fichier de predictions.
+
+    On les lit dans le fichier (cle "graines", ecrite par scripts/publier_reseaux_04h.py) plutot que de les
+    recopier ici : ce module n'importe pas src/inference.py (qui charge PyTorch).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des predictions ; None pour le dossier par defaut.
+
+    Returns
+    -------
+    list de int
+        Les graines (ex. [42]) ; vide si le fichier est absent ou illisible.
+    """
+    try:
+        meta = lire_metadonnees(sous_jeu, "lstm_1_reseau", dossier)
+    except (FileNotFoundError, ValueError):
+        return []  # pas de LSTM seul publie pour ce sous-jeu : aucune graine a mettre en evidence
+    graines = []
+    for graine in meta.get("graines", []):
+        graines.append(int(graine))
+    return graines
+
+
+def tableau_lstm_par_graine(sous_jeu, dossier=None):
+    """
+    Une ligne par LSTM seul (une graine) et une ligne pour la moyenne des 5 : metriques de test du notebook 04h.
+
+    Les chiffres sont LUS dans docs/resultats/04h/04h*_test.json (cle "metriques_test", calcul de nuit du 04h,
+    au dernier cycle de chaque moteur test), jamais ecrits ici. Les graines sont celles presentes dans le
+    fichier (cles "lstm_g<graine>"), triees.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des predictions (pour savoir quelle graine est le LSTM seul de la demo) ; None : par defaut.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Colonnes : cle ("lstm_g42"..., "lstm_5_graines"), libelle ("graine 42"..., "moyenne des 5"), graine
+        (int, ou None pour la moyenne), est_moyenne (bool), dans_la_demo (nom du modele de la demo
+        correspondant, ou ""), rmse, score_nasa, alertes_manquees. Les graines d'abord, la moyenne en
+        dernier. Vide (avec ces colonnes) si le fichier n'existe pas.
+    """
+    colonnes = ["cle", "libelle", "graine", "est_moyenne", "dans_la_demo"]
+    for metrique in METRIQUES_LSTM_GRAINES:
+        colonnes.append(metrique)
+
+    chemin = chemin_resultats_test_04h(sous_jeu)
+    if not os.path.isfile(chemin):
+        return pd.DataFrame([], columns=colonnes)  # pas de resultat du 04h pour ce sous-jeu
+    with open(chemin, encoding="utf-8") as fichier:
+        metriques_test = json.load(fichier)["metriques_test"]
+
+    # les graines presentes dans le fichier : cles "lstm_g<nombre>", triees par graine
+    graines = []
+    for cle in metriques_test:
+        if cle.startswith(PREFIXE_LSTM_SEUL):
+            suffixe = cle[len(PREFIXE_LSTM_SEUL):]  # "42"
+            if suffixe.isdigit():
+                graines.append(int(suffixe))
+    graines.sort()
+
+    # quelle graine est le LSTM seul de la demo (lu dans ses metadonnees ; [] si non publie)
+    graines_demo = graines_lstm_seul_demo(sous_jeu, dossier)
+
+    lignes = []
+    # une ligne par graine, prise seule
+    for graine in graines:
+        cle = PREFIXE_LSTM_SEUL + str(graine)
+        ligne = {}
+        ligne["cle"] = cle
+        ligne["libelle"] = f"graine {graine}"
+        ligne["graine"] = graine
+        ligne["est_moyenne"] = False
+        ligne["dans_la_demo"] = ""
+        if graine in graines_demo:
+            ligne["dans_la_demo"] = nom_modele("lstm_1_reseau")  # « LSTM (1 réseau) »
+        for metrique in METRIQUES_LSTM_GRAINES:
+            ligne[metrique] = float(metriques_test[cle][metrique])
+        lignes.append(ligne)
+
+    # la moyenne des 5 LSTM : le modele "lstm" de la demo
+    if CLE_MOYENNE_LSTM in metriques_test:
+        ligne = {}
+        ligne["cle"] = CLE_MOYENNE_LSTM
+        ligne["libelle"] = f"moyenne des {len(graines)}"
+        ligne["graine"] = None
+        ligne["est_moyenne"] = True
+        ligne["dans_la_demo"] = nom_modele("lstm")  # « LSTM (5 réseaux) »
+        for metrique in METRIQUES_LSTM_GRAINES:
+            ligne[metrique] = float(metriques_test[CLE_MOYENNE_LSTM][metrique])
+        lignes.append(ligne)
+    return pd.DataFrame(lignes, columns=colonnes)
+
+
+def resume_lstm_par_graine(tableau):
+    """
+    Les chiffres de la legende de l'encadre, calcules depuis `tableau_lstm_par_graine` (rien d'ecrit en dur).
+
+    Parameters
+    ----------
+    tableau : pandas.DataFrame
+        Le resultat de `tableau_lstm_par_graine` (non vide, avec une ligne de moyenne).
+
+    Returns
+    -------
+    dict
+        "nb_graines", "rmse_moyenne", "alertes_moyenne", "rang_moyenne" (1 = meilleure RMSE parmi les graines
+        et la moyenne), "meilleure" et "pire" (dict "graine", "rmse", "alertes_manquees" : la graine seule de
+        plus petite et de plus grande RMSE), "graine_demo" (meme dict pour la graine du LSTM seul de la demo,
+        ou None s'il n'est pas publie).
+    """
+    graines = tableau[~tableau["est_moyenne"]]
+    moyenne = tableau[tableau["est_moyenne"]].iloc[0]
+
+    # rang de la moyenne en RMSE : 1 + nombre de graines seules strictement meilleures qu'elle
+    nb_meilleures = 0
+    for valeur in graines["rmse"].tolist():
+        if valeur < float(moyenne["rmse"]):
+            nb_meilleures = nb_meilleures + 1
+
+    # la graine seule la meilleure et la pire (en RMSE de test)
+    position_min = graines["rmse"].idxmin()
+    position_max = graines["rmse"].idxmax()
+    meilleure = {}
+    meilleure["graine"] = int(graines.loc[position_min, "graine"])
+    meilleure["rmse"] = float(graines.loc[position_min, "rmse"])
+    meilleure["alertes_manquees"] = int(graines.loc[position_min, "alertes_manquees"])
+    pire = {}
+    pire["graine"] = int(graines.loc[position_max, "graine"])
+    pire["rmse"] = float(graines.loc[position_max, "rmse"])
+    pire["alertes_manquees"] = int(graines.loc[position_max, "alertes_manquees"])
+
+    resume = {}
+    resume["nb_graines"] = int(len(graines))
+    resume["rmse_moyenne"] = float(moyenne["rmse"])
+    resume["alertes_moyenne"] = int(moyenne["alertes_manquees"])
+    resume["rang_moyenne"] = 1 + nb_meilleures
+    resume["meilleure"] = meilleure
+    resume["pire"] = pire
+
+    # la graine du LSTM seul de la demo (colonne "dans_la_demo" remplie), s'il est publie
+    resume["graine_demo"] = None
+    for position in graines.index:
+        if str(graines.loc[position, "dans_la_demo"]) != "":
+            graine_demo = {}
+            graine_demo["graine"] = int(graines.loc[position, "graine"])
+            graine_demo["rmse"] = float(graines.loc[position, "rmse"])
+            graine_demo["alertes_manquees"] = int(graines.loc[position, "alertes_manquees"])
+            resume["graine_demo"] = graine_demo
+    return resume

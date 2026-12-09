@@ -28,6 +28,15 @@ Pour FD001, le resultat est identique a `preparer_train` / `preparer_test` de sr
 Le lissage et les features glissantes sont recodes ici bloc par bloc (un moteur a la fois) pour aller
 plus vite sur FD002 et FD004 (2,5 a 3 fois plus de lignes et de moteurs), avec exactement les memes
 calculs pandas (rolling causal, min_periods=1) : l'egalite FD001 le prouve.
+
+Separation structurelle du train et du test (exigence EX-10 : le test officiel ne sert jamais a choisir) :
+tout ce qui est APPRIS (regimes K-Means, capteurs retires, min-max) l'est dans `preparer_sous_jeu_train`, qui
+ne lit que train_FD00X.txt. Le chargement et la preparation du test sont dans `ajouter_test_au_contexte`,
+appelee seulement par l'evaluation finale, la generation des predictions de test et la demonstration.
+`preparer_sous_jeu` (train puis test) garde son nom et son resultat pour ces appelants. Le code de selection
+(recherche Optuna, ablations, validation croisee) n'appelle que la version "train seul".
+Exemple : `preparer_sous_jeu_train("FD002")` renvoie "train", "X", "y", "groups"... et AUCUNE cle "test" ;
+`ajouter_test_au_contexte(contexte)` renvoie une copie qui ajoute "test", "X_test_dernier", "y_test_vraie"...
 """
 
 import numpy as np
@@ -747,15 +756,16 @@ def appliquer_preparation(contexte, df_brut):
     return donnees
 
 
-def preparer_sous_jeu(sous_jeu, fenetre=5, plafond=125, normalisation=None, regime_en_feature=None,
-                      ecart_initial=None):
+def preparer_sous_jeu_train(sous_jeu, fenetre=5, plafond=125, normalisation=None, regime_en_feature=None,
+                            ecart_initial=None):
     """
-    Prepare le train et le test d'un sous-jeu et renvoie tout ce qu'il faut pour entrainer et evaluer.
+    Prepare le TRAIN seul d'un sous-jeu (le fichier de test n'est pas lu) et renvoie ce qu'il faut pour choisir.
 
-    Etapes : chargement -> regimes (K-Means appris sur le train si plusieurs regimes) -> capteurs
-    constants retires (appris sur le train) -> scalers appris sur le train -> pour le train ET le test,
-    `appliquer_preparation` (normalisation, lissage, features) -> RUL brute puis plafonnee (train) ->
-    RUL vraie a chaque cycle (test) -> X, y, groupes, dernier cycle de chaque moteur test.
+    Etapes : chargement du train -> regimes (K-Means appris sur le train si plusieurs regimes) -> capteurs
+    constants retires (appris sur le train) -> scalers appris sur le train -> `appliquer_preparation` sur le
+    train (normalisation, lissage, features) -> RUL brute puis plafonnee -> X, y, groupes.
+    C'est la seule fonction de preparation que le code de SELECTION (Optuna, ablations, validation croisee)
+    a le droit d'appeler. Pour obtenir aussi le test : `ajouter_test_au_contexte`, ou `preparer_sous_jeu`.
 
     Parameters
     ----------
@@ -784,18 +794,12 @@ def preparer_sous_jeu(sous_jeu, fenetre=5, plafond=125, normalisation=None, regi
         - "sous_jeu" : str ;
         - "train" : pandas.DataFrame, train enrichi (regime, capteurs normalises puis lisses, features
           glissantes, RUL, RUL_cappee) ;
-        - "test" : pandas.DataFrame, test enrichi, TOUS les cycles (regime, capteurs, features,
-          RUL_vraie et RUL_vraie_cappee a chaque cycle) ;
         - "X", "y", "groups" : features du train, cible RUL_cappee, numero de moteur de chaque ligne ;
         - "feature_cols" : list de str, ordre des features (capteurs lisses, moyennes glissantes,
           ecarts-types glissants, time_cycles, puis regime_0... si one-hot ; avec `ecart_initial` :
           capteurs lisses, time_cycles, ecarts a l'etat initial, puis regime_0... si one-hot) ;
         - "capteurs" : list de str, capteurs normalises puis lisses (entree des reseaux sequentiels) ;
         - "colonnes_moyenne", "colonnes_ecart_type", "colonnes_regime" : list de str ;
-        - "X_test_dernier" : features du dernier cycle de chaque moteur test (meme ordre que X) ;
-        - "y_test_vraie" : numpy.ndarray, RUL vraie brute de RUL_FD00X.txt ;
-        - "dernier_cycle_par_moteur" : pandas.DataFrame, la ligne du dernier cycle de chaque moteur test ;
-        - "moteurs_test" : numpy.ndarray, numeros de moteur dans le meme ordre que y_test_vraie ;
         - "normalisation" : "globale" ou "par_regime" ; "nb_regimes" : int ;
           "regime_en_feature" : bool ;
         - "kmeans" : sklearn.cluster.KMeans appris sur le train, ou None (un seul regime) ;
@@ -890,10 +894,55 @@ def preparer_sous_jeu(sous_jeu, fenetre=5, plafond=125, normalisation=None, regi
     y = train["RUL_cappee"]
     groups = train["unit_number"]
 
-    # --- 3. test : transformations apprises, puis RUL vraie a chaque cycle ---
+    # garde-fou : aucune valeur manquante dans les features ni dans la cible
+    assert int(X.isna().sum().sum()) == 0, "NaN dans les features du train"
+    assert int(y.isna().sum()) == 0, "NaN dans la cible du train"
+
+    contexte["train"] = train
+    contexte["X"] = X
+    contexte["y"] = y
+    contexte["groups"] = groups
+    contexte["feature_cols"] = feature_cols
+    contexte["colonnes_moyenne"] = colonnes_moyenne
+    contexte["colonnes_ecart_type"] = colonnes_ecart_type
+    contexte["colonnes_regime"] = colonnes_regime
+    contexte["colonnes_ecart_initial"] = colonnes_ecart_initial
+    return contexte
+
+
+def ajouter_test_au_contexte(contexte):
+    """
+    Charge et prepare le TEST du sous-jeu avec ce que le contexte du train a appris, sans rien reapprendre.
+
+    Seules l'evaluation finale, la generation des predictions de test et la demonstration doivent l'appeler
+    (liste blanche du test tests/test_exigences.py, exigence EX-10) : jamais le code qui choisit un modele
+    ou un reglage. Etapes : `appliquer_preparation` sur test_FD00X.txt -> RUL vraie a chaque cycle
+    (RUL_FD00X.txt) -> dernier cycle de chaque moteur test.
+
+    Parameters
+    ----------
+    contexte : dict
+        Le resultat de `preparer_sous_jeu_train` (n'est pas modifie : une copie est renvoyee).
+
+    Returns
+    -------
+    dict
+        La copie du contexte, avec en plus :
+
+        - "test" : pandas.DataFrame, test enrichi, TOUS les cycles (regime, capteurs, features,
+          RUL_vraie et RUL_vraie_cappee a chaque cycle) ;
+        - "X_test_dernier" : features du dernier cycle de chaque moteur test (meme ordre que X) ;
+        - "y_test_vraie" : numpy.ndarray, RUL vraie brute de RUL_FD00X.txt ;
+        - "dernier_cycle_par_moteur" : pandas.DataFrame, la ligne du dernier cycle de chaque moteur test ;
+        - "moteurs_test" : numpy.ndarray, numeros de moteur dans le meme ordre que y_test_vraie.
+    """
+    sous_jeu = contexte["sous_jeu"]
+    feature_cols = contexte["feature_cols"]
+
+    # test : transformations apprises sur le train, puis RUL vraie a chaque cycle
     test = appliquer_preparation(contexte, charger_sous_jeu(sous_jeu, "test"))
     y_test_vraie = charger_rul_sous_jeu(sous_jeu)
-    test = ajouter_rul_vraie_test(test, y_test_vraie, plafond)
+    test = ajouter_rul_vraie_test(test, y_test_vraie, contexte["plafond"])
 
     # dernier cycle observe de chaque moteur, trie par numero de moteur (aligne avec RUL_FD00X.txt)
     indices_derniers_cycles = test.groupby("unit_number")["time_cycles"].idxmax()
@@ -904,23 +953,39 @@ def preparer_sous_jeu(sous_jeu, fenetre=5, plafond=125, normalisation=None, regi
     )
     X_test_dernier = dernier_cycle_par_moteur[feature_cols]
 
-    # garde-fou : aucune valeur manquante dans les features ni dans la cible
-    assert int(X.isna().sum().sum()) == 0, "NaN dans les features du train"
-    assert int(y.isna().sum()) == 0, "NaN dans la cible du train"
+    # garde-fou : aucune valeur manquante dans les features du test
     assert int(test[feature_cols].isna().sum().sum()) == 0, "NaN dans les features du test"
 
-    contexte["train"] = train
-    contexte["test"] = test
-    contexte["X"] = X
-    contexte["y"] = y
-    contexte["groups"] = groups
-    contexte["feature_cols"] = feature_cols
-    contexte["colonnes_moyenne"] = colonnes_moyenne
-    contexte["colonnes_ecart_type"] = colonnes_ecart_type
-    contexte["colonnes_regime"] = colonnes_regime
-    contexte["colonnes_ecart_initial"] = colonnes_ecart_initial
-    contexte["X_test_dernier"] = X_test_dernier
-    contexte["y_test_vraie"] = y_test_vraie
-    contexte["dernier_cycle_par_moteur"] = dernier_cycle_par_moteur
-    contexte["moteurs_test"] = dernier_cycle_par_moteur["unit_number"].values
-    return contexte
+    avec_test = dict(contexte)  # copie : le contexte du train reste sans test
+    avec_test["test"] = test
+    avec_test["X_test_dernier"] = X_test_dernier
+    avec_test["y_test_vraie"] = y_test_vraie
+    avec_test["dernier_cycle_par_moteur"] = dernier_cycle_par_moteur
+    avec_test["moteurs_test"] = dernier_cycle_par_moteur["unit_number"].values
+    return avec_test
+
+
+def preparer_sous_jeu(sous_jeu, fenetre=5, plafond=125, normalisation=None, regime_en_feature=None,
+                      ecart_initial=None):
+    """
+    Prepare le train ET le test d'un sous-jeu (le contexte complet de `preparer_sous_jeu_train` + le test).
+
+    A n'appeler que pour evaluer (evaluation finale, predictions de test, demonstration) : le code qui
+    choisit un reglage utilise `preparer_sous_jeu_train`. Memes parametres et meme resultat qu'avant la
+    separation ; voir `preparer_sous_jeu_train` pour le detail des parametres et des cles, et
+    `ajouter_test_au_contexte` pour celles du test.
+
+    Parameters
+    ----------
+    sous_jeu, fenetre, plafond, normalisation, regime_en_feature, ecart_initial
+        Voir `preparer_sous_jeu_train`.
+
+    Returns
+    -------
+    dict
+        Le contexte du train, plus "test", "X_test_dernier", "y_test_vraie", "dernier_cycle_par_moteur"
+        et "moteurs_test".
+    """
+    contexte = preparer_sous_jeu_train(sous_jeu, fenetre=fenetre, plafond=plafond, normalisation=normalisation,
+                                       regime_en_feature=regime_en_feature, ecart_initial=ecart_initial)
+    return ajouter_test_au_contexte(contexte)

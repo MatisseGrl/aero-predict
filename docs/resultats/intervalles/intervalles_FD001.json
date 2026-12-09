@@ -1,0 +1,133 @@
+{
+  "sous_jeu": "FD001",
+  "niveau_vise": 0.9,
+  "methode": "arbres : quantile a 90 % de l'erreur absolue hors pli (validation croisee par moteur), par tranche de RUL predite ; LSTM : enveloppe (min, max) des reseaux de l'ensemble",
+  "bornes_tranches": [
+    30.0,
+    60.0,
+    100.0
+  ],
+  "nb_plis": 5,
+  "graine_plis": 42,
+  "date": "2026-12-08",
+  "commit": "ac8a9b2f09fcd6effbbb08982ba932fbefbfe96b",
+  "modifications_non_commitees": false,
+  "versions": {
+    "python": "3.13.9",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0"
+  },
+  "nb_moteurs_test_rul_au_dessus_plafond": 11,
+  "modeles": {
+    "random_forest": {
+      "demi_largeurs": [
+        5.668991210551315,
+        11.39745838134585,
+        25.107014964588586,
+        17.052335644988887
+      ],
+      "nb_residus": [
+        2910,
+        2908,
+        4023,
+        10790
+      ],
+      "couverture_validation": 0.900053317822694,
+      "couverture_test": 0.79,
+      "largeur_moyenne_test": 30.840363568566044,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 89,
+          "couverture": 0.8651685393258427
+        },
+        "au_dessus_plafond": {
+          "nb": 11,
+          "couverture": 0.18181818181818182
+        }
+      }
+    },
+    "xgboost_phase3": {
+      "demi_largeurs": [
+        5.875144004821777,
+        10.358196258544922,
+        21.65131378173828,
+        15.935722351074219
+      ],
+      "nb_residus": [
+        2931,
+        2947,
+        3910,
+        10843
+      ],
+      "couverture_validation": 0.900053317822694,
+      "couverture_test": 0.81,
+      "largeur_moyenne_test": 28.548565242290497,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 89,
+          "couverture": 0.8764044943820225
+        },
+        "au_dessus_plafond": {
+          "nb": 11,
+          "couverture": 0.2727272727272727
+        }
+      }
+    },
+    "lightgbm": {
+      "demi_largeurs": [
+        6.167041346483801,
+        10.7691566834959,
+        21.188750906036375,
+        15.689727633252645
+      ],
+      "nb_residus": [
+        2963,
+        2920,
+        3889,
+        10859
+      ],
+      "couverture_validation": 0.9001017885705976,
+      "couverture_test": 0.8,
+      "largeur_moyenne_test": 28.54390830313123,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 89,
+          "couverture": 0.8651685393258427
+        },
+        "au_dessus_plafond": {
+          "nb": 11,
+          "couverture": 0.2727272727272727
+        }
+      }
+    }
+  },
+  "lstm": {
+    "nature": "dispersion des reseaux de l'ensemble, non calibree",
+    "graines": [
+      42,
+      43,
+      44,
+      45,
+      46
+    ],
+    "couverture_test": 0.48,
+    "largeur_moyenne_test": 8.996210806071758,
+    "nb_moteurs_test": 100,
+    "couverture_par_strate": {
+      "au_plus_plafond": {
+        "nb": 89,
+        "couverture": 0.5393258426966292
+      },
+      "au_dessus_plafond": {
+        "nb": 11,
+        "couverture": 0.0
+      }
+    }
+  }
+}

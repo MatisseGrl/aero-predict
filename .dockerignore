@@ -1,0 +1,29 @@
+# Ce qui n'entre pas dans l'image (contexte de construction de Docker et de Hugging Face Spaces)
+.git
+.github
+.claude
+.venv
+.venv.nosync
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+
+# fichiers d'editeur, de systeme et copies iCloud : sans effet sur la CI, mais l'image locale doit etre la meme
+.agents
+.vscode
+**/.DS_Store
+"* 2"
+
+# sorties de calcul : regenerees, non versionnees (le journal est recree dans l'image)
+sorties
+sorties.nosync
+
+# modeles a arbres « origine connue » : 231 Mo, non versionnes. Seul models/sans_origine/ (plus profond) et
+# les poids des reseaux models/04h/*.pt restent dans l'image.
+models/*.joblib
+
+# inutiles a l'execution du service
+notebooks
+docs/livrables/pdf
+tests
