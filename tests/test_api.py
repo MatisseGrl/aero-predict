@@ -142,6 +142,18 @@ def test_prediction_sans_origine_egale_celle_du_module():
     assert len(corps["statuts"]) >= 3  # reel, fourni par un tiers, preenregistre
 
 
+def test_predict_est_un_alias_de_predire():
+    """EX-20 : POST /predict (nom du rapport de prototypage) rend exactement la reponse de POST /predire."""
+    sauter_si_sans_origine_absente("FD001")
+    lignes = mesures_du_moteur("FD001", 1)
+    corps = {"sous_jeu": "FD001", "origine_connue": False, "mesures": lignes}
+    par_predire = client().post("/predire", json=corps)
+    par_predict = client().post("/predict", json=corps)
+    assert par_predict.status_code == 200, par_predict.text
+    for cle in par_predire.json()["modeles"]:
+        assert par_predict.json()["modeles"][cle]["rul"] == par_predire.json()["modeles"][cle]["rul"]
+
+
 def test_detection_automatique_dit_pourquoi():
     """sous_jeu « auto » : le sous-jeu detecte est FD003 ou FD004, avec sa raison, et la reponse est complete."""
     sauter_si_sans_origine_absente("FD003")

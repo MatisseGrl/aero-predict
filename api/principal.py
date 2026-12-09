@@ -1024,6 +1024,8 @@ def liste_modeles():
     return reponse
 
 
+# « /predict » : le nom de l'exigence EX-20 (rapport de prototypage), garde comme alias de « /predire », hors documentation
+@app.post("/predict", response_model=ReponsePrediction, include_in_schema=False)
 @app.post("/predire", response_model=ReponsePrediction, tags=["Prédiction"], summary="Estimer la RUL d'un moteur (JSON)",
           responses={422: {"description": "Mesures invalides : le message dit quoi corriger."},
                      503: {"description": "Aucun modèle disponible pour ce sous-jeu et ce mode."}})
