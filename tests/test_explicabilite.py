@@ -27,6 +27,7 @@ if RACINE_DEPOT not in sys.path:
 
 from src import explicabilite as ex  # noqa: E402  (importe xgboost et lightgbm avant torch)
 from src import inference as inf  # noqa: E402
+from src import sans_origine as so  # noqa: E402
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
@@ -186,6 +187,148 @@ def test_additivite_sur_les_vrais_modeles(sous_jeu, modele):
         # le regroupement par capteur conserve la somme
         assert sum(decomposition["par_capteur"].values()) == pytest.approx(sum(decomposition["contributions"].values()),
                                                                            abs=1e-6)
+
+
+def charger_sans_origine_ou_sauter(sous_jeu):
+    """
+    Charge les modeles sans origine d'un sous-jeu (models/sans_origine/), ou saute le test s'ils manquent.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        Le resultat de `src.sans_origine.charger_modeles_sans_origine`.
+    """
+    modeles_so = so.charger_modeles_sans_origine(sous_jeu)
+    for cle in so.MODELES_SANS_ORIGINE:
+        if cle not in modeles_so["modeles"]:
+            pytest.skip(f"modele {cle} de {sous_jeu} indisponible : {modeles_so['indisponibles'].get(cle)}")
+    return modeles_so
+
+
+def test_groupe_de_variable_des_variables_sans_origine_et_des_reseaux():
+    """Les noms de variables sans origine et la colonne d'age des reseaux se regroupent par capteur ; les anciens resultats sont inchanges."""
+    assert ex.groupe_de_variable("sensor_11_derniere") == "sensor_11"
+    assert ex.groupe_de_variable("sensor_11_moy30") == "sensor_11"
+    assert ex.groupe_de_variable("sensor_4_std40") == "sensor_4"
+    assert ex.groupe_de_variable("sensor_12_pente50") == "sensor_12"
+    assert ex.groupe_de_variable("sensor_11_ecartinit_20_mm") == "sensor_11"
+    assert ex.groupe_de_variable("time_cycles_echelle") == "time_cycles"
+    # comportement d'avant : inchange
+    assert ex.groupe_de_variable("sensor_11") == "sensor_11"
+    assert ex.groupe_de_variable("sensor_11_ecartinit_20") == "sensor_11"
+    assert ex.groupe_de_variable("time_cycles") == "time_cycles"
+
+
+@pytest.mark.parametrize("sous_jeu", ["FD001", "FD004"])
+@pytest.mark.parametrize("cle", so.MODELES_SANS_ORIGINE)
+def test_additivite_des_modeles_sans_origine(sous_jeu, cle):
+    """Vrais modeles sans origine, 2 moteurs x 3 cycles : base + somme des contributions = sortie du modele (1e-3), egale a `predire_sans_origine`."""
+    modeles_so = charger_sans_origine_ou_sauter(sous_jeu)
+    for numero in [1, 20]:
+        donnees = inf.mesures_moteur_test(sous_jeu, numero)
+        nb_cycles = donnees["nb_cycles"]
+        for cycle in [min(20, nb_cycles), nb_cycles // 2, nb_cycles]:
+            mesures = donnees["mesures"][donnees["mesures"]["time_cycles"] <= cycle]  # le suivi s'arrete au cycle t
+            decomposition = ex.decomposer_prediction_sans_origine(modeles_so, cle, mesures)
+            assert decomposition["disponible"] is True
+            assert decomposition["ecart_additivite"] < TOLERANCE_ADDITIVITE, (sous_jeu, cle, cycle)
+            total = decomposition["base"] + sum(decomposition["contributions"].values())  # recalcule ici
+            assert total == pytest.approx(decomposition["prediction_modele"], abs=TOLERANCE_ADDITIVITE)
+            assert sum(decomposition["par_capteur"].values()) == pytest.approx(
+                sum(decomposition["contributions"].values()), abs=1e-6)
+            # les variables sans origine sont regroupees par capteur : plus de groupes que 0, jamais "time_cycles"
+            assert "time_cycles" not in decomposition["par_capteur"]
+            # meme sortie que la prediction du module (ramenee a 0 par ce dernier si negative)
+            predite = so.predire_sans_origine(mesures, sous_jeu, modeles_so)["predictions"][cle]
+            if decomposition["prediction_modele"] > 0.0:
+                assert decomposition["prediction_modele"] == pytest.approx(predite, abs=1e-6)
+            assert decomposition["prediction_affichee"] == pytest.approx(predite, abs=1e-6)
+
+
+def test_sans_origine_modele_absent_donne_un_message():
+    """Un modele sans origine absent de l'objet charge donne le message, sans exception."""
+    vide = {"sous_jeu": "FD001", "modeles": {}, "contexte": None}
+    decomposition = ex.decomposer_prediction_sans_origine(vide, "xgboost_sans_origine", None)
+    assert decomposition["disponible"] is False
+    assert "non disponible pour ce modèle" in decomposition["message"]
+    importance = ex.importance_globale_sans_origine(vide, "lightgbm_sans_origine")
+    assert importance["disponible"] is False
+
+
+def test_importance_globale_sans_origine_triee_et_positive():
+    """Importance globale sans origine de FD001 : 100 moteurs, une ligne par capteur, positive, triee."""
+    modeles_so = charger_sans_origine_ou_sauter("FD001")
+    resultat = ex.importance_globale_sans_origine(modeles_so, "xgboost_sans_origine")
+    assert resultat["disponible"] is True
+    assert resultat["nb_moteurs"] == 100
+    valeurs = list(resultat["importance"]["importance"])
+    capteurs = list(resultat["importance"]["capteur"])
+    assert len(capteurs) == len(set(capteurs))
+    for valeur in valeurs:
+        assert valeur > 0.0
+    assert valeurs == sorted(valeurs, reverse=True)
+
+
+COLONNES_CSV_IMPORTANCE = ["sous_jeu", "mode", "modele", "methode", "rang", "capteur", "libelle", "importance_cycles",
+                           "nb_moteurs", "contribution_moyenne_cycles", "part_moteurs_positifs", "reference_cycles"]
+
+
+def test_csv_archive_des_importances_est_coherent():
+    """docs/resultats/explicabilite/importance_capteurs.csv : colonnes attendues, rangs 1..n par (sous-jeu, mode, modele), importances positives triees."""
+    chemin = os.path.join(RACINE_DEPOT, "docs", "resultats", "explicabilite", "importance_capteurs.csv")
+    assert os.path.exists(chemin), "archive absente : lancer python scripts/archiver_explicabilite.py"
+    tableau = pd.read_csv(chemin)
+    assert list(tableau.columns) == COLONNES_CSV_IMPORTANCE
+    groupes = tableau.groupby(["sous_jeu", "mode", "modele"], sort=False)
+    assert len(groupes) == 20  # 4 sous-jeux x (xgboost_phase3, lightgbm, lstm, xgboost_sans_origine, lightgbm_sans_origine)
+    for cle, bloc in groupes:
+        rangs = list(bloc["rang"])
+        assert rangs == list(range(1, len(bloc) + 1)), cle
+        importances = list(bloc["importance_cycles"])
+        assert importances == sorted(importances, reverse=True), cle
+        for valeur in importances:
+            assert valeur > 0.0
+        assert len(bloc["methode"].unique()) == 1
+        assert len(bloc["nb_moteurs"].unique()) == 1
+        assert len(bloc["reference_cycles"].unique()) == 1  # une seule reference par (sous-jeu, mode, modele)
+        for position in range(len(bloc)):
+            assert abs(bloc["contribution_moyenne_cycles"].iloc[position]) <= bloc["importance_cycles"].iloc[position] + 1e-5
+            assert 0.0 <= bloc["part_moteurs_positifs"].iloc[position] <= 1.0
+    methodes = set(tableau["methode"])
+    assert methodes == {"valeurs_de_shapley_arbres", "gradients_integres"}
+    # le LSTM n'est jamais presente comme des valeurs de Shapley
+    assert set(tableau[tableau["modele"] == "lstm"]["methode"]) == {"gradients_integres"}
+
+
+def test_importance_globale_sans_origine_egale_a_la_moyenne_moteur_par_moteur():
+    """FD001, XGBoost sans origine : l'importance de la flotte preparee d'un coup = moyenne de |par_capteur| moteur par moteur (ecart attendu < 1e-9)."""
+    modeles_so = charger_sans_origine_ou_sauter("FD001")
+    cle = "xgboost_sans_origine"
+    globale = ex.importance_globale_sans_origine(modeles_so, cle)
+    valeurs = {}
+    signees = {}
+    for numero in range(1, 101):
+        donnees = inf.mesures_moteur_test("FD001", numero)
+        decomposition = ex.decomposer_prediction_sans_origine(modeles_so, cle, donnees["mesures"])
+        for capteur in decomposition["par_capteur"]:
+            if capteur not in valeurs:
+                valeurs[capteur] = []
+                signees[capteur] = []
+            valeurs[capteur].append(abs(decomposition["par_capteur"][capteur]))
+            signees[capteur].append(decomposition["par_capteur"][capteur])
+    plus_grand_ecart = 0.0
+    for capteur in valeurs:
+        ligne = globale["importance"][globale["importance"]["capteur"] == capteur].iloc[0]
+        plus_grand_ecart = max(plus_grand_ecart, abs(ligne["importance"] - float(np.mean(valeurs[capteur]))))
+        plus_grand_ecart = max(plus_grand_ecart, abs(ligne["contribution_moyenne"] - float(np.mean(signees[capteur]))))
+    assert plus_grand_ecart < 1e-9, plus_grand_ecart
+    assert globale["nb_moteurs"] == 100
+    assert 80.0 < globale["reference"] < 100.0  # valeur de base : RUL moyenne de l'entrainement
 
 
 def test_importance_globale_triee_et_positive():

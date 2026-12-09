@@ -1931,6 +1931,37 @@ def intervalle_modele(calibration, modele, prediction, membres):
     return {"bas": bas, "haut": haut, "nature": "calibre"}
 
 
+def fenetres_reseau(entree, preparees):
+    """
+    Fenetres d'entree d'un reseau : une par ligne des mesures preparees, telles que le reseau les lit.
+
+    C'est la construction de `predire_un_modele`, extraite pour que l'explication des reseaux
+    (src/explicabilite_reseaux.py) explique EXACTEMENT la fenetre qui produit la prediction.
+
+    Parameters
+    ----------
+    entree : dict
+        La description d'un reseau (`charger_modeles`, cle "modeles", famille "sequentiel").
+    preparees : pandas.DataFrame
+        Les mesures preparees par `appliquer_preparation` (un ou plusieurs moteurs, cycles dans l'ordre).
+
+    Returns
+    -------
+    numpy.ndarray
+        float32, forme (nb_lignes, longueur, nb_entrees) ; la derniere fenetre d'un moteur est celle de son
+        dernier cycle (cycles 1..t seulement : jamais de futur).
+    """
+    avec_age = ajouter_time_cycles_echelle(preparees)  # time_cycles / 100, constante fixe
+    if entree.get("ecart_initial") is not None:
+        # ecart a l'etat initial : calcule sur les seuls cycles 1..t de ce moteur (src/features.py, causal), puis
+        # mis a l'echelle avec les bornes min-max apprises sur le train (lues dans le fichier .pt, rien n'est reappris)
+        k = int(entree["ecart_initial"])
+        avec_age, colonnes_ecart = ajouter_ecart_etat_initial(avec_age, entree["capteurs"], k)
+        avec_age, _ = appliquer_min_max(avec_age, colonnes_ecart, entree["min_max_ecart_initial"])
+    fenetres, _, _, _ = construire_fenetres(avec_age, entree["colonnes_entree"], longueur=entree["longueur_fenetre"])
+    return fenetres
+
+
 def predire_un_modele(entree, preparees, membres=None):
     """
     RUL predite par UN modele au DERNIER cycle des mesures preparees (>= 0, en cycles).
@@ -1962,15 +1993,7 @@ def predire_un_modele(entree, preparees, membres=None):
         return float(np.clip(prediction, a_min=0.0, a_max=None)[0])
 
     # reseau : fenetre des `longueur` derniers cycles (1..t seulement, remplissage par le cycle 1 au debut)
-    avec_age = ajouter_time_cycles_echelle(preparees)  # time_cycles / 100, constante fixe
-    if entree.get("ecart_initial") is not None:
-        # ecart a l'etat initial : calcule sur les seuls cycles 1..t de ce moteur (src/features.py, causal), puis
-        # mis a l'echelle avec les bornes min-max apprises sur le train (lues dans le fichier .pt, rien n'est reappris)
-        k = int(entree["ecart_initial"])
-        avec_age, colonnes_ecart = ajouter_ecart_etat_initial(avec_age, entree["capteurs"], k)
-        avec_age, _ = appliquer_min_max(avec_age, colonnes_ecart, entree["min_max_ecart_initial"])
-    fenetres, _, _, _ = construire_fenetres(avec_age, entree["colonnes_entree"], longueur=entree["longueur_fenetre"])
-    fenetre_t = fenetres[-1:]  # la fenetre du cycle t (forme 1 x longueur x entrees)
+    fenetre_t = fenetres_reseau(entree, preparees)[-1:]  # la fenetre du cycle t (forme 1 x longueur x entrees)
     lot = np.repeat(fenetre_t, TAILLE_LOT_RESEAU, axis=0)  # copies de la MEME fenetre (voir TAILLE_LOT_RESEAU)
     reseaux = entree.get("objets", [entree["objet"]])
     somme = 0.0

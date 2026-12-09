@@ -24,7 +24,8 @@ moteurs de test, au dernier cycle observe. Exemple : contributions de sensor_11 
 importance = (30 + 10 + 20) / 3 = 20 cycles. Le test sert ici a DECRIRE le modele deja entraine, jamais a le choisir
 ni a le regler (exigence EX-10).
 
-Limites : (1) ceci explique le modele a arbres, pas le reseau LSTM ; (2) une contribution dit ce que le modele a
+Limites : (1) ceci explique les modeles a arbres ; le reseau LSTM a sa propre methode, les gradients integres
+(src/explicabilite_reseaux.py), qui n'est PAS une valeur de Shapley ; (2) une contribution dit ce que le modele a
 utilise, pas ce qui cause la panne : deux capteurs qui derivent ensemble se partagent la contribution ; (3) pour les
 modeles sans valeurs de Shapley natives (Random Forest, reseaux), on renvoie le message "non disponible pour ce
 modele", jamais une erreur.
@@ -38,6 +39,7 @@ import lightgbm
 import xgboost
 
 from src import inference as inf
+from src import sans_origine as so
 from src.sous_jeux import charger_sous_jeu
 
 # modeles dont les bibliotheques savent calculer les contributions (cles de src/contrat_predictions.py)
@@ -103,8 +105,11 @@ def groupe_de_variable(variable):
     -------
     str
         Le capteur ("sensor_N") ; le nom lui-meme pour toute variable qui ne vient pas d'un capteur
-        (par exemple "time_cycles").
+        (par exemple "time_cycles"). La colonne d'age des reseaux, "time_cycles_echelle" (numero de cycle / 100),
+        donne le groupe "time_cycles".
     """
+    if variable == "time_cycles_echelle":
+        return GROUPE_CYCLE
     if variable.startswith("sensor_"):
         morceaux = variable.split("_")  # ["sensor", "11", "ecartinit", "20"]
         return morceaux[0] + "_" + morceaux[1]
@@ -260,13 +265,39 @@ def lignes_de_features(inference, modele, mesures, cycle):
     ValueError
         Mesures invalides ou cycle absent des mesures.
     """
+    preparees = mesures_preparees(inference, mesures, cycle)
+    colonnes = inference["modeles"][modele]["feature_cols"]
+    return preparees[colonnes].iloc[[-1]]
+
+
+def mesures_preparees(inference, mesures, cycle):
+    """
+    Mesures des cycles 1..t, preparees avec les parametres appris sur le train (comme `predire_au_cycle`).
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `src.inference.charger_modeles`.
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur (cycles 1..n, n >= t) ; les cycles > t ne sont jamais lus.
+    cycle : int
+        Le cycle t.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Les mesures preparees (`appliquer_preparation`), dernier cycle = t.
+
+    Raises
+    ------
+    ValueError
+        Mesures invalides ou cycle absent des mesures.
+    """
     recues = mesures[mesures["time_cycles"] <= int(cycle)].reset_index(drop=True)  # cycles 1..t seulement
     inf.verifier_mesures(recues)
     if int(recues["time_cycles"].iloc[-1]) != int(cycle):
         raise ValueError(f"Cycle {cycle} absent des mesures (dernier cycle : {int(mesures['time_cycles'].max())}).")
-    preparees = inf.appliquer_preparation(inference["contexte"], recues)  # parametres appris sur le train
-    colonnes = inference["modeles"][modele]["feature_cols"]
-    return preparees[colonnes].iloc[[-1]]
+    return inf.appliquer_preparation(inference["contexte"], recues)  # parametres appris sur le train
 
 
 def decomposer_prediction(inference, modele, mesures, cycle):
@@ -297,9 +328,32 @@ def decomposer_prediction(inference, modele, mesures, cycle):
     if entree is None or entree["famille"] != "arbres":
         return {"disponible": False, "message": message_non_disponible(modele)}
     lignes = lignes_de_features(inference, modele, mesures, cycle)
-    resultat_brut = contributions_brutes(entree["objet"], lignes)
-    if resultat_brut is None:
+    resultat = decomposition_depuis_lignes(entree["objet"], lignes)
+    if resultat is None:
         return {"disponible": False, "message": message_non_disponible(modele)}
+    return resultat
+
+
+def decomposition_depuis_lignes(estimateur, lignes):
+    """
+    Decompose la prediction d'UNE ligne de features : valeur de base + une contribution par variable.
+
+    Parameters
+    ----------
+    estimateur : xgboost.XGBRegressor ou lightgbm.LGBMRegressor ou autre
+        Le modele entraine.
+    lignes : pandas.DataFrame
+        Une seule ligne : les features du moteur, memes colonnes et meme ordre qu'a l'entrainement.
+
+    Returns
+    -------
+    dict ou None
+        None si le modele n'a pas de contributions natives ; sinon le dict decrit dans `decomposer_prediction`
+        (avec "disponible" a True).
+    """
+    resultat_brut = contributions_brutes(estimateur, lignes)
+    if resultat_brut is None:
+        return None
     contributions, base = resultat_brut
 
     # contribution de chaque variable pour l'unique ligne
@@ -307,7 +361,7 @@ def decomposer_prediction(inference, modele, mesures, cycle):
     for variable in contributions.columns:
         par_variable[variable] = float(contributions[variable].iloc[0])
     # sortie brute du modele, puis total base + contributions : les deux doivent coincider (additivite)
-    prediction_modele = float(np.asarray(entree["objet"].predict(lignes), dtype=float)[0])
+    prediction_modele = float(np.asarray(estimateur.predict(lignes), dtype=float)[0])
     total = float(base[0]) + sum(par_variable.values())
 
     # resultat : la prediction affichee est la sortie ramenee a 0 si negative, comme `predire_au_cycle`
@@ -340,8 +394,9 @@ def importance_globale(inference, modele):
     -------
     dict
         {"disponible": False, "message": str} si le modele n'a pas de contributions natives ; sinon
-        {"disponible": True, "importance" (DataFrame : colonnes "capteur" et "importance" en cycles, triee de la
-        plus forte a la plus faible), "nb_moteurs" (int)}.
+        {"disponible": True, "importance" (DataFrame : colonnes "capteur", "importance" en cycles, "contribution_moyenne"
+        signee et "part_positive", triee de la plus forte importance a la plus faible), "nb_moteurs" (int), "reference"
+        (float : valeur de base moyenne, en cycles, le point de depart des contributions)}.
     """
     entree = inference["modeles"].get(modele)
     if entree is None or entree["famille"] != "arbres":
@@ -360,27 +415,211 @@ def importance_globale(inference, modele):
     resultat_brut = contributions_brutes(entree["objet"], lignes)
     if resultat_brut is None:
         return {"disponible": False, "message": message_non_disponible(modele)}
-    contributions, _ = resultat_brut
+    contributions, base = resultat_brut
 
-    # somme des contributions par capteur, ligne par ligne, puis moyenne de la valeur absolue
-    sommes = {}
-    for variable in contributions.columns:
-        groupe = groupe_de_variable(variable)
-        if groupe not in sommes:
-            sommes[groupe] = np.zeros(len(contributions))
-        sommes[groupe] = sommes[groupe] + contributions[variable].to_numpy()
-    # tableau a deux colonnes (capteur, importance), trie du plus influent au moins influent
-    capteurs = []
-    importances = []
-    for groupe in sommes:
-        capteurs.append(groupe)
-        importances.append(float(np.mean(np.abs(sommes[groupe]))))
-    tableau = pd.DataFrame({"capteur": capteurs, "importance": importances})
-    tableau = tableau.sort_values("importance", ascending=False).reset_index(drop=True)
+    # somme des contributions par capteur, ligne par ligne, puis moyenne de la valeur absolue (trie du plus influent
+    # au moins influent) : meme calcul que pour les modeles sans origine
+    tableau = importance_depuis_contributions(contributions)
 
     # resultat : le tableau et le nombre de moteurs de test utilises pour la moyenne
     resultat = {}
     resultat["disponible"] = True
     resultat["importance"] = tableau
     resultat["nb_moteurs"] = int(len(lignes))
+    resultat["reference"] = float(np.mean(base))  # valeur de base moyenne : le point de depart des contributions
+    return resultat
+
+
+def message_non_disponible_sans_origine(cle):
+    """
+    Message affiche quand un modele sans origine n'est pas charge ou n'a pas de contributions natives.
+
+    Parameters
+    ----------
+    cle : str
+        La cle du modele (ex. "xgboost_sans_origine").
+
+    Returns
+    -------
+    str
+        "<Nom du modele> : non disponible pour ce modèle (...)".
+    """
+    nom = so.LIBELLES.get(cle, cle)
+    return (f"{nom} : non disponible pour ce modèle. Les contributions se calculent ici sur XGBoost et LightGBM, "
+            f"dont les bibliothèques les fournissent directement.")
+
+
+def decomposer_prediction_sans_origine(modeles_so, cle, mesures):
+    """
+    Decompose la prediction d'un modele « sans origine » au dernier cycle observe : base + une contribution par variable.
+
+    Memes valeurs de Shapley des arbres, memes champs et meme additivite que `decomposer_prediction`. La ligne de
+    variables est celle que `src.sans_origine.predire_sans_origine` donne au modele (fonction commune
+    `ligne_variables_dernier_cycle`), jamais une copie. Les variables s'appellent par exemple
+    "sensor_11_derniere", "sensor_11_moy30", "sensor_11_pente30" : `groupe_de_variable` les regroupe par capteur.
+
+    Parameters
+    ----------
+    modeles_so : dict
+        Le resultat de `src.sans_origine.charger_modeles_sans_origine`.
+    cle : str
+        La cle du modele ("xgboost_sans_origine" ou "lightgbm_sans_origine").
+    mesures : pandas.DataFrame
+        Les mesures brutes d'UN moteur (le dernier cycle est celui qui est decrit).
+
+    Returns
+    -------
+    dict
+        {"disponible": False, "message": str} si le modele n'est pas charge ou n'a pas de contributions natives ;
+        sinon les memes champs que `decomposer_prediction`.
+
+    Raises
+    ------
+    ValueError
+        Mesures invalides (voir `src.sans_origine.verifier_mesures_sans_origine`).
+    """
+    entree = modeles_so["modeles"].get(cle)
+    if entree is None:
+        return {"disponible": False, "message": message_non_disponible_sans_origine(cle)}
+    propres = so.verifier_mesures_sans_origine(mesures)
+    preparees = so.appliquer_preparation(modeles_so["contexte"], propres)  # parametres appris sur le train
+    ligne = so.ligne_variables_dernier_cycle(preparees, modeles_so["contexte"]["capteurs"], entree)
+    resultat = decomposition_depuis_lignes(entree["objet"], ligne)
+    if resultat is None:
+        return {"disponible": False, "message": message_non_disponible_sans_origine(cle)}
+    return resultat
+
+
+def mesures_de_la_flotte_de_test(sous_jeu):
+    """
+    Mesures brutes de TOUS les moteurs de test d'un sous-jeu, triees par moteur puis par cycle (index 0..n-1).
+
+    Sert uniquement a DECRIRE un modele deja entraine (importance globale), jamais a le choisir ni a le regler
+    (exigence EX-10 : cette fonction est dans la liste blanche de tests/test_exigences.py).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    pandas.DataFrame
+        Les lignes brutes du fichier de test (colonnes de src/preprocessing.COLUMNS).
+    """
+    test = charger_sous_jeu(sous_jeu, "test")
+    return test.sort_values(["unit_number", "time_cycles"], kind="stable").reset_index(drop=True)
+
+
+def sommes_par_capteur(contributions):
+    """
+    Somme, ligne par ligne, des contributions des variables issues d'un meme capteur.
+
+    Parameters
+    ----------
+    contributions : pandas.DataFrame
+        Une colonne par variable, une ligne par moteur (resultat de `contributions_brutes`).
+
+    Returns
+    -------
+    dict
+        Capteur (ou "time_cycles") -> numpy.ndarray des sommes, une valeur par ligne.
+    """
+    sommes = {}
+    for variable in contributions.columns:
+        groupe = groupe_de_variable(variable)
+        if groupe not in sommes:
+            sommes[groupe] = np.zeros(len(contributions))
+        sommes[groupe] = sommes[groupe] + contributions[variable].to_numpy()
+    return sommes
+
+
+def tableau_importance(sommes):
+    """
+    Tableau d'importance a partir des contributions par capteur de chaque moteur.
+
+    Parameters
+    ----------
+    sommes : dict
+        Capteur (ou "time_cycles") -> liste ou tableau des contributions, une valeur par moteur (en cycles).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Colonnes "capteur", "importance" (moyenne de |contribution|), "contribution_moyenne" (moyenne SIGNEE : une
+        importance forte avec une moyenne signee proche de 0 veut dire que le signe change d'un moteur a l'autre) et
+        "part_positive" (part des moteurs, entre 0 et 1, ou la contribution est strictement positive, c'est-a-dire
+        allonge la RUL predite). Triee de la plus forte importance a la plus faible.
+    """
+    capteurs = []
+    importances = []
+    moyennes = []
+    parts = []
+    for groupe in sommes:
+        valeurs = np.asarray(sommes[groupe], dtype=float)
+        capteurs.append(groupe)
+        importances.append(float(np.mean(np.abs(valeurs))))
+        moyennes.append(float(np.mean(valeurs)))
+        parts.append(float(np.mean(valeurs > 0.0)))
+    tableau = pd.DataFrame({"capteur": capteurs, "importance": importances, "contribution_moyenne": moyennes,
+                            "part_positive": parts})
+    return tableau.sort_values("importance", ascending=False).reset_index(drop=True)
+
+
+def importance_depuis_contributions(contributions):
+    """
+    Importance par capteur : moyenne de |somme des contributions du capteur| sur les lignes (une ligne = un moteur).
+
+    Parameters
+    ----------
+    contributions : pandas.DataFrame
+        Une colonne par variable, une ligne par moteur (resultat de `contributions_brutes`).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Voir `tableau_importance` : colonnes "capteur", "importance" (en cycles), "contribution_moyenne",
+        "part_positive" ; triee de la plus forte importance a la plus faible.
+    """
+    return tableau_importance(sommes_par_capteur(contributions))
+
+
+def importance_globale_sans_origine(modeles_so, cle):
+    """
+    Importance de chaque capteur pour un modele sans origine : moyenne de |contribution| sur les moteurs de test.
+
+    Meme definition que `importance_globale` (dernier cycle observe de chaque moteur de test). Tous les moteurs
+    sont prepares en une fois : la preparation et les variables se calculent moteur par moteur, le resultat est
+    celui qu'on obtiendrait moteur par moteur. Le jeu de test ne sert qu'a decrire le modele deja entraine (EX-10).
+
+    Parameters
+    ----------
+    modeles_so : dict
+        Le resultat de `src.sans_origine.charger_modeles_sans_origine`.
+    cle : str
+        La cle du modele ("xgboost_sans_origine" ou "lightgbm_sans_origine").
+
+    Returns
+    -------
+    dict
+        {"disponible": False, "message": str} si le modele n'est pas charge ou n'a pas de contributions natives ;
+        sinon {"disponible": True, "importance" (DataFrame, voir `tableau_importance`), "nb_moteurs" (int), "reference"
+        (float : valeur de base moyenne, en cycles)}.
+    """
+    entree = modeles_so["modeles"].get(cle)
+    if entree is None:
+        return {"disponible": False, "message": message_non_disponible_sans_origine(cle)}
+    flotte = mesures_de_la_flotte_de_test(modeles_so["sous_jeu"])
+    preparees = so.appliquer_preparation(modeles_so["contexte"], flotte)
+    lignes = so.ligne_variables_dernier_cycle(preparees, modeles_so["contexte"]["capteurs"], entree)
+    resultat_brut = contributions_brutes(entree["objet"], lignes)
+    if resultat_brut is None:
+        return {"disponible": False, "message": message_non_disponible_sans_origine(cle)}
+    contributions, base = resultat_brut
+
+    resultat = {}
+    resultat["disponible"] = True
+    resultat["importance"] = importance_depuis_contributions(contributions)
+    resultat["nb_moteurs"] = int(len(lignes))
+    resultat["reference"] = float(np.mean(base))  # valeur de base moyenne : le point de depart des contributions
     return resultat

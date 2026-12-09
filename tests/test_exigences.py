@@ -88,6 +88,8 @@ LISTE_BLANCHE_APPELANTS = {
     "src/inference.py::lister_moteurs_test": "demonstration (liste des moteurs de test)",
     # explicabilite : l'importance globale decrit un modele deja entraine sur les moteurs de test, ne regle rien
     "src/explicabilite.py::importance_globale": "explicabilite (description d'un modele deja entraine)",
+    # explicabilite : mesures de tous les moteurs de test, pour l'importance globale des modeles sans origine et des reseaux
+    "src/explicabilite.py::mesures_de_la_flotte_de_test": "explicabilite (description d'un modele deja entraine)",
 }
 
 # Noms qu'aucun import ne doit renommer ni aucun texte designer : les lecteurs, et les fonctions qui chargent le
@@ -95,6 +97,7 @@ LISTE_BLANCHE_APPELANTS = {
 NOMS_SURVEILLES = LECTEURS_DU_TEST + [
     "preparer_test", "preparer_sous_jeu", "ajouter_test_au_contexte", "preparer_tableaux", "preparer_fenetres",
     "preparer_donnees", "ajouter_test_aux_donnees", "predictions_test_dernier_cycle",
+    "mesures_de_la_flotte_de_test",  # charge le test pour l'explicabilite (liste blanche ci-dessus)
 ]
 
 # Points d'entree du code de SELECTION (choix de reglages, de variables, de preparation) : ils ne devraient

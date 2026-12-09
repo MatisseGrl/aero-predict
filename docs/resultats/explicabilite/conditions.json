@@ -1,0 +1,191 @@
+{
+  "commit": "cdc2b7fcbd2493c167960714787e3f63d29e6f18",
+  "modifications_non_commitees": true,
+  "date": "2026-12-09T15:18:20",
+  "versions": {
+    "python": "3.13.9",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "scikit-learn": "1.9.1",
+    "torch": "2.15.0",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0",
+    "matplotlib": "3.11.2"
+  },
+  "sous_jeux": [
+    "FD001",
+    "FD002",
+    "FD003",
+    "FD004"
+  ],
+  "nb_pas": 64,
+  "definition_importance": "moyenne, sur les moteurs de test, de |somme des contributions du capteur| a la prediction du dernier cycle observe de chaque moteur (en cycles)",
+  "methodes": {
+    "valeurs_de_shapley_arbres": "valeurs de Shapley des arbres, natives (XGBoost pred_contribs, LightGBM pred_contrib)",
+    "gradients_integres": "Gradients intégrés (pas des valeurs de Shapley) : Sundararajan, Taly et Yan (2017), somme de Riemann aux points milieux"
+  },
+  "reference_gradients_integres": "moteur neuf moyen : moyenne, sur les moteurs du train du sous-jeu, de la fenetre construite au cycle L (premiere fenetre complete, L = longueur de fenetre du reseau), avec la meme preparation (parametres appris sur le train) et les memes colonnes que la fenetre expliquee",
+  "gradients_integres_par_sous_jeu": {
+    "FD001": {
+      "duree_s": 2.3,
+      "completude_max": 0.043997,
+      "completude_moyenne": 0.002209,
+      "nb_moteurs": 100,
+      "reference_cycles": 124.8103,
+      "age": {
+        "nb_moteurs_positifs": 86,
+        "nb_moteurs": 100,
+        "moyenne_age": 32.04,
+        "moyenne_somme_capteurs": -80.48,
+        "correlation_age_capteurs": -0.641
+      },
+      "longueur_fenetre": 20,
+      "nb_entrees": 31
+    },
+    "FD002": {
+      "duree_s": 8.5,
+      "completude_max": 0.006151,
+      "completude_moyenne": 0.000846,
+      "nb_moteurs": 259,
+      "reference_cycles": 124.9922,
+      "age": {
+        "nb_moteurs_positifs": 101,
+        "nb_moteurs": 259,
+        "moyenne_age": 3.99,
+        "moyenne_somme_capteurs": -54.01,
+        "correlation_age_capteurs": -0.25
+      },
+      "longueur_fenetre": 20,
+      "nb_entrees": 35
+    },
+    "FD003": {
+      "duree_s": 6.0,
+      "completude_max": 0.004403,
+      "completude_moyenne": 0.000925,
+      "nb_moteurs": 100,
+      "reference_cycles": 124.7635,
+      "age": {
+        "nb_moteurs_positifs": 47,
+        "nb_moteurs": 100,
+        "moyenne_age": 10.23,
+        "moyenne_somme_capteurs": -57.19,
+        "correlation_age_capteurs": -0.452
+      },
+      "longueur_fenetre": 25,
+      "nb_entrees": 33
+    },
+    "FD004": {
+      "duree_s": 12.9,
+      "completude_max": 0.035328,
+      "completude_moyenne": 0.001767,
+      "nb_moteurs": 248,
+      "reference_cycles": 125.2176,
+      "age": {
+        "nb_moteurs_positifs": 131,
+        "nb_moteurs": 248,
+        "moyenne_age": 6.45,
+        "moyenne_somme_capteurs": -54.03,
+        "correlation_age_capteurs": -0.4
+      },
+      "longueur_fenetre": 30,
+      "nb_entrees": 35
+    }
+  },
+  "references_par_modele": {
+    "FD001/origine_connue/xgboost_phase3": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.816
+    },
+    "FD001/origine_connue/lightgbm": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.8416
+    },
+    "FD001/sans_origine/xgboost_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.8573
+    },
+    "FD001/sans_origine/lightgbm_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.8014
+    },
+    "FD001/origine_connue/lstm": {
+      "methode": "gradients_integres",
+      "reference_cycles": 124.8103
+    },
+    "FD002/origine_connue/xgboost_phase3": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.8657
+    },
+    "FD002/origine_connue/lightgbm": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.9164
+    },
+    "FD002/sans_origine/xgboost_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.9182
+    },
+    "FD002/sans_origine/lightgbm_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 86.9159
+    },
+    "FD002/origine_connue/lstm": {
+      "methode": "gradients_integres",
+      "reference_cycles": 124.9922
+    },
+    "FD003/origine_connue/xgboost_phase3": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 93.0876
+    },
+    "FD003/origine_connue/lightgbm": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 93.1502
+    },
+    "FD003/sans_origine/xgboost_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 93.1458
+    },
+    "FD003/sans_origine/lightgbm_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 93.1371
+    },
+    "FD003/origine_connue/lstm": {
+      "methode": "gradients_integres",
+      "reference_cycles": 124.7635
+    },
+    "FD004/origine_connue/xgboost_phase3": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 92.9551
+    },
+    "FD004/origine_connue/lightgbm": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 92.9907
+    },
+    "FD004/sans_origine/xgboost_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 92.9948
+    },
+    "FD004/sans_origine/lightgbm_sans_origine": {
+      "methode": "valeurs_de_shapley_arbres",
+      "reference_cycles": 92.9904
+    },
+    "FD004/origine_connue/lstm": {
+      "methode": "gradients_integres",
+      "reference_cycles": 125.2176
+    }
+  },
+  "references_non_comparables": "les gradients integres mesurent l'ecart au moteur neuf moyen (sortie du reseau pour lui : voir references_par_modele, environ 125 cycles) ; les valeurs de Shapley des arbres, l'ecart a la valeur de base (voir references_par_modele). Les importances des deux methodes ne se comparent pas chiffre a chiffre.",
+  "limite_age_du_moteur": "Classement du LSTM : l'age du moteur (time_cycles) est premier surtout parce qu'il compense les capteurs, pas parce qu'il serait un signe d'usure. Voir gradients_integres_par_sous_jeu[sous-jeu].age : nombre de moteurs de test ou l'attribution de l'age est positive, sa moyenne, la moyenne de la somme des attributions des capteurs, et leur correlation. La reference est un moteur au cycle L (age 0,01 a 0,30) : un moteur observe plus tard s'en ecarte beaucoup sur cette variable. Ce n'est pas une cause physique.",
+  "calcul": {
+    "torch_coeurs": 1,
+    "torch_fils_inter_operations": 1,
+    "omp_num_threads": "1"
+  },
+  "duree_totale_s": 47.1,
+  "figures": [
+    "docs/resultats/explicabilite/importance_FD001.png",
+    "docs/resultats/explicabilite/importance_FD002.png",
+    "docs/resultats/explicabilite/importance_FD003.png",
+    "docs/resultats/explicabilite/importance_FD004.png"
+  ],
+  "regle_ex10": "description de modeles deja entraines : le jeu de test ne sert a choisir ni a regler quoi que ce soit"
+}
