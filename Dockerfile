@@ -3,11 +3,12 @@
 # Construire :  docker build -t aero-predict-api .
 # Lancer     :  docker run -p 7860:7860 aero-predict-api      puis http://localhost:7860/sante et /docs
 #
-# Le port 7860 est celui des Spaces Hugging Face (SDK « docker »). Les modeles a arbres « origine connue »
-# (models/*.joblib) ne sont PAS dans l'image (non versionnes, 231 Mo, voir .dockerignore) : l'API y sert l'ensemble
-# de 5 LSTM (poids versionnes dans models/04h/) en mode « origine connue », et les modeles « sans origine »
-# (models/sans_origine/, versionnes) quand le premier vol du moteur n'est pas connu. GET /sante liste les modeles
-# reellement presents.
+# Le port 7860 est celui des Spaces Hugging Face (SDK « docker »). Mode « origine connue » : l'API sert l'ensemble de
+# 5 LSTM et le CNN 1D (poids versionnes dans models/04h/), plus XGBoost, LightGBM et la reference naive
+# (models/<SOUS_JEU>__<modele>.joblib, 1,4 Mo en tout, versionnes ; le choix de leurs features est lu dans la copie
+# models/origine_connue/ quand sorties/ est absent, comme ici). Seul le Random Forest (models/*__random_forest.joblib,
+# 241 Mo, non versionne) n'est PAS dans l'image (voir .dockerignore). Les modeles « sans origine » (models/sans_origine/,
+# versionnes) servent quand le premier vol du moteur n'est pas connu. GET /sante liste les modeles reellement presents.
 FROM python:3.13-slim
 
 # Commit affiche par GET /sante (l'image n'a pas de dossier .git) : docker build --build-arg COMMIT=$(git rev-parse --short HEAD) .

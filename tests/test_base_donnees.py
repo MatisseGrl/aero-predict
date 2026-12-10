@@ -40,6 +40,7 @@ if DOSSIER_SCRIPTS not in sys.path:
 
 from src import base_donnees as bd  # noqa: E402
 from src import inference as inf  # noqa: E402  (xgboost avant torch, voir src/deep_learning.py)
+from src import journal  # noqa: E402
 from src import sans_origine as so  # noqa: E402
 from src.preprocessing import COLUMNS  # noqa: E402
 from api import principal, securite  # noqa: E402
@@ -119,11 +120,11 @@ def prediction_factice(cle="xgboost_sans_origine", rul=50.0, alerte=False):
             "fiable": True, "temps_ms": 1.5, "alerte": alerte}
 
 
-def enregistrer_factice(nb_cycles=3, decalage=0.0, predictions=None, reference="FD001-1"):
+def enregistrer_factice(nb_cycles=3, decalage=0.0, predictions=None, reference="FD001-1", origine="flux_simule"):
     """Enregistre un moteur synthetique avec `enregistrer_suivi` et renvoie son bilan."""
     if predictions is None:
         predictions = [prediction_factice()]
-    suivi = {"origine": "flux_simule", "reference": reference}
+    suivi = {"origine": origine, "reference": reference}
     return bd.enregistrer_suivi(suivi, "FD001", False, lignes_factices(nb_cycles, decalage), nb_cycles, predictions, 30.0)
 
 
@@ -661,6 +662,142 @@ def test_en_ligne_la_supervision_sans_cle_est_fermee_et_l_historique_reste_ouver
     http = client()
     assert http.get(f"/supervision/lectures/{id_moteur}").status_code == 503
     assert http.get(f"/historique/{id_moteur}").status_code == 200
+
+
+def test_la_liste_des_moteurs_est_vide_sans_base_et_ne_cree_rien():
+    """GET /historique sans fichier de base : 200, liste vide, nb_total 0, et le fichier (et son dossier) ne sont toujours pas crees."""
+    http = client()
+    assert not os.path.exists(bd.chemin_base())
+    reponse = http.get("/historique")
+    assert reponse.status_code == 200
+    corps = reponse.json()
+    assert corps["moteurs"] == [] and corps["nb_total"] == 0 and corps["base"]["active"] is True
+    assert len(corps["statuts"]) >= 1
+    assert not os.path.exists(bd.chemin_base()) and not os.path.exists(os.path.dirname(bd.chemin_base()))
+
+
+def test_la_liste_des_moteurs_donne_les_compteurs_et_trie_par_activite():
+    """Un puis deux moteurs : les compteurs sont les bons et le moteur actif en dernier vient en premier ; limite borne la liste."""
+    http = client()
+    premier = enregistrer_factice(nb_cycles=3, reference="A-1", predictions=[prediction_factice(alerte=True), prediction_factice(cle="autre", rul=80.0)])["id_moteur"]
+    corps = http.get("/historique").json()
+    assert corps["nb_total"] == 1 and len(corps["moteurs"]) == 1
+    moteur = corps["moteurs"][0]
+    assert moteur["id_moteur"] == premier and moteur["reference"] == "A-1" and moteur["sous_jeu"] == "FD001"
+    assert moteur["origine"] == "flux_simule" and moteur["premier_vol_connu"] is False and "cree_le" in moteur
+    assert moteur["nb_lectures"] == 3 and moteur["nb_predictions"] == 2 and moteur["nb_alertes"] == 1
+    assert moteur["dernier_cycle"] == 3 and moteur["derniere_activite"] >= moteur["cree_le"]
+    second = enregistrer_factice(nb_cycles=2, decalage=5.0, reference="B-2")["id_moteur"]
+    corps = http.get("/historique").json()
+    identifiants = []
+    for element in corps["moteurs"]:
+        identifiants.append(element["id_moteur"])
+    assert corps["nb_total"] == 2 and identifiants == [second, premier]  # le plus recent d'abord
+    assert corps["base"]["nb_moteurs"] == 2
+    corps = http.get("/historique", params={"limite": 1}).json()
+    assert len(corps["moteurs"]) == 1 and corps["nb_total"] == 2
+
+
+def test_la_liste_des_moteurs_borne_limite_et_ne_renvoie_aucune_lecture_brute():
+    """limite hors 1..100 : 422 ; la reponse ne contient aucune lecture brute (ni capteur, ni reglage)."""
+    enregistrer_factice(nb_cycles=2)
+    http = client()
+    for valeur in [0, 101, -1]:
+        assert http.get("/historique", params={"limite": valeur}).status_code == 422
+    assert http.get("/historique", params={"limite": 100}).status_code == 200
+    texte = http.get("/historique").text
+    assert "sensor_1" not in texte and "op_setting_1" not in texte and "lectures" not in http.get("/historique").json()["moteurs"][0]
+
+
+def test_la_liste_des_moteurs_est_protegee_par_la_cle_de_consultation(monkeypatch):
+    """Avec une cle de consultation : 401 sans cle, 200 avec ; sans cle exigee (local) la route est ouverte."""
+    enregistrer_factice(nb_cycles=2)
+    http = client()
+    assert http.get("/historique").status_code == 200
+    monkeypatch.setenv(securite.VARIABLE_CLE_API, "cle-lecture-test")
+    assert http.get("/historique").status_code == 401
+    assert http.get("/historique", headers={"X-API-Key": "cle-lecture-test"}).status_code == 200
+
+
+def test_la_liste_des_moteurs_repond_200_vide_si_la_base_est_inaccessible(tmp_path, monkeypatch):
+    """Un « fichier de base » qui est un dossier : 200, liste vide, base.active = false, sans chemin dans la reponse."""
+    dossier = tmp_path / "pas_un_fichier"
+    dossier.mkdir()
+    monkeypatch.setenv(bd.VARIABLE_ENV_BASE, str(dossier))
+    reponse = client().get("/historique")
+    assert reponse.status_code == 200
+    corps = reponse.json()
+    assert corps["moteurs"] == [] and corps["nb_total"] == 0 and corps["base"]["active"] is False
+    assert str(tmp_path) not in reponse.text
+
+
+def test_la_liste_des_moteurs_se_lit_page_par_page_avec_decalage():
+    """decalage saute les moteurs les plus recents : trois moteurs, pages de deux, on les retrouve tous une seule fois."""
+    identifiants = []
+    for numero in range(3):
+        identifiants.append(enregistrer_factice(nb_cycles=2, decalage=float(numero), reference=f"P-{numero}")["id_moteur"])
+    http = client()
+    premiere = http.get("/historique", params={"limite": 2, "decalage": 0}).json()
+    seconde = http.get("/historique", params={"limite": 2, "decalage": 2}).json()
+    vus = []
+    for element in premiere["moteurs"] + seconde["moteurs"]:
+        vus.append(element["id_moteur"])
+    assert premiere["nb_total"] == 3 and len(premiere["moteurs"]) == 2 and len(seconde["moteurs"]) == 1
+    assert sorted(vus) == sorted(identifiants) and len(set(vus)) == 3
+    assert http.get("/historique", params={"decalage": 50}).json()["moteurs"] == []
+    assert http.get("/historique", params={"decalage": -1}).status_code == 422
+
+
+def test_la_liste_des_moteurs_n_ecrit_qu_une_ligne_de_journal_par_etat_d_erreur(tmp_path, monkeypatch):
+    """Base inaccessible : dix appels de /historique (et un de /sante) n'ajoutent qu'UN « erreur_serveur » au journal."""
+    dossier = tmp_path / "pas_un_fichier"
+    dossier.mkdir()
+    monkeypatch.setenv(bd.VARIABLE_ENV_BASE, str(dossier))
+    monkeypatch.setitem(principal.ETAT_SANTE_BASE, "erreur", None)
+    http = client()
+    for _ in range(10):
+        assert http.get("/historique").status_code == 200
+    http.get("/sante")
+    erreurs = []
+    for evenement in journal.lire_derniers(200):
+        if evenement.get("type") == "erreur_serveur":
+            erreurs.append(evenement)
+    assert len(erreurs) == 1, erreurs
+
+
+def test_historique_d_un_moteur_sans_base_est_404_et_ne_cree_rien():
+    """GET /historique/{id} sans fichier de base : 404 (moteur inconnu), et ni le fichier ni son dossier ne sont crees."""
+    assert not os.path.exists(bd.chemin_base())
+    assert client().get("/historique/1").status_code == 404
+    assert not os.path.exists(bd.chemin_base()) and not os.path.exists(os.path.dirname(bd.chemin_base()))
+
+
+def test_historique_d_un_moteur_repond_503_sans_chemin_si_la_base_est_inaccessible(tmp_path, monkeypatch):
+    """Un « fichier de base » qui est un dossier : 503 (pas une 500 generique), sans chemin dans la reponse."""
+    dossier = tmp_path / "pas_un_fichier"
+    dossier.mkdir()
+    monkeypatch.setenv(bd.VARIABLE_ENV_BASE, str(dossier))
+    reponse = client().get("/historique/1")
+    assert reponse.status_code == 503
+    assert str(tmp_path) not in reponse.text
+
+
+def test_la_liste_distingue_les_moteurs_de_test_nasa_des_autres_origines():
+    """Meme regle que le detail d'un moteur : l'origine est declaree par l'appelant, donc « fourni par un tiers » ; un rejeu simule reste « simulé »."""
+    enregistrer_factice(nb_cycles=2, reference="N-1", origine="test_nasa")
+    statuts = client().get("/historique").json()["statuts"]
+    mesures = []
+    for statut in statuts:
+        if statut["noms"].startswith("mesures des moteurs"):
+            mesures.append(statut)
+    assert len(mesures) == 1 and mesures[0]["statut"] == principal.STATUT_TIERS
+    enregistrer_factice(nb_cycles=2, decalage=5.0, reference="S-1", origine="flux_simule")
+    statuts = client().get("/historique").json()["statuts"]
+    etats = []
+    for statut in statuts:
+        if statut["noms"].startswith("mesures des moteurs"):
+            etats.append(statut["statut"])
+    assert sorted(etats) == sorted([principal.STATUT_TIERS, principal.STATUT_SIMULE])
 
 
 def test_sante_dit_l_etat_de_la_base_sans_jamais_la_creer(monkeypatch, tmp_path):

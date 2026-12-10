@@ -22,6 +22,8 @@ export const ADRESSES = {
   supervisionJournal: "/supervision/journal",
   listeMoteurs: "/moteurs-test/{sous_jeu}",
   moteurTest: "/moteurs-test/{sous_jeu}/{numero}",
+  historique: "/historique",
+  historiqueMoteur: "/historique/{id_moteur}",
 };
 
 // Phrase affichée quand le serveur ne répond pas du tout (coupure, serveur arrêté).
@@ -405,4 +407,28 @@ export function lireAlertes(n, signal) {
  */
 export function lireJournal(n, signal) {
   return appeler(ADRESSES.supervisionJournal + "?n=" + encodeURIComponent(String(n)), { signal: signal, cache: "no-store" }, true);
+}
+
+/**
+ * Liste les moteurs enregistrés en base, le plus récemment actif d'abord (GET /historique). Envoie la clé de consultation si le serveur l'exige.
+ * @param {number} limite Nombre maximal de moteurs voulus (1 à 100).
+ * @param {AbortSignal} [signal] Pour annuler la requête.
+ * @returns {Promise<Object>} {moteurs, nb_total, base, statuts}.
+ */
+export function listerHistorique(limite, signal) {
+  return appeler(ADRESSES.historique + "?limite=" + encodeURIComponent(String(limite)), { signal: signal, cache: "no-store" });
+}
+
+/**
+ * Lit l'historique d'un moteur enregistré : ses prédictions par cycle et par modèle, ses alertes (GET /historique/{id_moteur}).
+ * @param {number} idMoteur L'identifiant du moteur en base (champ « id_moteur » de la réponse de /predire).
+ * @param {number} limite Nombre maximal de CYCLES renvoyés par page.
+ * @param {number} depuisCycle Premier cycle renvoyé (1 pour commencer ; ensuite « cycle_suivant » de la page précédente).
+ * @param {AbortSignal} [signal] Pour annuler la requête.
+ * @returns {Promise<Object>} {moteur, nb_lectures, predictions, alertes, cycle_suivant, statuts...}.
+ */
+export function lireHistorique(idMoteur, limite, depuisCycle, signal) {
+  const adresse = remplir(ADRESSES.historiqueMoteur, { id_moteur: idMoteur }) +
+    "?limite=" + encodeURIComponent(String(limite)) + "&depuis_cycle=" + encodeURIComponent(String(depuisCycle));
+  return appeler(adresse, { signal: signal, cache: "no-store" });
 }

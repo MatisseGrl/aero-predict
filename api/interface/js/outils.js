@@ -132,6 +132,66 @@ export function attendre(millisecondes) {
 }
 
 /**
+ * Fabrique le conteneur à défilement horizontal d'un tableau large : accessible au clavier (tabindex), nommé pour les
+ * lecteurs d'écran, avec un indice écrit qui n'apparaît que si le tableau dépasse vraiment du conteneur.
+ * @param {string} etiquette Le nom de la zone (lu par les lecteurs d'écran), par exemple « Tableau de tous les modèles ».
+ * @param {string} [supplement] Des classes CSS en plus de « defile » (ou "" pour aucune).
+ * @returns {HTMLElement} Le conteneur, à remplir avec le tableau.
+ */
+export function creerDefile(etiquette, supplement) {
+  let classe = "defile";
+  if (supplement) {
+    classe = "defile " + supplement;
+  }
+  const conteneur = creer("div", classe);
+  conteneur.setAttribute("tabindex", "0");
+  conteneur.setAttribute("role", "region");
+  conteneur.setAttribute("aria-label", etiquette);
+  const indice = creer("p", "defile-indice", "Tableau large : faites-le défiler sur le côté pour voir la suite.");
+  indice.hidden = true;
+  conteneur.appendChild(indice);
+  // l'indice se montre seulement quand le contenu dépasse la largeur du conteneur
+  if (typeof ResizeObserver === "function") {
+    const verifier = function () {
+      const deborde = conteneur.scrollWidth > conteneur.clientWidth + 1;
+      indice.hidden = !deborde;
+    };
+    const observeur = new ResizeObserver(verifier);
+    observeur.observe(conteneur);
+    const surveillerTableau = new MutationObserver(function () {
+      const tableau = conteneur.querySelector("table");
+      if (tableau) {
+        observeur.observe(tableau);
+      }
+      verifier();
+    });
+    surveillerTableau.observe(conteneur, { childList: true });
+  }
+  return conteneur;
+}
+
+/**
+ * Écrit sur chaque cellule de données le nom de sa colonne (attribut « data-label »). La feuille de style s'en sert pour
+ * présenter les lignes empilées, nom de colonne à gauche et valeur à droite, sur un petit écran.
+ * @param {HTMLElement} tableau Le tableau déjà rempli (en-têtes dans <thead>).
+ * @returns {void}
+ */
+export function etiqueterCellules(tableau) {
+  const entetes = tableau.querySelectorAll("thead th");
+  const lignes = tableau.querySelectorAll("tbody tr");
+  for (let i = 0; i < lignes.length; i++) {
+    let colonne = 0;
+    const cellules = lignes[i].children;
+    for (let j = 0; j < cellules.length; j++) {
+      if (cellules[j].tagName === "TD" && entetes[colonne] && cellules[j].colSpan === 1) {
+        cellules[j].setAttribute("data-label", entetes[colonne].textContent);
+      }
+      colonne = colonne + cellules[j].colSpan;
+    }
+  }
+}
+
+/**
  * Fabrique un tableau HTML accessible (légende, en-têtes de colonnes et de lignes).
  * @param {string} legende La légende du tableau (lue par les lecteurs d'écran).
  * @param {Array<string>} entetes Les titres des colonnes (la première colonne sert d'en-tête de ligne).
@@ -139,14 +199,28 @@ export function attendre(millisecondes) {
  * @returns {HTMLElement} Le tableau, dans un conteneur qui défile si besoin.
  */
 export function creerTableau(legende, entetes, lignes) {
-  const conteneur = creer("div", "defile");
+  const conteneur = creerDefile(legende);
   const tableau = creer("table", "tableau");
   tableau.appendChild(creer("caption", "", legende));
+  // une colonne est « de texte » dès qu'une de ses cellules n'est pas un nombre : texte à gauche, nombres à droite
+  const colonneTexte = [];
+  for (let j = 0; j < entetes.length; j++) {
+    let estTexte = false;
+    for (let i = 0; i < lignes.length; i++) {
+      if (lignes[i][j] !== undefined && !/^[−+-]?[\d\s\u00a0\u202f]+(,\d+)?( %)?$/.test(String(lignes[i][j]))) {
+        estTexte = true;
+      }
+    }
+    colonneTexte.push(estTexte);
+  }
   const tete = creer("thead");
   const ligneTete = creer("tr");
   for (let i = 0; i < entetes.length; i++) {
     const cellule = creer("th", "", entetes[i]);
     cellule.setAttribute("scope", "col");
+    if (colonneTexte[i]) {
+      cellule.className = "cellule-texte";
+    }
     ligneTete.appendChild(cellule);
   }
   tete.appendChild(ligneTete);
@@ -159,6 +233,8 @@ export function creerTableau(legende, entetes, lignes) {
       if (j === 0) {
         cellule = creer("th", "", lignes[i][j]);
         cellule.setAttribute("scope", "row");
+      } else if (colonneTexte[j]) {
+        cellule.className = "cellule-texte";
       }
       ligne.appendChild(cellule);
     }

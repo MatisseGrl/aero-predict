@@ -574,3 +574,88 @@ def test_un_fichier_de_10_vols_est_marque_peu_fiable():
     corps_long = client().post("/predire", json={"sous_jeu": "FD001", "texte": long}).json()
     assert corps_long["fiabilite"]["fiable"] is True
     assert corps_long["fiabilite"]["nb_vols"] == 126
+
+
+# ---------------------------------------------------------------------------------------------------
+# Image Docker : XGBoost, LightGBM et la reference naive sont versionnes, seul le Random Forest manque
+# ---------------------------------------------------------------------------------------------------
+
+def test_le_choix_des_features_de_secours_est_celui_de_sorties(tmp_path, monkeypatch):
+    """Sans sorties/resultats/05_arbres_choix_features.csv, la copie versionnee models/origine_connue/ donne le meme choix (et sorties/ garde la priorite)."""
+    script = inf.module_script_arbres()
+    attendu = None
+    if os.path.exists(script.CHEMIN_CHOIX_05):
+        attendu = inf.lire_choix_features(script)  # machine preparee : le fichier de sorties/ est lu en premier
+    monkeypatch.setattr(script, "CHEMIN_CHOIX_05", os.path.join(str(tmp_path), "absent.csv"))
+    secours = inf.lire_choix_features(script)
+    assert sorted(secours.keys()) == sorted(inf.MODELES_ARBRES)
+    for cle in secours:
+        assert secours[cle] in script.JEUX_FEATURES
+    if attendu is not None:
+        assert secours == attendu
+    # ni sorties/ ni copie de secours : l'erreur du script (quoi lancer) est conservee
+    monkeypatch.setattr(inf, "CHEMIN_CHOIX_FEATURES_SECOURS", os.path.join(str(tmp_path), "absent_aussi.csv"))
+    with pytest.raises(FileNotFoundError):
+        inf.lire_choix_features(script)
+
+
+def test_sante_ne_dit_pas_utilise_un_modele_a_arbres_illisible(tmp_path, monkeypatch):
+    """XGBoost de FD001 remplace par du texte : il est dit illisible, et la remarque « Random Forest absent » ne le cite pas comme utilise."""
+    source = os.path.join(RACINE_DEPOT, "models")
+    for nom in ["04h", "sans_origine", "origine_connue"]:
+        if not os.path.exists(os.path.join(source, nom)):
+            pytest.skip(f"dossier models/{nom} absent")
+        os.symlink(os.path.join(source, nom), os.path.join(str(tmp_path), nom))
+    nb_copies = 0
+    for nom in os.listdir(source):
+        if nom.endswith(".joblib") and "__random_forest" not in nom:
+            if nom == "FD001__xgboost_phase3.joblib":
+                with open(os.path.join(str(tmp_path), nom), "w", encoding="utf-8") as fichier:
+                    fichier.write("pas un modele")
+            else:
+                os.symlink(os.path.join(source, nom), os.path.join(str(tmp_path), nom))
+            nb_copies = nb_copies + 1
+    if nb_copies < 12:
+        pytest.skip(f"seulement {nb_copies} modeles a arbres sur 12 (lancer {COMMANDE_PREPARATION})")
+    monkeypatch.setenv(inf.VARIABLE_ENV_DOSSIER_MODELES, str(tmp_path))
+    monkeypatch.setattr(principal, "MODELES_ORIGINE", {})
+    corps = client().get("/sante").json()
+    assert "xgboost_phase3" in corps["illisibles"][principal.MODE_ORIGINE_CONNUE]["FD001"]
+    remarque_rf = ""
+    for remarque in corps["remarques"]:
+        if remarque.startswith("FD001 : le Random Forest"):
+            remarque_rf = remarque
+    assert remarque_rf != "" and "xgboost_phase3" not in remarque_rf and "lightgbm" in remarque_rf
+
+
+def test_sante_dit_que_seul_le_random_forest_manque_sans_degrader_le_statut(tmp_path, monkeypatch):
+    """Dossier de modeles sans Random Forest (comme l'image) : remarque « Random Forest absent », « illisibles » vide, statut inchange (ok si tout le reste est la)."""
+    source = os.path.join(RACINE_DEPOT, "models")
+    for nom in ["04h", "sans_origine", "origine_connue"]:
+        if not os.path.exists(os.path.join(source, nom)):
+            pytest.skip(f"dossier models/{nom} absent")
+        os.symlink(os.path.join(source, nom), os.path.join(str(tmp_path), nom))
+    nb_copies = 0
+    for nom in os.listdir(source):
+        if nom.endswith(".joblib") and "__random_forest" not in nom:
+            os.symlink(os.path.join(source, nom), os.path.join(str(tmp_path), nom))
+            nb_copies = nb_copies + 1
+    if nb_copies < 12:
+        pytest.skip(f"seulement {nb_copies} modeles a arbres sur 12 (lancer {COMMANDE_PREPARATION})")
+    monkeypatch.setenv(inf.VARIABLE_ENV_DOSSIER_MODELES, str(tmp_path))
+    monkeypatch.setattr(principal, "MODELES_ORIGINE", {})
+    corps = client().get("/sante").json()
+    for sous_jeu in principal.SOUS_JEUX:
+        presents = corps["modeles"][principal.MODE_ORIGINE_CONNUE][sous_jeu]
+        assert "random_forest" not in presents and "xgboost_phase3" in presents and "lightgbm" in presents
+        assert "reference_naive" in presents
+    assert corps["illisibles"][principal.MODE_ORIGINE_CONNUE] == {}
+    remarques = []
+    for remarque in corps["remarques"]:
+        if "Random Forest" in remarque:
+            remarques.append(remarque)
+    assert len(remarques) == 4 and "241 Mo" in remarques[0] and "modèles à arbres" not in remarques[0]
+    assert str(tmp_path) not in str(corps) and ".joblib" not in str(corps)
+    attendu_ok = len(principal.modeles_disponibles()[principal.MODE_SANS_ORIGINE]["FD001"]) == len(so.MODELES_SANS_ORIGINE)
+    if attendu_ok:
+        assert corps["statut"] == "ok", corps["remarques"]

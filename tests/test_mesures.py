@@ -245,14 +245,16 @@ def test_references_du_rejeu_importees_du_script_de_generation():
 
 
 def test_rejeu_reel_xgboost_sur_la_plateforme_courante():
-    """Rejeu reel de XGBoost FD001 : « identique a la reference » sur une plateforme referencee ; sans erreur sinon (lit models/ ; saute sans fichier)."""
+    """Rejeu reel du XGBoost versionne de FD001 : « identique a la reference » de sa plateforme d'entrainement (Mac), sur toute machine (lit models/ ; saute sans fichier)."""
     inference = inf.charger_modeles("FD001", modeles=["xgboost_phase3"], entrainer_si_absent=False, sauvegarder=False)
     if "xgboost_phase3" not in inference["modeles"]:
         pytest.skip(f"modele xgboost_phase3 de FD001 absent de models/ ; le fabriquer avec : {COMMANDE_PREPARATION}")
     moteurs, vraies, predites = rj.predire_derniers_cycles(inference, "FD001", ["xgboost_phase3"])
-    comparaison = rj.comparer_au_publie(vraies, predites["xgboost_phase3"], rj.PUBLIE["FD001"]["xgboost_phase3"])
-    if comparaison["verdict"] == rj.VERDICT_NON_REFERENCEE:
-        pytest.skip(f"plateforme {comparaison['plateforme']} sans reference XGBoost (scripts/generer_predictions_arbres.py ; ADR-0011)")
+    # Le XGBoost versionne (models/FD001__xgboost_phase3.joblib) a ete ENTRAINE sur le Mac de l'equipe : on le compare a la
+    # reference de cette plateforme d'entrainement, pas de celle ou il tourne. La reference Linux (ADR-0011) decrit un XGBoost
+    # REENTRAINE sous Linux (job rejeu-fd001), pas le fichier du Mac relu sous Linux (12,78 / 232,5 : verdict ECART a tort).
+    comparaison = rj.comparer_au_publie(vraies, predites["xgboost_phase3"], rj.PUBLIE["FD001"]["xgboost_phase3"],
+                                        plateforme=("Darwin", "arm64"))
     assert comparaison["verdict"] == rj.VERDICT_PLATEFORME, comparaison
 
 

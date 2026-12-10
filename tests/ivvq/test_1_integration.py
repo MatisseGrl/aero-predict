@@ -520,7 +520,7 @@ def test_int_a04_assemblage_docker_coherent():
     le service « app » a AERO_PREDICT_API_URL = http://api:<ce port>, nom de variable identique a celui de
     app/vues/estimer.py ; l'adresse sondee (/sante) est une route de l'API ; le port de Streamlit (commande du service
     « app ») est celui publie et sonde ; aucun fichier de models/04h/, models/sans_origine/, src/, api/, app/, data/
-    ni requirements-lock.txt n'est exclu par .dockerignore.
+    ni requirements-lock.txt n'est exclu par .dockerignore (models/origine_connue/ compris).
 
     Les deux formes de CMD sont lues : la forme exec (`CMD ["uvicorn", ..., "--port", "7860"]`, liste YAML) et la forme
     shell (`CMD exec uvicorn ... --port ${PORT:-7860}`, decoupee sur les espaces), avec `${PORT:-N}`, `${PORT}` et
@@ -601,7 +601,7 @@ def test_int_a04_assemblage_docker_coherent():
     # 6. .dockerignore : rien de ce que l'API lit a l'execution n'est exclu de l'image
     motifs = motifs_dockerignore(lire_texte(".dockerignore"))
     necessaires = []
-    for dossier in ["models/04h", "models/sans_origine", "src", "api", "app", "data"]:
+    for dossier in ["models/04h", "models/sans_origine", "models/origine_connue", "src", "api", "app", "data"]:
         trouves = fichiers_versionnes_sous(dossier)
         assert len(trouves) > 0, f"{dossier}/ est vide ou absent : rien a embarquer"
         for chemin in trouves:
@@ -614,6 +614,10 @@ def test_int_a04_assemblage_docker_coherent():
     assert exclus == [], f"fichiers necessaires exclus de l'image par .dockerignore : {exclus[:10]}"
 
     # 7. controle du controle : le meme calcul exclut bien ce que .dockerignore veut exclure (sinon l'etape 6 ne prouverait rien)
-    assert est_exclu_par_docker("models/FD001__xgboost_phase3.joblib", motifs)
+    # seul le Random Forest (241 Mo, non versionne) est hors de l'image ; XGBoost, LightGBM et la reference naive y sont
+    assert est_exclu_par_docker("models/FD001__random_forest.joblib", motifs)
+    assert not est_exclu_par_docker("models/FD001__xgboost_phase3.joblib", motifs)
+    assert not est_exclu_par_docker("models/FD001__lightgbm.joblib", motifs)
+    assert not est_exclu_par_docker("models/FD001__reference_naive.joblib", motifs)
     assert est_exclu_par_docker("tests/ivvq/test_1_integration.py", motifs)
     assert not est_exclu_par_docker("models/sans_origine/FD001__lightgbm_sans_origine.joblib", motifs)

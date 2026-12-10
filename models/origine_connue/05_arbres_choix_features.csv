@@ -1,0 +1,5 @@
+sous_jeu,modele,jeu_retenu
+FD001,reference_naive,base
+FD001,random_forest,ecart_initial_20
+FD001,xgboost_phase3,ecart_initial_20
+FD001,lightgbm,ecart_initial_20

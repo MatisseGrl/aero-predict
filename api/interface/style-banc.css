@@ -1,0 +1,45 @@
+/* style-banc.css : styles de l'onglet « Banc d'essai » (js/banc.js).
+   Même règle que style.css : couleurs lues dans les jetons de :root (var(--...)), aucune couleur écrite en dur,
+   aucune ressource externe, aucune animation (le seul moment animé de la page est le rejeu du Diagnostic). */
+
+/* zone des résultats : les 4 fiches, puis le bilan */
+.banc-resultats { display: grid; gap: 16px; }
+
+/* une colonne sur petit écran, deux colonnes (2 x 2) dès 960 px */
+.banc-grille, .banc-bilan { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 960px) {
+  .banc-grille, .banc-bilan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* la fiche d'un sous-jeu : corps en pile, ruban et tableau à la largeur de la fiche */
+.banc-fiche, .banc-bilan-fiche { align-content: start; }
+.banc-corps { display: grid; gap: 12px; min-width: 0; }
+.banc-corps .note { margin: 0; }
+
+/* ligne de progression d'une fiche et message global sous les boutons */
+.banc-etat { margin: 0; }
+.banc-progression { margin: 0; }
+
+/* le grand chiffre du modèle retenu : un peu plus petit que le verdict du Diagnostic, car il y en a quatre à l'écran */
+.banc-chiffre { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.banc-chiffre .rul-valeur { font-size: clamp(3rem, 6vw, 4.5rem); }
+.banc-chiffre-moyen { font-family: var(--police-chiffres); font-size: clamp(3rem, 6vw, 4.5rem); font-weight: 700; line-height: 1; color: var(--encre); font-variant-numeric: tabular-nums; }
+
+/* vraie RUL, écart, alerte : une ligne par fait, le nom à gauche et la valeur à droite */
+.banc-faits { display: grid; gap: 0; border-top: 1px solid var(--filet-doux); }
+.banc-fait { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--filet-doux); }
+.banc-fait-nom { color: var(--encre-douce); }
+.banc-fait-valeur { font-family: var(--police-chiffres); font-size: var(--t-1); font-weight: 700; color: var(--encre); font-variant-numeric: tabular-nums; }
+
+/* le tableau de tous les modèles : texte plus compact, le nom du modèle à gauche */
+.banc-fiche .tableau-modeles { font-size: 0.9rem; }
+.banc-fiche .tableau-modeles th[scope="row"] { text-align: left; }
+
+/* le bilan : les paragraphes d'introduction et les avis gardent une largeur de lecture confortable */
+.banc-bilan-fiche .intro { max-width: 60ch; }
+.banc-bilan-fiche .notice { margin: 0; }
+
+/* téléphone : le bouton principal prend toute la largeur, le menu et son bouton passent à la ligne */
+@media (max-width: 480px) {
+  #panneau-banc .barre-actions .bouton { width: 100%; }
+}

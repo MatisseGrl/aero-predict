@@ -5,13 +5,27 @@
 // lecteurs d'écran). Les dimensions du SVG sont les dimensions réelles en pixels : le texte garde sa taille sur mobile.
 
 import { creer, creerSvg, ajouter, creerTableau, creerDetails, fr, frSigne } from "./outils.js";
-import { echelleLineaire } from "./pur.js";
+import { echelleLineaire, pourcentageRuban, ancrageEtiquette, RUL_PLAFOND } from "./pur.js";
 
 // Marges autour de la zone de tracé des courbes, en pixels.
 const MARGE_GAUCHE = 46;
 const MARGE_DROITE = 14;
 const MARGE_HAUT = 12;
 const MARGE_BAS = 44;
+
+/**
+ * Pose des propriétés de couleur CSS sur un élément SVG par son attribut « style ». Les couleurs des courbes sont des
+ * jetons de style.css (« var(--accent) ») : un attribut de présentation ne les résout pas partout, le style si.
+ * @param {Element} element L'élément SVG.
+ * @param {Object} proprietes {propriete: valeur}, par exemple {stroke: "var(--accent)"}.
+ * @returns {void}
+ */
+function colorer(element, proprietes) {
+  const noms = Object.keys(proprietes);
+  for (let i = 0; i < noms.length; i++) {
+    element.style.setProperty(noms[i], proprietes[noms[i]]);
+  }
+}
 
 // Compteur pour donner un identifiant unique à chaque titre et description de SVG (liaison aria-labelledby).
 let compteurSvg = 0;
@@ -73,9 +87,12 @@ export function creerLegendeBascule(entrees, masquees, auChangement) {
     bouton.setAttribute("aria-pressed", String(!masquees[entree.id]));
     const echantillon = creerSvg("svg", { width: 34, height: 14, "aria-hidden": "true", focusable: "false" });
     if (entree.bande) {
-      echantillon.appendChild(creerSvg("rect", { x: 1, y: 2, width: 32, height: 10, fill: entree.couleur, "fill-opacity": 0.22 }));
+      const plage = creerSvg("rect", { x: 1, y: 2, width: 32, height: 10, "fill-opacity": 0.22 });
+      colorer(plage, { fill: entree.couleur });
+      echantillon.appendChild(plage);
     } else {
-      const trait = creerSvg("line", { x1: 1, y1: 7, x2: 33, y2: 7, stroke: entree.couleur, "stroke-width": entree.epaisseur });
+      const trait = creerSvg("line", { x1: 1, y1: 7, x2: 33, y2: 7, "stroke-width": entree.epaisseur });
+      colorer(trait, { stroke: entree.couleur });
       if (entree.tirets) {
         trait.setAttribute("stroke-dasharray", entree.tirets);
       }
@@ -135,6 +152,17 @@ export function dessinerCourbes(options) {
   description.textContent = options.description;
   ajouter(svg, [titre, description]);
 
+  // zone d'alerte : de 0 au seuil, en rouge pâle (la même que la zone hachurée du ruban)
+  for (let i = 0; i < options.lignes.length; i++) {
+    const seuil = options.lignes[i];
+    if (seuil.y > 0) {
+      const hautZone = posY(Math.min(seuil.y, ymax));
+      const zone = creerSvg("rect", { x: MARGE_GAUCHE, y: hautZone, width: zoneL, height: MARGE_HAUT + zoneH - hautZone });
+      colorer(zone, { fill: "var(--alerte-pale)" });
+      svg.appendChild(zone);
+    }
+  }
+
   // quadrillage et graduations de l'axe des y
   const valeursY = graduations(0, ymax, 5);
   for (let i = 0; i < valeursY.length; i++) {
@@ -147,6 +175,9 @@ export function dessinerCourbes(options) {
   // graduations de l'axe des x
   const valeursX = graduations(xmin, xmax, Math.max(Math.floor(zoneL / 80), 2));
   for (let i = 0; i < valeursX.length; i++) {
+    if (!Number.isInteger(valeursX[i])) {
+      continue; // l'axe compte des cycles entiers : un pas de 0,2 sur une plage de 2 cycles répéterait le même numéro
+    }
     const x = posX(valeursX[i]);
     svg.appendChild(creerSvg("line", { x1: x, y1: MARGE_HAUT + zoneH, x2: x, y2: MARGE_HAUT + zoneH + 5, class: "axe" }));
     const etiquette = creerSvg("text", { x: x, y: MARGE_HAUT + zoneH + 19, "text-anchor": "middle", class: "graduation" });
@@ -177,7 +208,9 @@ export function dessinerCourbes(options) {
     for (let i = points.length - 1; i >= 0; i--) {
       chemin = chemin + "L" + posX(points[i].x).toFixed(1) + " " + posY(points[i].bas).toFixed(1) + " ";
     }
-    svg.appendChild(creerSvg("path", { d: chemin + "Z", fill: options.bande.couleur, "fill-opacity": 0.2, stroke: "none" }));
+    const bandeIntervalle = creerSvg("path", { d: chemin + "Z", "fill-opacity": 0.2, stroke: "none" });
+    colorer(bandeIntervalle, { fill: options.bande.couleur });
+    svg.appendChild(bandeIntervalle);
   }
 
   // lignes horizontales (seuil d'alerte), avec leur nom écrit sur le dessin
@@ -187,7 +220,9 @@ export function dessinerCourbes(options) {
       continue;
     }
     const y = posY(ligne.y);
-    svg.appendChild(creerSvg("line", { x1: MARGE_GAUCHE, y1: y, x2: largeur - MARGE_DROITE, y2: y, stroke: ligne.couleur, "stroke-width": 2, "stroke-dasharray": "6 4" }));
+    const traitSeuil = creerSvg("line", { x1: MARGE_GAUCHE, y1: y, x2: largeur - MARGE_DROITE, y2: y, "stroke-width": 2, "stroke-dasharray": "6 4" });
+    colorer(traitSeuil, { stroke: ligne.couleur });
+    svg.appendChild(traitSeuil);
     // etiquette a gauche : a droite, elle chevaucherait les marqueurs de fin des courbes (dernier cycle recu)
     const etiquette = creerSvg("text", { x: MARGE_GAUCHE + 6, y: y - 5, "text-anchor": "start", class: "etiquette-seuil" });
     etiquette.textContent = ligne.nom;
@@ -208,7 +243,8 @@ export function dessinerCourbes(options) {
       }
       chemin = chemin + commande + posX(serie.points[i].x).toFixed(1) + " " + posY(serie.points[i].y).toFixed(1) + " ";
     }
-    const trait = creerSvg("path", { d: chemin, fill: "none", stroke: serie.couleur, "stroke-width": serie.epaisseur, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    const trait = creerSvg("path", { d: chemin, fill: "none", "stroke-width": serie.epaisseur, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    colorer(trait, { stroke: serie.couleur });
     if (serie.tirets) {
       trait.setAttribute("stroke-dasharray", serie.tirets);
     }
@@ -219,18 +255,134 @@ export function dessinerCourbes(options) {
       premierMarque = 0;
     }
     for (let i = premierMarque; i < serie.points.length; i++) {
-      svg.appendChild(creerSvg("circle", { cx: posX(serie.points[i].x), cy: posY(serie.points[i].y), r: 4.5, fill: "#ffffff", stroke: serie.couleur, "stroke-width": 2.5 }));
+      const rond = creerSvg("circle", { cx: posX(serie.points[i].x), cy: posY(serie.points[i].y), r: 4.5, "stroke-width": 2.5 });
+      colorer(rond, { fill: "var(--surface)", stroke: serie.couleur });
+      svg.appendChild(rond);
     }
-    // étiquette au bout de la courbe (la vraie RUL se lit sans la couleur)
+    // étiquette au bout de la courbe (la vraie RUL se lit sans la couleur) ; bornée en haut pour ne pas sortir du dessin quand la courbe touche le haut de l'échelle
     if (serie.etiquetteFin) {
       const dernier = serie.points[serie.points.length - 1];
-      const etiquette = creerSvg("text", { x: Math.min(posX(dernier.x), largeur - MARGE_DROITE - 2), y: posY(dernier.y) - 10, "text-anchor": "end", class: "etiquette-courbe" });
-      etiquette.setAttribute("fill", serie.couleur);
+      const etiquette = creerSvg("text", { x: Math.min(posX(dernier.x), largeur - MARGE_DROITE - 2), y: Math.max(posY(dernier.y) - 10, MARGE_HAUT + 10), "text-anchor": "end", class: "etiquette-courbe" });
+      colorer(etiquette, { fill: serie.couleur });
       etiquette.textContent = serie.etiquetteFin;
       svg.appendChild(etiquette);
     }
   }
   return svg;
+}
+
+// Échelle du ruban de potentiel : la RUL est plafonnée à 125 cycles à l'entraînement (une seule copie : pur.js).
+const ECHELLE_RUBAN = RUL_PLAFOND;
+const PAS_GRADUATION_RUBAN = 25;
+
+/**
+ * Fabrique le RUBAN DE POTENTIEL, l'élément signature de l'interface : un ruban horizontal gradué de 0 à 125 cycles
+ * (graduation tous les 25), avec la zone d'alerte hachurée jusqu'au seuil, la fourchette de prédiction bornée de deux
+ * taquets, le repère plein de la RUL prédite surmonté de sa valeur, et (après révélation) le repère en contour de la
+ * vraie RUL. Le ruban est construit une fois ; `mettreAJourRuban` déplace ses éléments (le repère glisse en 250 ms).
+ * Il est positionné en pourcentage de sa largeur : il se redimensionne seul. Accessible : role="img" et aria-label complet.
+ * @returns {Object} Le ruban : {element, ...éléments internes} ; `element` est à poser dans la page.
+ */
+export function creerRuban() {
+  const racine = creer("div", "ruban");
+  racine.setAttribute("role", "img");
+  const corps = creer("div", "ruban-corps");
+  const haut = creer("div", "ruban-haut");
+  const piste = creer("div", "ruban-piste");
+  const zone = creer("div", "ruban-zone-alerte");
+  const plage = creer("div", "ruban-plage");
+  const taquetBas = creer("span", "ruban-taquet");
+  const taquetHaut = creer("span", "ruban-taquet");
+  ajouter(piste, [zone, plage, taquetBas, taquetHaut]);
+  const repere = creer("div", "ruban-repere");
+  const valeur = creer("span", "ruban-repere-valeur");
+  ajouter(repere, [valeur, creer("span", "ruban-losange"), creer("span", "ruban-aiguille")]);
+  ajouter(corps, [haut, piste, repere]);
+
+  // sous la piste : la vraie RUL (cachée tant qu'elle n'est pas révélée), puis les graduations, puis l'étiquette du seuil
+  const bas = creer("div", "ruban-bas");
+  const vrai = creer("div", "ruban-vrai");
+  const vraiValeur = creer("span", "ruban-vrai-valeur");
+  ajouter(vrai, [creer("span", "ruban-vrai-losange"), vraiValeur]);
+  bas.appendChild(vrai);
+  bas.hidden = true;
+  const graduationsRuban = creer("div", "ruban-graduations");
+  for (let v = 0; v <= ECHELLE_RUBAN; v = v + PAS_GRADUATION_RUBAN) {
+    const graduation = creer("span", "ruban-graduation", String(v));
+    graduation.style.left = pourcentageRuban(v, ECHELLE_RUBAN) + "%";
+    graduationsRuban.appendChild(graduation);
+  }
+  const rangSeuil = creer("div", "ruban-seuil-rang");
+  const etiquetteSeuil = creer("span", "ruban-seuil-etiquette");
+  rangSeuil.appendChild(etiquetteSeuil);
+  ajouter(racine, [corps, bas, graduationsRuban, rangSeuil]);
+  return {
+    element: racine, zone: zone, plage: plage, taquetBas: taquetBas, taquetHaut: taquetHaut, repere: repere, valeur: valeur,
+    bas: bas, vrai: vrai, vraiValeur: vraiValeur, etiquetteSeuil: etiquetteSeuil,
+  };
+}
+
+/**
+ * Met le ruban à jour (sur place, sans le reconstruire : la transition CSS fait glisser les repères).
+ * @param {Object} ruban Le ruban renvoyé par `creerRuban`.
+ * @param {Object} o {rul, bas, haut (fourchette, ou null), seuil, alerte (vrai : repère rouge), vraie (RUL vraie, ou null)}, en cycles.
+ * @returns {void}
+ */
+export function mettreAJourRuban(ruban, o) {
+  const positionRul = pourcentageRuban(o.rul, ECHELLE_RUBAN);
+  const positionSeuil = pourcentageRuban(o.seuil, ECHELLE_RUBAN);
+  ruban.zone.style.width = positionSeuil + "%";
+  ruban.etiquetteSeuil.textContent = "seuil " + fr(o.seuil, 0);
+  ruban.etiquetteSeuil.style.left = positionSeuil + "%";
+  // une étiquette proche d'un bord s'écrit vers l'intérieur du ruban (jamais hors de la fiche) ; le repère d'une valeur
+  // au-delà de 125 reste collé à l'extrémité (pourcentageRuban borne la position), l'étiquette dit la vraie valeur
+  ruban.etiquetteSeuil.setAttribute("data-ancrage", ancrageEtiquette(positionSeuil, 8));
+  ruban.repere.setAttribute("data-ancrage", ancrageEtiquette(positionRul, 12));
+  ruban.repere.style.left = positionRul + "%";
+  ruban.valeur.textContent = fr(o.rul, 1);
+  if (Math.round(o.rul * 10) / 10 > ECHELLE_RUBAN) { // comparé à la valeur affichée (une décimale), pas à la valeur brute
+    // le repère est collé au bout du ruban : on le dit, sinon la position laisserait croire à la valeur 125
+    ruban.valeur.textContent = fr(o.rul, 1) + " (au-delà de " + ECHELLE_RUBAN + ")";
+  }
+  if (o.alerte) {
+    ruban.repere.className = "ruban-repere ruban-repere-alerte";
+  } else {
+    ruban.repere.className = "ruban-repere";
+  }
+  let description = "RUL prédite " + fr(o.rul, 1) + " cycles sur un ruban gradué de 0 à " + ECHELLE_RUBAN + " cycles";
+  const avecFourchette = o.bas !== null && o.haut !== null;
+  ruban.plage.hidden = !avecFourchette;
+  ruban.taquetBas.hidden = !avecFourchette;
+  ruban.taquetHaut.hidden = !avecFourchette;
+  if (avecFourchette) {
+    const positionBas = pourcentageRuban(o.bas, ECHELLE_RUBAN);
+    const positionHaut = pourcentageRuban(o.haut, ECHELLE_RUBAN);
+    ruban.plage.style.left = positionBas + "%";
+    ruban.plage.style.width = Math.max(positionHaut - positionBas, 0) + "%";
+    ruban.taquetBas.style.left = positionBas + "%";
+    ruban.taquetHaut.style.left = positionHaut + "%";
+    description = description + ", fourchette de " + fr(Math.max(o.bas, 0), 1) + " à " + fr(o.haut, 1) + " cycles";
+  }
+  description = description + ". Zone d'alerte hachurée jusqu'au seuil de " + fr(o.seuil, 0) + " cycles. ";
+  if (o.alerte) {
+    description = description + "La RUL prédite est dans la zone d'alerte.";
+  } else {
+    description = description + "La RUL prédite est hors de la zone d'alerte.";
+  }
+  ruban.bas.hidden = o.vraie === null || o.vraie === undefined;
+  if (!ruban.bas.hidden) {
+    const positionVraie = pourcentageRuban(o.vraie, ECHELLE_RUBAN);
+    ruban.vrai.style.left = positionVraie + "%";
+    ruban.vrai.setAttribute("data-ancrage", ancrageEtiquette(positionVraie, 22));
+    ruban.vraiValeur.textContent = "vraie RUL " + fr(o.vraie, 1);
+    description = description + " Vraie RUL : " + fr(o.vraie, 1) + " cycles.";
+    if (o.vraie > ECHELLE_RUBAN) {
+      // même raison : le losange est collé au bout du ruban alors que la vraie valeur est plus loin
+      ruban.vraiValeur.textContent = "vraie RUL " + fr(o.vraie, 1) + " (au-delà de " + ECHELLE_RUBAN + ")";
+      description = description + " Cette valeur dépasse l'échelle du ruban : le repère est posé au bout.";
+    }
+  }
+  ruban.element.setAttribute("aria-label", description);
 }
 
 /**
@@ -301,7 +453,7 @@ export function tracerBarres(options) {
 }
 
 /**
- * Écrit le texte d'une ligne de cascade : la valeur, et pour un capteur le SENS en mots (« ◀ −1,2 raccourcit »).
+ * Écrit le texte d'une ligne de cascade : la valeur, et pour un capteur le SENS en mots (« −1,2 raccourcit »).
  * @param {Object} ligne Une ligne de `calculerCascade`.
  * @returns {string} Le texte.
  */
@@ -310,10 +462,10 @@ function texteDeLigne(ligne) {
     return fr(ligne.valeur, 1);
   }
   if (ligne.sens === "raccourcit") {
-    return "◀ " + frSigne(ligne.valeur, 1) + " raccourcit";
+    return frSigne(ligne.valeur, 1) + " raccourcit";
   }
   if (ligne.sens === "allonge") {
-    return frSigne(ligne.valeur, 1) + " allonge ▶";
+    return frSigne(ligne.valeur, 1) + " allonge";
   }
   return "0,0 sans effet";
 }
@@ -341,7 +493,7 @@ function nomDeLigne(ligne) {
 
 /**
  * Dessine une cascade horizontale d'explication : une rangée par ligne de `calculerCascade` (référence, capteurs,
- * autres variables, prédiction). Chaque barre dit son sens EN MOTS (« ◀ raccourcit », « allonge ▶ ») et par sa
+ * autres variables, prédiction). Chaque barre dit son sens EN MOTS (« raccourcit », « allonge ») et par sa
  * direction, pas seulement par sa couleur. Des filets relient la fin d'une barre au début de la suivante.
  * Quand l'axe ne part pas de zéro, les barres de départ et d'arrivée portent une MARQUE DE COUPURE (deux traits obliques) :
  * elles ne sont pas proportionnelles. Sur écran étroit, le nom et la valeur passent AU-DESSUS de chaque barre (pas de colonne
@@ -468,8 +620,17 @@ export function dessinerCascade(options) {
         ancre = "end";
         classeTexte = "valeur-barre valeur-interieure";
       } else if (xTexte + largeurTexte > largeur - 2) {
-        xTexte = x1 - 6;
         ancre = "end";
+        if (largeurBarre >= largeurTexte + 16) {
+          // pas de place à droite, et la barre est assez longue : le texte entre dans la barre (en blanc), sans toucher le nom
+          xTexte = x2 - 6;
+          classeTexte = "valeur-barre valeur-interieure";
+        } else if (x1 - 6 - largeurTexte >= margeG) {
+          xTexte = x1 - 6;
+        } else {
+          xTexte = x1 + 6; // dernier recours : au début de la barre, quitte à dépasser sa fin
+          ancre = "start";
+        }
       }
       const valeurTexte = creerSvg("text", { x: xTexte, y: milieuBarre + 4, "text-anchor": ancre, class: classeTexte });
       valeurTexte.textContent = texte;
@@ -499,11 +660,11 @@ export function dessinerBandeFenetre(options) {
   compteurSvg = compteurSvg + 1;
   const identifiant = "bande-" + compteurSvg;
   const largeur = Math.max(options.largeur, 260);
-  const hauteur = 120;
+  const hauteur = 130;
   const margeG = 40;
   const margeD = 8;
   const haut = 8;
-  const bas = 30;
+  const bas = 42; // deux lignes de texte sous les barres : les numéros de cycle, puis le titre de l'axe, sans se toucher
   const zoneH = hauteur - haut - bas;
   let maximum = 0.001;
   for (let i = 0; i < options.valeurs.length; i++) {
@@ -544,11 +705,11 @@ export function dessinerBandeFenetre(options) {
   // numéros de cycle : le premier, le milieu et le dernier de la fenêtre
   const reperes = [0, Math.floor((options.valeurs.length - 1) / 2), options.valeurs.length - 1];
   for (let i = 0; i < reperes.length; i++) {
-    const etiquette = creerSvg("text", { x: margeG + reperes[i] * pas + pas / 2, y: hauteur - 10, "text-anchor": "middle", class: "graduation" });
+    const etiquette = creerSvg("text", { x: margeG + reperes[i] * pas + pas / 2, y: haut + zoneH + 16, "text-anchor": "middle", class: "graduation" });
     etiquette.textContent = String(options.cycles[reperes[i]]);
     svg.appendChild(etiquette);
   }
-  const titreAxe = creerSvg("text", { x: margeG + (largeur - margeG - margeD) / 2, y: hauteur - 1, "text-anchor": "middle", class: "titre-axe" });
+  const titreAxe = creerSvg("text", { x: margeG + (largeur - margeG - margeD) / 2, y: hauteur - 4, "text-anchor": "middle", class: "titre-axe" });
   titreAxe.textContent = "Cycle";
   svg.appendChild(titreAxe);
   return svg;

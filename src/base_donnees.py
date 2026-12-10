@@ -688,9 +688,16 @@ def lire_historique(id_moteur, limite=LIMITE_PAGE_DEFAUT, depuis_cycle=1):
     dict ou None
         {"moteur", "nb_lectures", "nb_predictions_total", "nb_cycles_total", "limite", "depuis_cycle", "cycle_suivant"
         (None à la dernière page), "predictions" (triées par cycle puis par modèle, chacune avec "modele" et "alerte" ou
-        None), "alertes"} ; None si le moteur n'existe pas.
+        None), "alertes"} ; None si le moteur n'existe pas ou si le fichier de base n'existe pas.
+
+    Raises
+    ------
+    sqlite3.Error
+        Fichier illisible ou corrompu (l'API le traduit en 503). Lecture seule : ne crée jamais le fichier ni son dossier.
     """
-    connexion = connecter()
+    if not os.path.exists(chemin_base()):
+        return None
+    connexion = ouvrir_lecture_seule()
     try:
         moteur = lire_moteur(connexion, id_moteur)
         if moteur is None:
@@ -748,6 +755,56 @@ def lire_historique(id_moteur, limite=LIMITE_PAGE_DEFAUT, depuis_cycle=1):
     return {"moteur": moteur, "nb_lectures": int(nb_lectures), "nb_predictions_total": int(totaux["n"]),
             "nb_cycles_total": int(totaux["c"]), "limite": int(limite), "depuis_cycle": int(depuis_cycle),
             "cycle_suivant": cycle_suivant, "predictions": predictions, "alertes": alertes}
+
+
+def lister_moteurs(limite=20, decalage=0):
+    """
+    Liste les moteurs enregistres, le plus recemment actif d'abord, EN LECTURE SEULE (ne cree jamais le fichier de base).
+
+    Parameters
+    ----------
+    limite : int, optionnel
+        Nombre maximal de moteurs renvoyes.
+    decalage : int, optionnel
+        Nombre de moteurs sautes (les plus recents d'abord), pour lire les pages suivantes.
+
+    Returns
+    -------
+    tuple
+        (moteurs, nb_total) : « moteurs » est une liste de dictionnaires (les colonnes de la table moteur, avec
+        ``premier_vol_connu`` en booleen, plus "nb_lectures", "nb_predictions", "nb_alertes", "dernier_cycle" (None sans
+        prediction) et "derniere_activite" : date de la derniere prediction, sinon date de creation) ; « nb_total » est
+        le nombre de moteurs de la base. Fichier absent : ([], 0).
+
+    Raises
+    ------
+    sqlite3.Error
+        Fichier illisible, corrompu ou sans les tables attendues (l'API le traduit en « base inaccessible »).
+    """
+    if not os.path.exists(chemin_base()):
+        return [], 0
+    connexion = ouvrir_lecture_seule()
+    try:
+        nb_total = connexion.execute("SELECT COUNT(*) AS n FROM moteur").fetchone()["n"]
+        # sous-requetes correlees : un seul passage par moteur, pas de produit de jointures (lectures x predictions)
+        requete = (
+            "SELECT m.*, "
+            "(SELECT COUNT(*) FROM lecture l WHERE l.id_moteur = m.id_moteur) AS nb_lectures, "
+            "(SELECT COUNT(*) FROM prediction p WHERE p.id_moteur = m.id_moteur) AS nb_predictions, "
+            "(SELECT COUNT(*) FROM alerte a JOIN prediction p ON p.id_prediction = a.id_prediction "
+            "WHERE p.id_moteur = m.id_moteur) AS nb_alertes, "
+            "(SELECT MAX(p.cycle) FROM prediction p WHERE p.id_moteur = m.id_moteur) AS dernier_cycle, "
+            "COALESCE((SELECT MAX(p.calculee_le) FROM prediction p WHERE p.id_moteur = m.id_moteur), m.cree_le) "
+            "AS derniere_activite "
+            "FROM moteur m ORDER BY derniere_activite DESC, m.id_moteur DESC LIMIT ? OFFSET ?")
+        moteurs = []
+        for ligne in connexion.execute(requete, (int(limite), int(decalage))):
+            moteur = dict(ligne)
+            moteur["premier_vol_connu"] = bool(moteur["premier_vol_connu"])
+            moteurs.append(moteur)
+    finally:
+        connexion.close()
+    return moteurs, int(nb_total)
 
 
 def lire_lectures(id_moteur, limite=None, depuis_cycle=1):

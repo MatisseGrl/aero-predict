@@ -155,6 +155,10 @@ VARIABLE_ENV_DOSSIER_MODELES = "AERO_PREDICT_DOSSIER_MODELES"
 # le script qui produit les predictions precalculees des arbres : on lui emprunte sa recette d'entrainement
 CHEMIN_SCRIPT_ARBRES = os.path.join(RACINE_DEPOT, "scripts", "generer_predictions_arbres.py")
 
+# Copie versionnee (4 lignes) du choix des features sur FD001 : sorties/ n'est pas versionne, donc absent d'une image Docker.
+# Elle ne sert qu'EN SECOURS, quand sorties/resultats/05_arbres_choix_features.csv n'existe pas ; ce dernier garde la priorite.
+CHEMIN_CHOIX_FEATURES_SECOURS = os.path.join(RACINE_DEPOT, "models", "origine_connue", "05_arbres_choix_features.csv")
+
 # format des artefacts des modeles a arbres : a incrementer si leur contenu change (un ancien sera reentraine)
 VERSION_FORMAT_ARTEFACT = 1
 
@@ -564,7 +568,7 @@ def configuration_arbres(modele):
     """
     script = module_script_arbres()
     try:
-        choix = script.lire_choix_fd001()  # jeu de features retenu sur FD001, modele par modele
+        choix = lire_choix_features(script)  # jeu de features retenu sur FD001, modele par modele
     except FileNotFoundError as erreur:
         raise ValueError(str(erreur)) from erreur
     return script.configuration_version_retenue(modele, choix[modele], n_jobs=script.N_JOBS_DEFAUT)
@@ -595,6 +599,41 @@ def preparer_contexte(sous_jeu):
     return preparer_sous_jeu(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL, ecart_initial=ecart_initial)
 
 
+def lire_choix_features(script):
+    """
+    Relit le jeu de features retenu sur FD001 pour chaque modele a arbres : le fichier de sorties/ d'abord, sa copie versionnee en secours.
+
+    Parameters
+    ----------
+    script : module
+        Le module de `module_script_arbres` (sa fonction `lire_choix_fd001` lit sorties/resultats/05_arbres_choix_features.csv).
+
+    Returns
+    -------
+    dict
+        Cle de modele -> jeu de features retenu ("base" ou "ecart_initial_20").
+
+    Raises
+    ------
+    FileNotFoundError
+        Si ni le fichier de sorties/ ni la copie de secours ne donnent le choix de chaque modele.
+    """
+    try:
+        return script.lire_choix_fd001()  # machine preparee : ce fichier garde la priorite, rien ne change
+    except FileNotFoundError:
+        if not os.path.exists(CHEMIN_CHOIX_FEATURES_SECOURS):
+            raise  # ni l'un ni l'autre : le message du script dit quoi lancer
+    tableau = pd.read_csv(CHEMIN_CHOIX_FEATURES_SECOURS)
+    choix = {}
+    for cle_modele in MODELES_ARBRES:
+        lignes = tableau[(tableau["sous_jeu"] == "FD001") & (tableau["modele"] == cle_modele)]
+        if len(lignes) != 1:
+            raise FileNotFoundError(f"Copie de secours du choix des features incomplete (modele {cle_modele}) : "
+                                    f"{os.path.relpath(CHEMIN_CHOIX_FEATURES_SECOURS, RACINE_DEPOT)}.")
+        choix[cle_modele] = str(lignes["jeu_retenu"].iloc[0])
+    return choix
+
+
 def colonnes_features_arbres(contexte, modele):
     """
     Colonnes de features d'un modele a arbres : celles de la version retenue par le script des arbres.
@@ -622,7 +661,7 @@ def colonnes_features_arbres(contexte, modele):
     """
     script = module_script_arbres()
     try:
-        choix = script.lire_choix_fd001()
+        choix = lire_choix_features(script)
     except FileNotFoundError as erreur:
         raise ValueError(str(erreur)) from erreur
     ecart_initial = script.JEUX_FEATURES[choix[modele]]

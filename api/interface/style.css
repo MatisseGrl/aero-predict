@@ -1,33 +1,81 @@
 /* style.css : feuille de style de l'interface Aero Predict.
-   Pensée pour un PROJECTEUR en salle éclairée : thème clair, fort contraste (WCAG AA), une seule couleur d'accent
-   (bleu-vert « cadran »), couleurs sémantiques réservées : rouge = alerte, couleurs des statuts d'éléments.
-   Aucune ressource externe : polices du système, pas d'import, pas d'image distante. */
 
+   Direction : l'instrument de bord et la fiche de maintenance, en THÈME CLAIR à fort contraste (la page est projetée en
+   salle éclairée ; WCAG AA partout). La structure vient de filets (1 px) et de surfaces blanches sur fond gris ciel :
+   pas d'ombre portée, pas de dégradé décoratif.
+
+   Règles de couleur : le rouge est RÉSERVÉ à l'alerte, le vert à « pas d'alerte », l'ambre aux avertissements ; le bleu
+   balisage ne sert qu'à l'action principale, à l'onglet actif et au modèle retenu. Aucune couleur écrite en dur en dehors
+   de :root (les graphiques lisent ces jetons par var(...)).
+   Aucune ressource externe : polices du système, pas d'import, pas d'image distante.
+
+   Plan du fichier : 1 jetons, 2 base, 3 bandeau et onglets, 4 composants, 5 ruban de potentiel, 6 onglet Diagnostic,
+   7 graphiques, 8 tableaux et détails, 9 onglets repris (comparaison, explication, supervision), 10 petits écrans,
+   mouvement et impression. Les feuilles style-onglets.css, style-banc.css et style-historique.css complètent celle-ci. */
+
+/* ============================================================================================================
+   1. Jetons
+   ============================================================================================================ */
 :root {
-  --fond: #eef1f5;
-  --surface: #ffffff;
-  --encre: #0e1b2c;
-  --encre-douce: #36445a;
-  --filet: #b6c0cd;
-  --filet-doux: #dde3ea;
-  --accent: #0a5c66;
-  --accent-fonce: #064650;
-  --accent-pale: #e0f0f2;
-  --alerte: #b3261e;
-  --alerte-pale: #fde8e6;
-  --focus: #0b57d0;
+  --fond: #EEF2F6;
+  --surface: #FFFFFF;
+  --encre: #0A1B33;
+  --encre-douce: #44546B;
+  --filet: #C2CDDA;
+  --filet-doux: #E3E9F0;
 
-  /* statuts des éléments : texte foncé sur fond pâle (contraste supérieur à 7:1) */
-  --reel: #0f5b24;            --reel-pale: #e1f3e6;
-  --simule: #8a3e00;          --simule-pale: #ffefd9;
-  --preenregistre: #0b4a9e;   --preenregistre-pale: #e2edfc;
-  --tiers: #5b2a91;           --tiers-pale: #efe7fa;
-  --non-fonctionnel: #9e1c14; --non-fonctionnel-pale: #fde6e4;
+  --accent: #1447C9;
+  --accent-fonce: #0E3496;
+  --accent-pale: #E6EDFC;
 
-  --police: "Avenir Next", "Segoe UI", "Helvetica Neue", system-ui, -apple-system, Roboto, Arial, sans-serif;
-  --rayon: 6px;
+  --ok: #17703A;
+  --ok-pale: #E3F4E8;
+  --vigilance: #8A5300;
+  --vigilance-pale: #FFF1D6;
+  --alerte: #B3261E;
+  --alerte-pale: #FDE8E6;
+
+  --marine: #0A1B33;
+  --marine-texte: #D3DEEE;
+  --marine-filet: #2B4263;
+  --focus: #1447C9;
+  --sur-fonce: #FFFFFF;          /* texte sur un fond foncé (bandeau, bouton principal, alerte) */
+  --desactive: #5B687B;          /* texte d'un contrôle grisé */
+  --desactive-accent: #8FA6DC;   /* bouton principal grisé */
+
+  /* statuts des éléments montrés : texte foncé sur fond pâle */
+  --reel: #0F5B24;            --reel-pale: #E1F3E6;
+  --simule: #8A3E00;          --simule-pale: #FFEFD9;
+  --preenregistre: #0B4A9E;   --preenregistre-pale: #E2EDFC;
+  --tiers: #5B2A91;           --tiers-pale: #EFE7FA;
+  --non-fonctionnel: #9E1C14; --non-fonctionnel-pale: #FDE6E4;
+
+  /* courbes des modèles non retenus (le retenu prend --accent) : chacune a aussi son propre tracé en tirets */
+  --courbe-1: #6B3FA0;
+  --courbe-2: #8C4A1F;
+  --courbe-3: #A8325E;
+  --courbe-4: #5E6B7C;
+  --courbe-5: #1F7A8C;
+
+  /* typographie : polices du système seulement */
+  --police-chiffres: "DIN Alternate", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  --police: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  /* échelle modulaire de rapport 1,25 à partir de 1.0625rem */
+  --t-petit: 0.85rem;
+  --t-texte: 1.0625rem;
+  --t-1: 1.33rem;
+  --t-2: 1.66rem;
+  --t-3: 2.07rem;
+  --t-rul: clamp(4rem, 9vw, 6.5rem);
+
+  --rayon: 3px;       /* surfaces : fiches, tableaux, graphiques */
+  --pastille: 999px;  /* contrôles en pastille : segments, badges */
+  --largeur-max: 1320px;
 }
 
+/* ============================================================================================================
+   2. Base
+   ============================================================================================================ */
 * { box-sizing: border-box; }
 
 html { font-size: 100%; }
@@ -37,10 +85,12 @@ body {
   background: var(--fond);
   color: var(--encre);
   font-family: var(--police);
-  font-size: 1.0625rem;
+  font-size: var(--t-texte);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
+
+[hidden] { display: none !important; }
 
 /* focus visible partout, au clavier comme à la souris */
 :focus-visible {
@@ -54,330 +104,464 @@ body {
 }
 
 .lien-evitement {
-  position: absolute; left: 8px; top: -60px; z-index: 10;
-  background: var(--encre); color: #fff; padding: 8px 14px; border-radius: var(--rayon);
+  position: absolute; left: 8px; top: -60px; z-index: 20;
+  background: var(--surface); color: var(--encre); padding: 8px 14px; border-radius: var(--rayon); border: 2px solid var(--encre);
 }
 .lien-evitement:focus { top: 8px; }
 
-h1, h2, h3 { line-height: 1.2; margin: 0; }
-h2 { font-size: 1.35rem; }
-h3 { font-size: 1.1rem; }
-p { margin: 0; }
+h1, h2, h3, h4 { line-height: 1.2; margin: 0; font-family: var(--police-chiffres); font-weight: 700; }
+h2 { font-size: var(--t-2); }
+h3 { font-size: var(--t-1); }
+h4 { font-size: var(--t-texte); }
+p { margin: 0; max-width: 75ch; }
+a { color: var(--accent); }
 
-/* ---------- En-tête (une seule ligne, 64 px au plus à 1280 px de large) ---------- */
-.entete {
-  display: flex; align-items: center; gap: 8px 20px; flex-wrap: nowrap;
-  padding: 8px clamp(14px, 3vw, 32px); min-height: 52px; max-height: 64px;
-  background: var(--surface);
-  border-bottom: 4px solid var(--accent);
-  position: relative;
+.note { color: var(--encre-douce); font-size: var(--t-petit); max-width: 75ch; }
+
+/* ============================================================================================================
+   3. Bandeau marine, état du service, onglets
+   ============================================================================================================ */
+.entete { background: var(--marine); color: var(--sur-fonce); position: relative; }
+.entete :focus-visible { outline-color: var(--sur-fonce); }
+.entete-contenu { max-width: var(--largeur-max); margin: 0 auto; padding: 0 clamp(14px, 3vw, 32px); }
+.entete-haut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding: 14px 0 12px; }
+.marque { font-size: var(--t-2); letter-spacing: 0.02em; color: var(--sur-fonce); }
+
+/* état du service : une pastille blanche lisible sur le bandeau ; le détail s'ouvre dans un <details> */
+.etat-service { position: relative; }
+.service-details { position: relative; }
+.service-details > summary { list-style: none; cursor: pointer; }
+.service-details > summary::-webkit-details-marker { display: none; }
+.service {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px;
+  background: var(--surface); color: var(--encre); border-radius: var(--pastille); font-size: 0.95rem; font-weight: 600;
 }
-h1 { font-size: 1.45rem; letter-spacing: 0.01em; font-weight: 750; white-space: nowrap; }
-.slogan { color: var(--encre-douce); font-size: 0.92rem; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.etat-service { flex: 0 1 auto; margin-left: auto; }
-.service { font-size: 0.9rem; margin: 0; white-space: nowrap; display: flex; gap: 6px; align-items: center; }
-.service-ok strong { color: var(--reel); }
-.service-degrade strong { color: var(--simule); }
-.service-panne { white-space: normal; color: var(--non-fonctionnel); background: var(--non-fonctionnel-pale); padding: 4px 10px; border-radius: var(--rayon); border: 2px solid var(--non-fonctionnel); font-size: 0.9rem; }
-.service-attente { color: var(--encre-douce); font-size: 0.9rem; }
-.details-sante { font-size: 0.9rem; position: static; border: 0; padding: 0; background: transparent; }
-.details-sante[open] .avertissements { position: absolute; right: 12px; top: 100%; z-index: 5; width: min(560px, 92vw); background: var(--surface); border: 2px solid var(--filet); border-radius: var(--rayon); padding: 10px 14px 10px 30px; margin: 0; white-space: normal; box-shadow: 0 4px 14px rgba(14, 27, 44, 0.18); }
+.service-point { width: 11px; height: 11px; border-radius: 50%; background: var(--ok); flex: none; }
+.service-degrade .service-point { background: var(--vigilance); }
+.service-panne .service-point { background: var(--alerte); }
+.service-attente .service-point { background: var(--encre-douce); }
+.service-panneau {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 15; width: min(520px, 92vw);
+  background: var(--surface); color: var(--encre); border: 1px solid var(--filet); border-top: 4px solid var(--accent);
+  border-radius: var(--rayon); padding: 12px 16px; display: grid; gap: 6px; font-size: 0.95rem;
+}
+.service-panneau p { max-width: none; }
+.service-panneau ul { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
+.service-erreur { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.service-erreur .service { background: var(--alerte-pale); color: var(--alerte); border: 1px solid var(--alerte); }
 
-/* ---------- Onglets ---------- */
-main { padding: 0 clamp(14px, 3vw, 32px) 24px; max-width: 1500px; margin: 0 auto; }
-.onglets { display: flex; gap: 4px; margin-top: 10px; border-bottom: 2px solid var(--filet); }
+.onglets { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--marine-filet) transparent; }
 .onglet {
-  font: inherit; font-weight: 650; color: var(--encre-douce); background: transparent;
-  border: 2px solid transparent; border-bottom: 0; border-radius: var(--rayon) var(--rayon) 0 0;
-  padding: 10px 20px; cursor: pointer; min-height: 44px;
+  flex: none; font-family: var(--police-chiffres); font-size: var(--t-texte); font-weight: 600; letter-spacing: 0.01em;
+  color: var(--marine-texte); background: transparent; border: 0; border-top: 3px solid transparent;
+  padding: 0 clamp(12px, 1.6vw, 22px); min-height: 46px; cursor: pointer; white-space: nowrap;
 }
-.onglet:hover { background: var(--filet-doux); color: var(--encre); }
-.onglet[aria-selected="true"] {
-  color: var(--accent-fonce); background: var(--surface); border-color: var(--filet);
-  box-shadow: 0 3px 0 var(--surface); position: relative; top: 2px;
-  border-top: 4px solid var(--accent);
-}
-.panneau { background: var(--surface); border: 2px solid var(--filet); border-top: 0; padding: clamp(10px, 1.6vw, 18px); }
+.onglet:hover { color: var(--sur-fonce); }
+.onglet[aria-selected="true"] { background: var(--fond); color: var(--encre); border-top-color: var(--accent); }
+.onglet[aria-selected="true"]:focus-visible { outline-color: var(--focus); outline-offset: -3px; }
+
+main { max-width: var(--largeur-max); margin: 0 auto; padding: 0 clamp(14px, 3vw, 32px) 24px; }
+.panneau { padding: clamp(14px, 2vw, 24px) 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.panneau > * { min-width: 0; }
 .panneau[hidden] { display: none; }
 
-/* ---------- Mise en page de l'onglet « Suivre un moteur » ---------- */
-.mise-en-page { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: clamp(12px, 1.6vw, 20px); align-items: start; }
-.reglages { background: var(--fond); border: 2px solid var(--filet-doux); border-radius: var(--rayon); padding: 12px; display: grid; gap: 10px; position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
-.titre-reglages { font-size: 1.15rem; }
-fieldset { border: 1px solid var(--filet); border-radius: var(--rayon); margin: 0; padding: 10px 12px 12px; display: grid; gap: 10px; background: var(--surface); min-width: 0; }
-legend { font-weight: 700; padding: 0 6px; }
-.choix { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.radio { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
-input[type="radio"] { width: 20px; height: 20px; accent-color: var(--accent); }
-.bloc { display: grid; gap: 10px; }
-.bloc[hidden] { display: none; }
-.champ, .champ-ligne { display: grid; gap: 4px; font-weight: 600; }
-.champ-ligne { display: inline-flex; align-items: center; gap: 8px; }
-select, input[type="range"] { font: inherit; }
-select {
-  min-height: 44px; padding: 6px 10px; border: 2px solid var(--encre-douce); border-radius: var(--rayon);
-  background: var(--surface); color: var(--encre); max-width: 100%;
-}
-input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
-.sortie { font-weight: 700; color: var(--accent-fonce); }
-.aide { color: var(--encre-douce); font-size: 0.95rem; }
+.pied { max-width: var(--largeur-max); margin: 0 auto; padding: 14px clamp(14px, 3vw, 32px) 28px; color: var(--encre-douce); font-size: var(--t-petit); border-top: 1px solid var(--filet); }
 
-/* zone de dépôt de fichier : le vrai champ reste accessible au clavier, l'étiquette sert de cible */
-.depot {
-  display: grid; gap: 4px; padding: 14px; text-align: center; cursor: pointer;
-  border: 2px dashed var(--encre-douce); border-radius: var(--rayon); background: var(--fond);
-  position: relative;
-}
-.depot:hover, .depot.depot-survol { background: var(--accent-pale); border-color: var(--accent); }
-.depot:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
-.depot-titre { font-weight: 700; }
-.depot-aide { color: var(--encre-douce); font-size: 0.9rem; }
-.depot-nom { font-weight: 600; color: var(--accent-fonce); overflow-wrap: anywhere; }
-.depot input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+/* ============================================================================================================
+   4. Composants
+   ============================================================================================================ */
 
-/* ---------- Boutons ---------- */
-.bouton {
-  font: inherit; font-weight: 650; min-height: 44px; padding: 8px 16px; cursor: pointer;
-  background: var(--surface); color: var(--encre); border: 2px solid var(--encre); border-radius: var(--rayon);
-}
-.bouton:hover:not(:disabled) { background: var(--filet-doux); }
-.bouton:disabled { color: #5d6a7c; border-color: var(--filet); cursor: not-allowed; background: var(--fond); }
-.bouton-principal { background: var(--accent); color: #fff; border-color: var(--accent-fonce); min-width: 120px; }
-.bouton-principal:hover:not(:disabled) { background: var(--accent-fonce); }
-.bouton[aria-pressed="true"] { background: var(--encre); color: #fff; }
+/* ---- Conventions de mise en page d'un panneau ---- */
+.panneau-entete { display: grid; gap: 6px; }
+.titre-panneau { font-size: var(--t-3); }
+.intro { color: var(--encre-douce); max-width: 68ch; }
+.barre-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.grille { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.grille > * { min-width: 0; }
+/* toute surface en grille a une colonne qui peut rétrécir : sans minmax(0, 1fr), un contenu large élargit la colonne et la page déborde */
+.fiche, .sup-bloc, .exp-principal, .exp-global, .section-comparaison, .choix-precis, .encadre-methode, .panneau-entete, .figure-graphique, .accueil, .accueil-presentation, .vue-moteur, .resultat-complet, .exp-cote { grid-template-columns: minmax(0, 1fr); }
+.vue-moteur, .resultat-complet { display: grid; gap: 16px; }
 
-/* ---------- Résultats ---------- */
-.resultats { display: grid; gap: 14px; min-width: 0; }
+/* ---- Fiche : surface blanche cernée d'un filet ---- */
+.fiche { background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: clamp(14px, 1.8vw, 22px); display: grid; gap: 12px; align-content: start; min-width: 0; }
+.fiche-titre { font-size: var(--t-1); }
+.fiche-ok { border-top: 4px solid var(--ok); }
+.fiche-alerte { border-top: 4px solid var(--alerte); }
+.fiche-neutre { border-top: 4px solid var(--filet); }
+
+/* ---- État vide : il invite à agir ---- */
+.etat-vide { background: var(--surface); border: 1px dashed var(--filet); border-radius: var(--rayon); padding: clamp(18px, 3vw, 36px); display: grid; gap: 10px; justify-items: start; }
+.etat-vide h2, .etat-vide h3 { font-size: var(--t-2); }
+.vide { color: var(--encre-douce); padding: 20px; border: 1px dashed var(--filet); border-radius: var(--rayon); background: var(--surface); }
+.vide:empty { display: none; }
+
+/* ---- Notices : information, avertissement, erreur ---- */
+.notice, .erreur, .bandeau, .bloc-avertissements, .avertissement-simple {
+  border: 1px solid; border-left-width: 6px; border-radius: var(--rayon); padding: 10px 14px; overflow-wrap: anywhere;
+}
+.notice { max-width: none; }
+.notice-info { background: var(--accent-pale); border-color: var(--accent); color: var(--encre); }
+.notice-avertissement, .bandeau, .bloc-avertissements, .avertissement-simple { background: var(--vigilance-pale); border-color: var(--vigilance); color: var(--encre); }
+.notice-erreur, .erreur { background: var(--alerte-pale); border-color: var(--alerte); color: var(--encre); font-weight: 600; }
+.notice-erreur:empty, .erreur:empty { display: none; }
+.notice-titre { font-weight: 700; }
+.bloc-avertissements h3 { font-size: var(--t-texte); }
+.avertissements { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.avertissement-simple { margin: 6px 0 10px; }
 .chargement { color: var(--accent-fonce); font-weight: 600; }
 .chargement:empty { display: none; }
-.erreur {
-  background: var(--alerte-pale); color: #7a1510; border: 2px solid var(--alerte); border-radius: var(--rayon);
-  padding: 10px 14px; font-weight: 600; overflow-wrap: anywhere;
+
+/* ---- Boutons ---- */
+.bouton {
+  font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; cursor: pointer; line-height: 1.2;
+  background: var(--surface); color: var(--encre); border: 1.5px solid var(--encre); border-radius: var(--rayon);
 }
-.erreur:empty { display: none; }
-.resume { color: var(--encre-douce); overflow-wrap: anywhere; }
-.resume:empty { display: none; }
-.vide { color: var(--encre-douce); padding: 24px; border: 2px dashed var(--filet); border-radius: var(--rayon); text-align: center; }
+.bouton:hover:not([aria-disabled="true"]):not(:disabled) { background: var(--filet-doux); }
+.bouton-principal { background: var(--accent); color: var(--sur-fonce); border-color: var(--accent); }
+.bouton-principal:hover:not([aria-disabled="true"]):not(:disabled) { background: var(--accent-fonce); }
+.bouton-secondaire { background: var(--surface); color: var(--accent-fonce); border-color: var(--accent); }
+.bouton-discret { background: transparent; border-color: transparent; color: var(--accent-fonce); text-decoration: underline; text-underline-offset: 3px; padding-left: 8px; padding-right: 8px; }
+.bouton-grand { min-height: 54px; padding: 10px 26px; font-size: var(--t-1); font-family: var(--police-chiffres); }
+.bouton[aria-pressed="true"] { background: var(--encre); color: var(--sur-fonce); }
+/* grisé mais gardant le focus clavier (aria-disabled au lieu de disabled) */
+.bouton[aria-disabled="true"], .bouton:disabled { color: var(--desactive); border-color: var(--filet); background: var(--fond); cursor: not-allowed; }
+.bouton-principal[aria-disabled="true"], .bouton-principal:disabled { background: var(--desactive-accent); color: var(--sur-fonce); border-color: var(--desactive-accent); }
+.bouton-discret[aria-disabled="true"] { background: transparent; border-color: transparent; }
 
-.commandes { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 12px; border: 2px solid var(--filet); border-radius: var(--rayon); background: var(--fond); }
-.commandes .bouton { min-height: 40px; padding: 6px 14px; }
-.champ-cycle { flex: 1 1 200px; min-width: 160px; display: flex; align-items: center; gap: 10px; }
-.champ-cycle input { flex: 1; min-width: 80px; }
-.commandes .sortie { white-space: nowrap; margin: 0; }
-.commandes [hidden] { display: none; }
-
-.titre-resultat { margin-top: 2px; }
-.bandeau { padding: 10px 14px; border-radius: var(--rayon); font-weight: 650; border: 2px solid; }
-.bandeau-calme { background: var(--reel-pale); border-color: var(--reel); color: #0b4a1c; }
-.bandeau-alerte { background: var(--alerte-pale); border-color: var(--alerte); color: #7a1510; }
-
-/* cartes des modèles : le modèle retenu est large, avec le grand chiffre de la RUL */
-.cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
-.carte { border: 2px solid var(--filet); border-radius: var(--rayon); padding: 12px 14px; display: grid; gap: 6px; align-content: start; background: var(--surface); }
-.carte-retenue {
-  border-color: var(--accent); border-left-width: 10px; background: #f6fbfb;
-  padding: 10px 14px; gap: 5px;
+/* ---- Champs ---- */
+fieldset { border: 1px solid var(--filet); border-radius: var(--rayon); margin: 0; padding: 10px 14px 14px; display: grid; gap: 10px; background: var(--surface); min-width: 0; }
+legend { font-weight: 700; padding: 0 6px; }
+.choix { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.radio, .case { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.bloc { display: grid; gap: 10px; }
+.champ, .champ-ligne { display: grid; gap: 4px; font-weight: 600; }
+.champ-ligne { display: inline-flex; align-items: center; gap: 8px; }
+select, input[type="range"], .champ-texte { font: inherit; }
+select, .champ-texte {
+  min-height: 44px; padding: 6px 10px; border: 1.5px solid var(--encre-douce); border-radius: var(--rayon);
+  background: var(--surface); color: var(--encre); max-width: 100%;
 }
-.carte-entete { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
-.carte-nom { font-size: 1.05rem; }
-.etiquette-retenu { background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; padding: 2px 10px; border-radius: 999px; }
-.rul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-.rul-valeur { font-size: 2.4rem; font-weight: 750; line-height: 1; letter-spacing: -0.01em; }
-.carte-retenue .rul-valeur { font-size: clamp(3rem, 5vw, 4.6rem); color: var(--accent-fonce); }
-.rul-unite { color: var(--encre-douce); font-size: 0.95rem; }
-.intervalle-bornes { font-size: 1.15rem; font-weight: 650; }
-.note { color: var(--encre-douce); font-size: 0.92rem; }
-.badge-alerte {
-  display: inline-block; width: fit-content; background: var(--alerte); color: #fff; font-weight: 700;
-  padding: 3px 12px; border-radius: var(--rayon);
+.champ-texte { width: min(22rem, 100%); }
+input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
+input[type="range"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.sortie { font-weight: 700; color: var(--accent-fonce); }
+.aide { color: var(--encre-douce); font-size: 0.95rem; max-width: 75ch; }
+
+/* ---- Segments : choix d'un élément parmi quelques-uns (contrôle en pastille) ---- */
+.segments { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: 10px; }
+.segment {
+  position: relative; display: grid; gap: 1px; padding: 8px 20px; cursor: pointer; background: var(--surface);
+  border: 1.5px solid var(--filet); border-radius: var(--pastille); min-height: 56px; align-content: center;
 }
+.segment input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.segment:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.segment-nom { font-family: var(--police-chiffres); font-weight: 700; font-size: var(--t-texte); }
+.segment-detail { color: var(--encre-douce); font-size: var(--t-petit); line-height: 1.3; }
+.segment-actif { border-color: var(--accent); background: var(--accent-pale); border-width: 2px; padding: 7.5px 19.5px; }
+.segment-actif .segment-nom { color: var(--accent-fonce); }
 
-/* jauge de la RUL (modèle retenu) et jauge du nombre de vols (fiabilité) */
-.jauge { display: grid; gap: 2px; max-width: 560px; }
-.jauge-piste { position: relative; height: 16px; background: var(--filet-doux); border: 1px solid var(--filet); border-radius: 3px; }
-.jauge-remplissage { height: 100%; background: var(--accent); border-radius: 2px 0 0 2px; }
-.jauge-repere { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; background: var(--alerte); }
-.jauge-echelle { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--encre-douce); }
-.jauge-texte-seuil { color: var(--alerte); font-weight: 700; }
-.jauge-vols { max-width: 420px; }
-
-/* après révélation de la vraie RUL */
-.verite { display: grid; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--filet); }
-.verite-liste { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; }
-.verite-liste dt { color: var(--encre-douce); }
-.verite-liste dd { margin: 0; font-weight: 700; }
-
-/* statuts d'alerte : couleur + symbole + mot */
-.badge { display: inline-block; width: fit-content; font-weight: 700; font-size: 0.92rem; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
-.alerte-manquee { background: var(--alerte); color: #fff; border-color: #7a1510; }
-.alerte-correcte { background: var(--reel-pale); color: var(--reel); border-color: var(--reel); }
-.alerte-fausse { background: var(--simule-pale); color: var(--simule); border-color: var(--simule); }
+/* ---- Badges (contrôles en pastille) : état, statut d'élément, statut d'alerte ---- */
+.badge { display: inline-block; white-space: nowrap; width: fit-content; font-weight: 700; font-size: 0.9rem; padding: 1px 10px; border-radius: var(--pastille); border: 1.5px solid; line-height: 1.5; }
+.badge-alerte { background: var(--alerte); color: var(--sur-fonce); border-color: var(--alerte); }
+.badge-retenu { background: var(--accent); color: var(--sur-fonce); border-color: var(--accent); }
+/* statuts d'alerte (src/alertes.py) : couleur, symbole ET mot */
+.alerte-manquee { background: var(--alerte); color: var(--sur-fonce); border-color: var(--alerte); }
+.alerte-correcte { background: var(--ok-pale); color: var(--ok); border-color: var(--ok); }
+.alerte-fausse { background: var(--vigilance-pale); color: var(--vigilance); border-color: var(--vigilance); }
 .alerte-rien { background: var(--fond); color: var(--encre-douce); border-color: var(--filet); }
-/* statuts d'éléments */
+/* statuts d'éléments : réel, simulé, préenregistré, fourni par un tiers, non fonctionnel */
 .statut-reel { background: var(--reel-pale); color: var(--reel); border-color: var(--reel); }
 .statut-simule { background: var(--simule-pale); color: var(--simule); border-color: var(--simule); }
 .statut-preenregistre { background: var(--preenregistre-pale); color: var(--preenregistre); border-color: var(--preenregistre); }
 .statut-tiers { background: var(--tiers-pale); color: var(--tiers); border-color: var(--tiers); }
 .statut-non-fonctionnel { background: var(--non-fonctionnel-pale); color: var(--non-fonctionnel); border-color: var(--non-fonctionnel); }
 
-/* fiabilité (mode sans origine) */
-.fiabilite { border: 2px solid; border-radius: var(--rayon); padding: 10px 14px; display: grid; gap: 6px; }
-.fiabilite-bonne { border-color: var(--reel); background: var(--reel-pale); }
-.fiabilite-faible { border-color: var(--alerte); background: var(--alerte-pale); }
-.fiabilite-faible .fiabilite-titre::before { content: "⚠ "; }
-.fiabilite-bonne .fiabilite-titre::before { content: "✓ "; }
-.fiabilite .jauge-piste { background: #fff; }
-.fiabilite-faible .jauge-remplissage { background: var(--alerte); }
-.fiabilite-bonne .jauge-remplissage { background: var(--reel); }
+/* ============================================================================================================
+   5. Ruban de potentiel (élément signature)
+   Un ruban gradué de 0 à 125 cycles : zone d'alerte hachurée, fourchette bleu pâle bornée de deux taquets, repère plein
+   de la RUL prédite, repère en contour de la vraie RUL. Tout est positionné en pourcentage (js/graphiques.js).
+   ============================================================================================================ */
+.ruban { position: relative; padding: 0 1.1rem; margin: 4px 0; }
+.ruban-corps { position: relative; }
+.ruban-haut { height: 2.9rem; }
+.ruban-piste { position: relative; height: 1.9rem; background: var(--surface); border: 1px solid var(--encre-douce); border-radius: var(--rayon); }
+.ruban-zone-alerte {
+  position: absolute; left: 0; top: 0; bottom: 0; border-right: 2px solid var(--alerte);
+  background: repeating-linear-gradient(135deg, var(--alerte-pale) 0 5px, var(--surface) 5px 10px);
+}
+.ruban-plage { position: absolute; top: 22%; bottom: 22%; background: var(--accent-pale); border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+.ruban-taquet { position: absolute; top: 10%; bottom: 10%; width: 3px; margin-left: -1.5px; background: var(--accent); border-radius: 1px; }
+.ruban-repere { position: absolute; top: 0; height: calc(2.9rem + 1.9rem); width: 0; display: flex; flex-direction: column; align-items: center; color: var(--accent); }
+.ruban-repere-alerte { color: var(--alerte); }
+.ruban-repere-valeur { font-family: var(--police-chiffres); font-weight: 700; font-size: var(--t-1); line-height: 1.1; white-space: nowrap; }
+.ruban-losange { width: 14px; height: 14px; margin-top: 4px; background: currentColor; transform: rotate(45deg); flex: none; }
+.ruban-aiguille { width: 3px; flex: 1 1 auto; background: currentColor; margin-top: -4px; }
+.ruban-bas { position: relative; height: 3.1rem; }
+.ruban-vrai { position: absolute; top: 0; width: 0; display: flex; flex-direction: column; align-items: center; color: var(--encre); }
+.ruban-vrai-losange { width: 13px; height: 13px; margin-top: 3px; background: var(--surface); border: 2.5px solid currentColor; transform: rotate(45deg); flex: none; }
+.ruban-vrai-valeur { font-family: var(--police-chiffres); font-weight: 700; font-size: var(--t-texte); line-height: 1.1; white-space: nowrap; margin-top: 5px; }
+.ruban-graduations { position: relative; height: 1.5rem; }
+.ruban-graduation { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--police-chiffres); font-size: var(--t-petit); color: var(--encre-douce); padding-top: 7px; }
+.ruban-graduation::before { content: ""; position: absolute; left: 50%; top: 0; height: 5px; width: 1px; background: var(--encre-douce); }
+.ruban-seuil-rang { position: relative; height: 1.4rem; }
+.ruban-repere[data-ancrage="droite"] .ruban-repere-valeur, .ruban-vrai[data-ancrage="droite"] .ruban-vrai-valeur { transform: translateX(calc(-50% + 8px)); }
+.ruban-repere[data-ancrage="gauche"] .ruban-repere-valeur, .ruban-vrai[data-ancrage="gauche"] .ruban-vrai-valeur { transform: translateX(calc(50% - 8px)); }
+.ruban-seuil-etiquette[data-ancrage="droite"] { transform: translateX(-100%); }
+.ruban-seuil-etiquette[data-ancrage="gauche"] { transform: none; }
+.ruban-seuil-etiquette { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--police-chiffres); font-weight: 700; font-size: var(--t-petit); color: var(--alerte); white-space: nowrap; }
 
-.bloc-avertissements { border: 2px solid var(--simule); background: var(--simule-pale); border-radius: var(--rayon); padding: 10px 14px; }
-.avertissements { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
-.avertissement-simple { background: var(--simule-pale); border-left: 6px solid var(--simule); padding: 8px 12px; margin: 6px 0 10px; }
+/* ============================================================================================================
+   6. Onglet Diagnostic
+   ============================================================================================================ */
+.panneau-diagnostic.depot-survol { outline: 3px dashed var(--accent); outline-offset: 4px; }
 
-.garantie { font-weight: 600; padding: 8px 12px; border-left: 6px solid var(--accent); background: var(--accent-pale); }
+/* accueil : une question, deux actions, puis le choix d'un moteur précis */
+.accueil { display: grid; gap: 18px; }
+.accueil-presentation { align-content: start; background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: clamp(18px, 3vw, 40px); display: grid; gap: 14px; justify-items: start; }
+.titre-accueil { font-size: clamp(var(--t-2), 4vw, 2.6rem); max-width: 22ch; text-wrap: balance; }
+.insecable { white-space: nowrap; }
+.texte-accueil { max-width: 68ch; color: var(--encre-douce); }
+.actions-accueil { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 4px; }
+.precision-accueil { color: var(--encre-douce); font-size: var(--t-petit); max-width: 75ch; }
+.choix-precis { background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: clamp(14px, 2vw, 22px); display: grid; gap: 12px; }
+.choix-precis { align-content: start; }
+.choix-precis h3 { font-size: var(--t-1); }
+.choix-precis .segments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ligne-moteur { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
+.ligne-moteur .champ { min-width: 12rem; }
 
-/* ---------- Graphiques ---------- */
-.figure-graphique { margin: 0; display: grid; gap: 8px; min-width: 0; }
-.graphique { max-width: 100%; height: auto; background: var(--surface); border: 1px solid var(--filet-doux); border-radius: var(--rayon); }
-.graphique .quadrillage { stroke: var(--filet-doux); stroke-width: 1; }
-.graphique .axe { stroke: var(--encre-douce); stroke-width: 1.5; }
-.graphique .graduation { fill: var(--encre-douce); font-size: 12px; font-family: var(--police); }
-.graphique .titre-axe { fill: var(--encre); font-size: 13px; font-weight: 600; font-family: var(--police); }
-.graphique .etiquette-seuil { fill: var(--alerte); font-size: 13px; font-weight: 700; font-family: var(--police); }
-.graphique .nom-barre { fill: var(--encre); font-size: 14px; font-weight: 600; font-family: var(--police); }
-.graphique .valeur-barre { fill: var(--encre); font-size: 14px; font-weight: 700; font-family: var(--police); }
-.graphique .barre { fill: #55657a; }
-.graphique .barre-retenue { fill: var(--accent); }
-.legende { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.92rem; }
-.legende-ligne { display: inline-flex; align-items: center; gap: 6px; }
-.legende-barres { font-weight: 600; color: var(--encre-douce); }
+/* barre « moteur » compacte et barre de rejeu */
+.barre-moteur { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: 8px 8px 8px 16px; }
+.barre-moteur-texte { overflow-wrap: anywhere; max-width: none; }
+.barre-moteur-texte strong { font-family: var(--police-chiffres); }
+.barre-rejeu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: 10px 14px; }
+.champ-cycle { flex: 1 1 220px; min-width: 160px; display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.champ-cycle input { flex: 1; min-width: 80px; }
+.barre-rejeu .sortie { white-space: nowrap; margin: 0; }
+.barre-rejeu .note { max-width: none; }
+.barre-rejeu .bouton { flex: none; white-space: nowrap; }
+/* sous 1200 px : commandes, puis curseur sur toute la largeur, puis les deux actions sur la vérité et l'explication */
+.barre-rejeu .champ-cycle { flex: 1 1 100%; }
+.barre-rejeu #btn-reveler { margin-left: 0; }
 
-/* ---------- Tableaux et détails ---------- */
-.details { border: 1px solid var(--filet); border-radius: var(--rayon); padding: 6px 12px; background: var(--surface); }
-.details summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
-.defile { overflow-x: auto; max-height: 360px; overflow-y: auto; margin-top: 6px; }
-.tableau { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
-.tableau caption { text-align: left; font-weight: 600; padding: 4px 0 6px; color: var(--encre-douce); }
-.tableau th, .tableau td { border-bottom: 1px solid var(--filet-doux); padding: 6px 10px; text-align: right; }
-.tableau thead th { position: sticky; top: 0; background: var(--fond); border-bottom: 2px solid var(--filet); }
-.tableau th:first-child, .tableau td:first-child { text-align: left; }
-.section-comparaison { display: grid; gap: 10px; margin-bottom: 28px; min-width: 0; }
-.section-comparaison h3 { margin-top: 8px; }
-.barre-comparaison { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; margin-bottom: 14px; }
+/* fiche verdict : modèle retenu, grand chiffre, ruban, état */
+.grille-diagnostic { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.grille-diagnostic > * { min-width: 0; }
+.verdict-entete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.verdict-rul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; max-width: none; }
+.rul-valeur { font-family: var(--police-chiffres); font-size: var(--t-rul); font-weight: 700; line-height: 1; letter-spacing: -0.01em; color: var(--encre); font-variant-numeric: tabular-nums; }
+.fiche-alerte .rul-valeur { color: var(--alerte); }
+.rul-unite { font-family: var(--police-chiffres); font-size: var(--t-2); color: var(--encre-douce); }
+.verdict-cycle { color: var(--encre-douce); font-size: 0.95rem; }
+.verdict-intervalle { font-size: var(--t-texte); }
+.etat-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 14px; border-radius: var(--rayon); border: 1px solid; font-family: var(--police-chiffres); font-size: var(--t-1); font-weight: 700; max-width: none; }
+.etat-verdict-ok { background: var(--ok-pale); color: var(--ok); border-color: var(--ok); }
+.etat-verdict-alerte { background: var(--alerte); color: var(--sur-fonce); border-color: var(--alerte); }
+.verite { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--filet); }
+.verite-liste { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; margin: 0; }
+.verite-liste dt { color: var(--encre-douce); }
+.verite-liste dd { margin: 0; font-weight: 700; }
 
-/* ---------- Statuts des éléments montrés ---------- */
-.statuts { border: 2px solid var(--filet-doux); border-radius: var(--rayon); padding: 10px 14px; background: var(--fond); margin-top: 18px; }
-.statuts-titre { font-size: 1rem; }
-.statuts-liste { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.statuts-ligne { font-size: 0.93rem; }
-.statuts-noms { font-weight: 650; }
+/* fiabilité du mode sans origine */
+.fiabilite { border: 1px solid; border-left-width: 6px; border-radius: var(--rayon); padding: 10px 14px; display: grid; gap: 6px; }
+.fiabilite-bonne { border-color: var(--ok); background: var(--ok-pale); }
+.fiabilite-faible { border-color: var(--vigilance); background: var(--vigilance-pale); }
+.fiabilite-titre { font-size: var(--t-texte); font-family: var(--police); }
+.jauge-vols { position: relative; height: 12px; max-width: 420px; background: var(--surface); border: 1px solid var(--encre-douce); border-radius: var(--rayon); }
+.jauge-remplissage { height: 100%; background: var(--encre-douce); }
+.fiabilite-bonne .jauge-remplissage { background: var(--ok); }
+.fiabilite-faible .jauge-remplissage { background: var(--vigilance); }
+
+/* tableau « Tous les modèles » : le nom, puis la RUL tout contre lui, puis l'intervalle (qui prend la place restante) */
+.tableau-modeles .groupe-modeles th { text-align: left; background: var(--fond); font-family: var(--police-chiffres); font-size: var(--t-texte); padding: 10px 10px 6px; border-bottom: 1px solid var(--filet); }
+.tableau-modeles tr.ligne-retenue th, .tableau-modeles tr.ligne-retenue td { background: var(--accent-pale); }
+.tableau-modeles tr.ligne-absente th, .tableau-modeles tr.ligne-absente td { color: var(--encre-douce); font-style: italic; }
+.tableau-modeles td.cellule-texte { text-align: left; }
+.tableau-modeles td { font-variant-numeric: tabular-nums; vertical-align: middle; }
+.tableau-modeles th[scope="row"] { text-align: left; vertical-align: middle; white-space: nowrap; }
+.tableau-modeles thead th { vertical-align: bottom; }
+.tableau-modeles th:nth-child(2), .tableau-modeles td:nth-child(2) { width: 1%; white-space: nowrap; }
+.tableau-modeles th.cellule-texte { text-align: left; }
+.cellule-intervalle { min-width: 14rem; }
+.intervalle-bornes { display: block; white-space: nowrap; font-family: var(--police-chiffres); font-weight: 600; }
+.intervalle-source { display: block; color: var(--encre-douce); font-size: var(--t-petit); line-height: 1.3; }
+.nom-modele { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px 8px; }
+.nom-modele .badge { white-space: nowrap; }
+
+/* ligne d'enregistrement en base */
+.ligne-base { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 14px; background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); max-width: none; }
+.ligne-base-ok { border-left: 6px solid var(--ok); }
+.ligne-base-non { border-left: 6px solid var(--vigilance); }
+
+/* réglages avancés */
+.reglages-avances { background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); padding: 4px 16px; }
+.reglages-avances > summary { cursor: pointer; font-weight: 700; min-height: 40px; display: flex; align-items: center; font-family: var(--police-chiffres); font-size: var(--t-1); }
+.reglages-grille { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding: 6px 0 16px; align-items: start; }
+
+/* statut des éléments montrés : toujours visible, discret */
+.statuts { border-top: 1px solid var(--filet); padding-top: 12px; margin-top: 8px; font-size: var(--t-petit); color: var(--encre-douce); max-width: none; }
+.statuts-titre { font-size: 1rem; font-family: var(--police); color: var(--encre); }
+.statuts-liste { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.statuts-ligne { font-size: var(--t-petit); }
+.statuts-ligne .badge { font-size: 0.8rem; }
+.statuts-noms { font-weight: 700; color: var(--encre); }
 .statuts-source { color: var(--encre-douce); }
 
-.pied { text-align: center; color: var(--encre-douce); font-size: 0.9rem; padding: 14px; }
+.garantie { color: var(--encre-douce); font-size: var(--t-petit); }
 
-/* ---------- Adaptation aux petits écrans et au projecteur ---------- */
-@media (max-width: 1100px) {
-  .mise-en-page { grid-template-columns: minmax(0, 1fr); }
+/* ============================================================================================================
+   7. Graphiques (SVG dessinés par js/graphiques.js)
+   ============================================================================================================ */
+.figure-graphique { margin: 0; display: grid; gap: 8px; min-width: 0; }
+.conteneur-svg { min-width: 0; }
+.graphique { max-width: 100%; height: auto; background: var(--surface); }
+.graphique .quadrillage { stroke: var(--filet-doux); stroke-width: 1; }
+.graphique .axe { stroke: var(--encre-douce); stroke-width: 1.5; }
+.graphique .graduation { fill: var(--encre-douce); font-size: 12px; font-family: var(--police-chiffres); }
+.graphique .titre-axe { fill: var(--encre); font-size: 13px; font-weight: 600; font-family: var(--police); }
+.graphique .etiquette-seuil { fill: var(--alerte); font-size: 13px; font-weight: 700; font-family: var(--police-chiffres); }
+.graphique .etiquette-courbe { font-size: 13px; font-weight: 700; font-family: var(--police-chiffres); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.graphique .nom-barre { fill: var(--encre); font-size: 14px; font-weight: 600; font-family: var(--police); }
+.graphique .valeur-barre { fill: var(--encre); font-size: 14px; font-weight: 700; font-family: var(--police-chiffres); }
+.graphique .barre { fill: var(--encre-douce); }
+.graphique .barre-retenue { fill: var(--accent); }
+.graphique .valeur-interieure { fill: var(--surface); }
+/* cascade d'explication : le sens est écrit en mots à côté de chaque barre, la couleur n'est qu'un renfort */
+.graphique .cascade-allonge { fill: var(--accent); }
+.graphique .cascade-raccourcit { fill: var(--vigilance); }
+.graphique .cascade-extremite { fill: var(--encre); }
+.graphique .cascade-filet { stroke: var(--encre-douce); stroke-width: 1; }
+.graphique .cascade-coupure { stroke: var(--surface); stroke-width: 2; }
+.legende { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 8px; font-size: var(--t-petit); }
+.legende-ligne { display: inline-flex; align-items: center; }
+.legende-barres { font-weight: 600; color: var(--encre-douce); }
+.legende-bouton {
+  font: inherit; font-size: var(--t-petit); display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  background: var(--surface); color: var(--encre); border: 1.5px solid var(--encre-douce); border-radius: var(--pastille); padding: 0 10px; min-height: 30px;
 }
-@media (max-width: 560px) {
+.legende-bouton[aria-pressed="false"] { background: var(--fond); color: var(--encre-douce); border-style: dashed; text-decoration: line-through; }
+.legende-bouton[aria-pressed="false"] svg { opacity: 0.35; }
+
+/* ============================================================================================================
+   8. Tableaux et détails
+   ============================================================================================================ */
+.details { border: 1px solid var(--filet); border-radius: var(--rayon); padding: 4px 14px; background: var(--surface); }
+.details summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.defile { overflow-x: auto; max-height: 420px; overflow-y: auto; margin-top: 6px; }
+.defile-libre { max-height: none; overflow-y: visible; }
+.defile:focus-visible { outline-offset: -3px; }
+.defile-indice { position: sticky; left: 0; margin: 0 0 4px; max-width: 100%; font-size: var(--t-petit); color: var(--encre-douce); border-left: 4px solid var(--accent); padding-left: 8px; }
+.tableau { border-collapse: collapse; width: 100%; font-size: 0.95rem; background: var(--surface); }
+.tableau caption { text-align: left; font-weight: 600; padding: 4px 0 8px; color: var(--encre-douce); }
+.tableau th, .tableau td { border-bottom: 1px solid var(--filet-doux); padding: 7px 10px; text-align: right; }
+.tableau th[scope="row"] { font-weight: 600; }
+.tableau thead th { position: sticky; top: 0; background: var(--fond); border-bottom: 1px solid var(--filet); font-weight: 700; }
+.tableau th:first-child, .tableau td:first-child, .tableau th.cellule-texte, .tableau td.cellule-texte { text-align: left; }
+.fiche .defile { margin-top: 0; }
+
+/* ============================================================================================================
+   9. Onglets repris (comparaison, explication, supervision) : mêmes noms de classes, nouveau style
+   ============================================================================================================ */
+.barre-comparaison, .exp-barre {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon);
+}
+.section-comparaison { display: grid; gap: 10px; margin-bottom: 24px; min-width: 0; padding: clamp(14px, 1.8vw, 22px); background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); }
+.section-comparaison h3 { margin-top: 4px; }
+.exp-contexte { font-weight: 650; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.exp-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.exp-principal { display: grid; gap: 10px; min-width: 0; padding: clamp(14px, 1.8vw, 22px); background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); }
+.exp-titre { font-size: var(--t-1); }
+.exp-cote { min-width: 0; }
+.encadre-methode { border: 1px solid var(--filet); border-top: 4px solid var(--accent); border-radius: var(--rayon); background: var(--surface); padding: 12px 16px; display: grid; gap: 8px; font-size: 0.95rem; }
+.encadre-methode h3 { font-size: var(--t-texte); }
+.exp-global { margin-top: 16px; display: grid; gap: 10px; min-width: 0; padding: clamp(14px, 1.8vw, 22px); background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); }
+.exp-global h2 { font-size: var(--t-1); }
+.sup-bloc { display: grid; gap: 8px; min-width: 0; padding: clamp(14px, 1.8vw, 22px); background: var(--surface); border: 1px solid var(--filet); border-radius: var(--rayon); }
+.sup-bloc h2 { font-size: var(--t-1); }
+.sup-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.sup-bloc .tableau th, .sup-bloc .tableau td { text-align: left; vertical-align: top; }
+.sup-bloc .defile { max-height: 340px; }
+.sup-bloc .tableau th[scope="row"], .sup-bloc .tableau td:nth-child(2) { white-space: nowrap; }
+.sup-bloc .tableau td { overflow-wrap: anywhere; }
+
+/* ============================================================================================================
+   10. Grands écrans, petits écrans, mouvement, impression
+   ============================================================================================================ */
+@media (min-width: 960px) {
+  .grille-diagnostic { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .reglages-grille { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1200px) {
+  .barre-rejeu { flex-wrap: nowrap; gap: 8px 10px; }
+  .barre-rejeu .bouton { padding-left: 14px; padding-right: 14px; }
+  .barre-rejeu .champ-cycle { flex: 1 1 100px; min-width: 100px; }
+  /* la sortie « Cycle 106 reçu (106 sur 106) » nomme déjà le curseur : le mot « Cycle reçu » reste pour les lecteurs d'écran */
+  .barre-rejeu .champ-cycle-nom { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .barre-rejeu #btn-reveler { margin-left: 6px; }
+}
+@media (min-width: 721px) {
+  .exp-barre .champ-ligne { white-space: nowrap; }
+}
+@media (min-width: 1100px) {
+  .accueil { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: stretch; }
+  .exp-grille { grid-template-columns: minmax(0, 1fr) 330px; }
+  .sup-grille { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* sous 720 px : le bandeau d'onglets défile horizontalement, toute la page tient sans défilement horizontal à 375 px */
+@media (max-width: 720px) {
+  .entete-haut { padding: 10px 0; }
+  .etat-service, .service-details { position: static; }
+  .service-panneau { left: clamp(14px, 3vw, 32px); right: clamp(14px, 3vw, 32px); width: auto; }
+  .barre-moteur { padding: 8px 10px; }
+  .segments { grid-template-columns: minmax(0, 1fr); }
+  .tableau-modeles { font-size: 0.9rem; }
+}
+@media (max-width: 480px) {
   body { font-size: 1rem; }
-  h1 { font-size: 1.6rem; }
-  .onglet { padding: 10px 12px; font-size: 0.95rem; }
-  .champ-cycle { grid-template-columns: 1fr; }
-  .carte-retenue { border-left-width: 6px; padding: 12px; }
-  .commandes-boutons .bouton { flex: 1 1 auto; }
-  /* écran étroit : rien ne doit dépasser à droite (sinon toute la page défile en largeur) */
-  .service { white-space: normal; flex-wrap: wrap; }
+  .actions-accueil { display: grid; }
+  .actions-accueil .bouton { width: 100%; }
+  .ligne-moteur .champ { width: 100%; }
   .champ-ligne { display: grid; width: 100%; }
   .champ-ligne select { width: 100%; }
-  .tableau { display: block; overflow-x: auto; }
-  /* quatre onglets : deux par ligne plutôt que de sortir de l'écran */
-  .onglets { display: grid; grid-template-columns: 1fr 1fr; }
-  /* la colonne ne s'élargit plus à la taille d'un tableau : c'est le tableau qui défile */
-  .sup-bloc { grid-template-columns: minmax(0, 1fr); }
+  .verite-liste { grid-template-columns: minmax(0, 1fr); }
+  .ruban { padding: 0 0.9rem; }
 }
 
-/* moins d'animation : cette feuille n'en utilise pas, on coupe aussi les défilements animés du navigateur */
+/* tableaux « modèles » et « moteurs » sur téléphone : une fiche par ligne, le nom de la colonne à gauche, la valeur à droite */
+@media (max-width: 720px) {
+  .tableau-empile thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tableau-empile, .tableau-empile tbody, .tableau-empile caption { display: block; }
+  .tableau-empile tr { display: grid; gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--filet); }
+  .tableau-empile tr.groupe-modeles { padding: 0; }
+  .tableau-empile th, .tableau-empile td { border: 0; padding: 0; }
+  .tableau-empile th[scope="row"] { white-space: normal; padding-bottom: 4px; }
+  .tableau-empile td, .tableau-empile td:nth-child(2), .tableau-empile th:nth-child(2) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: auto; text-align: right; white-space: normal; }
+  .tableau-empile td::before { content: attr(data-label); flex: none; color: var(--encre-douce); font-weight: 400; text-align: left; }
+  .tableau-empile td.cellule-texte, .tableau-empile td:nth-child(3) { text-align: right; }
+  .tableau-empile .cellule-intervalle { min-width: 0; flex-wrap: wrap; }
+  .tableau-empile .intervalle-bornes { margin-left: auto; }
+  .tableau-empile .intervalle-source { flex: 1 1 100%; text-align: right; }
+  .tableau-empile .groupe-modeles th { padding: 10px 12px 6px; }
+}
+
+/* UN seul moment animé : le rejeu (le repère du ruban avance cycle par cycle en 250 ms). Aucune autre transition. */
+@media (prefers-reduced-motion: no-preference) {
+  .ruban-repere, .ruban-vrai, .ruban-plage, .ruban-taquet { transition: left 250ms linear, width 250ms linear; }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   * { transition: none !important; animation: none !important; }
 }
 
-/* ---------- Ajouts : rangée « héros », boutons grisés, légende à bascule ---------- */
-[hidden] { display: none !important; }
-
-.heros { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
-.bloc-tableau { margin-top: 12px; }
-.bloc-tableau h3 { margin-bottom: 4px; }
-.carte-nom { font-size: 1.05rem; }
-.carte-retenue .bandeau { padding: 5px 10px; font-size: 0.9rem; }
-.conteneur-svg { min-width: 0; }
-
-/* contrôle grisé mais qui garde le focus clavier (aria-disabled au lieu de disabled) */
-.bouton[aria-disabled="true"] { color: #5d6a7c; border-color: var(--filet); cursor: not-allowed; background: var(--fond); }
-.bouton-principal[aria-disabled="true"] { background: #7a9ca1; color: #fff; border-color: #7a9ca1; }
-input[type="range"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-
-/* légende : boutons bascule */
-.legende-bouton {
-  font: inherit; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-  background: var(--surface); color: var(--encre); border: 2px solid var(--encre-douce); border-radius: 999px; padding: 2px 10px; min-height: 32px;
+@media print {
+  body { background: var(--sur-fonce); }
+  .entete { background: var(--sur-fonce); color: var(--encre); border-bottom: 2px solid var(--encre); }
+  .marque { color: var(--encre); }
+  .onglets, .barre-rejeu, .etat-service, .lien-evitement, .bouton, .reglages-avances { display: none !important; }
+  .panneau[hidden] { display: none !important; }
+  .fiche, .accueil-presentation, .choix-precis, .barre-moteur, .ligne-base { break-inside: avoid; border-color: var(--encre-douce); }
+  .grille-diagnostic { grid-template-columns: minmax(0, 1fr); }
+  .defile { max-height: none; overflow: visible; }
 }
-.legende-bouton[aria-pressed="false"] { background: var(--fond); color: #4d5a6c; border-style: dashed; text-decoration: line-through; }
-.legende-bouton[aria-pressed="false"] svg { opacity: 0.35; }
-.graphique .etiquette-courbe { font-size: 13px; font-weight: 700; font-family: var(--police); }
-
-@media (min-width: 900px) {
-  .heros { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); }
-}
-@media (max-width: 1100px) {
-  .mise-en-page { grid-template-columns: minmax(0, 1fr); }
-  .reglages { position: static; max-height: none; overflow: visible; }
-}
-@media (max-width: 900px) {
-  .slogan { display: none; }
-}
-
-/* transitions douces seulement si la personne ne demande pas moins d'animation */
-@media (prefers-reduced-motion: no-preference) {
-  .jauge-remplissage { transition: width 0.25s ease-out; }
-  .jauge-repere { transition: left 0.25s ease-out; }
-}
-
-/* légende compacte : le bas du graphique reste visible à 1280 x 720 */
-.legende { gap: 4px 8px; }
-.legende-bouton { font-size: 0.82rem; padding: 0 8px; min-height: 26px; gap: 5px; }
-.figure-graphique { gap: 6px; }
-
-/* ---------- Onglet « Expliquer une prédiction » ---------- */
-.exp-barre { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 12px; border: 2px solid var(--filet); border-radius: var(--rayon); background: var(--fond); margin-bottom: 10px; }
-.exp-contexte { font-weight: 650; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.exp-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
-.exp-principal { display: grid; gap: 8px; min-width: 0; }
-.exp-titre { font-size: 1.2rem; }
-.exp-cote { min-width: 0; }
-.encadre-methode { border: 2px solid var(--accent); border-radius: var(--rayon); background: var(--accent-pale); padding: 10px 14px; display: grid; gap: 8px; font-size: 0.95rem; }
-.encadre-methode h3 { font-size: 1rem; }
-.exp-global { margin-top: 22px; display: grid; gap: 8px; min-width: 0; }
-.exp-global h2 { font-size: 1.15rem; }
-
-/* barres de la cascade : sens écrit en mots à côté de chaque barre, la couleur n'est qu'un renfort */
-.graphique .cascade-allonge { fill: #0a5c66; }
-.graphique .cascade-raccourcit { fill: #8a4b00; }
-.graphique .cascade-extremite { fill: #0e1b2c; }
-.graphique .cascade-filet { stroke: #55657a; stroke-width: 1; }
-
-@media (min-width: 1100px) {
-  .exp-grille { grid-template-columns: minmax(0, 1fr) 330px; }
-}
-.graphique .valeur-interieure { fill: #ffffff; }
-.graphique .cascade-coupure { stroke: #ffffff; stroke-width: 2; }
-
-/* ---------- Onglet « Supervision » ---------- */
-.champ-texte { font: inherit; min-height: 44px; padding: 6px 10px; border: 2px solid var(--encre-douce); border-radius: var(--rayon); background: var(--surface); color: var(--encre); width: min(22rem, 100%); }
-.sup-bloc { display: grid; gap: 8px; min-width: 0; margin-top: 12px; }
-.sup-bloc h2 { font-size: 1.15rem; }
-.sup-grille { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.sup-bloc .tableau th, .sup-bloc .tableau td { text-align: left; vertical-align: top; }
-.sup-bloc .defile { max-height: 240px; }
-.sup-bloc .tableau td { overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 // Script de test Node des fonctions pures de api/interface/js/pur.js (lancé par tests/test_interface_js.py).
 // Aucun paquet npm : seulement le module « node:assert » fourni avec Node.
 import assert from "node:assert/strict";
-import { construireDemande, decouperFichier, trierParCycle, empreinteTexte, adresseComplete, validerAdresseApi, choisirCleEnvoyee, calculerCascade, echelleLineaire, sensEcrit, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER } from "./pur.mjs";
+import { construireDemande, decouperFichier, trierParCycle, empreinteTexte, adresseComplete, validerAdresseApi, choisirCleEnvoyee, calculerCascade, echelleLineaire, sensEcrit, classerAlerte, enAlerte, ALERTE_CORRECTE, ALERTE_MANQUEE, FAUSSE_ALERTE, RIEN_A_SIGNALER, construireSuivi, nettoyerTexte, raisonNonEnregistre, analyserAvertissements, familleDuModele, familleDuNom, phraseModelesEnAlerte, ancrageEtiquette, pourcentageRuban, LONGUEUR_REFERENCE_MAX, phrasePlafond, retenuActeSur, RUL_PLAFOND, SOUS_JEUX_RETENU_ACTE } from "./pur.mjs";
 
 // ---- construireDemande : jamais de ligne future dans le préfixe ----
 const lignesTest = [[1, 1, 0.1], [1, 2, 0.2], [1, 3, 0.3], [1, 4, 0.4], [1, 5, 0.5]];
@@ -157,5 +157,125 @@ assert.equal(avec("/supervision/journal", { cleSupervision: "" }), "");
 for (const chemin of ["/supervision/journal", "/predire", "/sante"]) {
   assert.equal(avec(chemin, { adresseValide: false }), "", chemin);
 }
+
+// ---- construireSuivi : la référence change dès que les valeurs envoyées à un même cycle peuvent changer ----
+const testNasa = { source: "test", sousJeu: "FD001", numero: 49, empreinteFichier: "", origineConnue: true, debut: 1 };
+assert.deepEqual(construireSuivi(testNasa), { origine: "test_nasa", reference: "FD001-49" });
+// un autre moteur, un autre sous-jeu, le mode sans origine et un début décalé donnent chacun une autre référence
+const referencesTest = [
+  construireSuivi(testNasa).reference,
+  construireSuivi(Object.assign({}, testNasa, { numero: 50 })).reference,
+  construireSuivi(Object.assign({}, testNasa, { sousJeu: "FD002" })).reference,
+  construireSuivi(Object.assign({}, testNasa, { origineConnue: false, debut: 1 })).reference,
+  construireSuivi(Object.assign({}, testNasa, { origineConnue: false, debut: 37 })).reference,
+  construireSuivi(Object.assign({}, testNasa, { origineConnue: false, debut: 38 })).reference,
+];
+assert.equal(new Set(referencesTest).size, referencesTest.length, "deux suivis différents ont la même référence");
+// le début n'a aucun effet quand le premier vol est connu (mêmes valeurs aux mêmes cycles)
+assert.equal(construireSuivi(Object.assign({}, testNasa, { debut: 99 })).reference, "FD001-49");
+// un début illisible vaut 1
+assert.equal(construireSuivi(Object.assign({}, testNasa, { origineConnue: false, debut: "x" })).reference, "FD001-49-so1");
+// fichier : origine « fichier », l'empreinte du contenu distingue deux fichiers de même nom
+const fichierA = construireSuivi({ source: "fichier", sousJeu: "FD003", numero: 0, empreinteFichier: "a1b2c3", nomFichier: "moteur.txt", origineConnue: true, debut: 1 });
+const fichierB = construireSuivi({ source: "fichier", sousJeu: "FD003", numero: 0, empreinteFichier: "d4e5f6", nomFichier: "moteur.txt", origineConnue: true, debut: 1 });
+assert.equal(fichierA.origine, "fichier");
+assert.notEqual(fichierA.reference, fichierB.reference);
+// le NOM du fichier n'entre jamais dans la référence (GET /historique la montre à tout visiteur) : l'empreinte suffit
+const nomConfidentiel = "ACME_moteur_SN4471_client_confidentiel.csv";
+const fichierNomme = construireSuivi({ source: "fichier", sousJeu: "FD001", numero: 0, empreinteFichier: "1a2b3c4d", nomFichier: nomConfidentiel, origineConnue: true, debut: 1 });
+assert.equal(fichierNomme.reference, "FD001-f1a2b3c4d");
+assert.equal(fichierNomme.reference.indexOf("ACME"), -1);
+// longueur : jamais plus de 80 points de code, même avec une empreinte démesurée ; jamais de caractère refusé par l'API
+const fichierLong = construireSuivi({ source: "fichier", sousJeu: "FD004", numero: 0, empreinteFichier: "f".repeat(200), nomFichier: "x", origineConnue: false, debut: 12 });
+assert.ok(Array.from(fichierLong.reference).length >= 1 && Array.from(fichierLong.reference).length <= LONGUEUR_REFERENCE_MAX);
+// l'API (verifier_suivi) refuse toute catégorie Unicode C* (contrôle, format, moitié d'emoji, privé, non attribué) et U+2028/U+2029
+const refuse = /[\p{C}\u2028\u2029]/u;
+assert.equal(refuse.test(fichierLong.reference), false);
+assert.equal(refuse.test(fichierNomme.reference), false);
+// nettoyerTexte retire tout ce que l'API refuse : U+00AD (trait d'union conditionnel), U+200B à U+200F, U+200D (ZWJ des emoji), U+FEFF, U+E000 (usage privé), U+0378 (non attribué)
+assert.equal(nettoyerTexte("a\u0000b\u2029c"), "abc");
+assert.equal(nettoyerTexte("mesures\u00ADmoteur"), "mesuresmoteur");
+assert.equal(nettoyerTexte("\u200Emesures\u200B.csv\uFEFF"), "mesures.csv");
+assert.equal(nettoyerTexte("a\u200Db\uE000c\u0378d"), "abcd");
+assert.equal(refuse.test(nettoyerTexte("moteur-\u{1F468}\u200D\u{1F527}.csv\u00AD\u200F\uFEFF")), false);
+// un emoji (2 unités UTF-16) à la 80e position n'est jamais coupé en deux : la référence reste du texte bien formé
+const longueNom = "x".repeat(72) + "\u{1F600}"; // « FD001-f » (7) + 72 + 1 emoji = exactement 80 points de code
+const coupe = construireSuivi({ source: "fichier", sousJeu: "FD001", numero: 0, empreinteFichier: longueNom, origineConnue: true, debut: 1 });
+assert.equal(refuse.test(coupe.reference), false);
+assert.equal(coupe.reference.endsWith("\u{1F600}"), true, "l'emoji entier tient dans les 80 points de code");
+const tropLong = construireSuivi({ source: "fichier", sousJeu: "FD001", numero: 0, empreinteFichier: "x".repeat(72) + "\u{1F600}\u{1F600}", origineConnue: true, debut: 1 });
+assert.equal(Array.from(tropLong.reference).length, LONGUEUR_REFERENCE_MAX);
+assert.equal(refuse.test(tropLong.reference), false, "aucune moitié d'emoji ne reste en bout de référence");
+
+// ---- phrasePlafond : la part du plafond dans l'écart est CALCULÉE, jamais supposée ----
+const fmt = (valeur, decimales) => valeur.toFixed(decimales).replace(".", ",");
+assert.equal(RUL_PLAFOND, 125);
+assert.equal(phrasePlafond(100, 125, 125, fmt), "", "vraie RUL pas au-delà du plafond : le plafond n'explique rien, pas de phrase");
+// vraie 194, prédite 120 : écart 74, le plafond explique au plus 69 (> la moitié) : « pour l'essentiel »
+assert.match(phrasePlafond(120, 194, 125, fmt), /Pour l'essentiel, le plafond explique au plus 69,0 cycles de cet écart de 74,0 cycles/);
+// vraie 128, prédite 103,6 : écart 24,4, le plafond explique au plus 3 cycles (12 %) : jamais « l'essentiel »
+const faible = phrasePlafond(103.6, 128, 125, fmt);
+assert.match(faible, /le plafond explique au plus 3,0 cycles de cet écart de 24,4 cycles/);
+assert.match(faible, /le reste est une erreur du modèle/);
+assert.equal(faible.indexOf("essentiel"), -1);
+// prédite au-dessus de la vraie RUL : le plafond ne peut pas l'expliquer
+assert.match(phrasePlafond(140, 130, 125, fmt), /le plafond n'explique pas l'écart/);
+
+// ---- modèle retenu : acté sur FD001 et FD002 seulement (décision de l'équipe attendue sur FD003 et FD004) ----
+assert.deepEqual(SOUS_JEUX_RETENU_ACTE, ["FD001", "FD002"]);
+assert.equal(retenuActeSur("FD001"), true);
+assert.equal(retenuActeSur("FD002"), true);
+assert.equal(retenuActeSur("FD003"), false);
+assert.equal(retenuActeSur("FD004"), false);
+
+// ---- raisonNonEnregistre : dit la vérité sur ce que la base a gardé ----
+assert.match(raisonNonEnregistre({ enregistrement: null }), /base/);
+const bilanVide = { predictions_deja_presentes_differentes: [], alertes_contradictoires: [] };
+assert.match(raisonNonEnregistre({ enregistrement: Object.assign({}, bilanVide, { predictions_deja_presentes_differentes: [{}] }) }), /1 prédiction de ce moteur est déjà en base/);
+assert.match(raisonNonEnregistre({ enregistrement: Object.assign({}, bilanVide, { predictions_deja_presentes_differentes: [{}, {}], alertes_contradictoires: [{}] }) }), /2 prédictions de ce moteur sont déjà en base.*1 alerte ne correspond/);
+assert.match(raisonNonEnregistre({ enregistrement: bilanVide }), /pas confirmé/);
+
+// ---- analyserAvertissements : un modèle absent devient une ligne du tableau, le reste reste affiché ----
+const analyse = analyserAvertissements([
+  "Modèle indisponible, absent de cette réponse : CNN 1D (le fichier du modèle est illisible (EOFError)).",
+  "Le fichier contient un cycle en trop.",
+]);
+assert.equal(analyse.indisponibles.length, 1);
+assert.equal(analyse.indisponibles[0].nom, "CNN 1D");
+assert.equal(analyse.indisponibles[0].raison, "le fichier du modèle est illisible (EOFError)");
+assert.deepEqual(analyse.autres, ["Le fichier contient un cycle en trop."]);
+assert.equal(analyserAvertissements([]).indisponibles.length, 0);
+
+// ---- familles de modèles : deep learning (réseaux) ou machine learning (arbres, référence naïve) ----
+assert.equal(familleDuModele("lstm"), "deep");
+assert.equal(familleDuModele("cnn1d"), "deep");
+assert.equal(familleDuModele("xgboost_phase3"), "machine");
+assert.equal(familleDuModele("reference_naive"), "reference");
+assert.equal(familleDuModele("xgboost_sans_origine"), "machine");
+assert.equal(familleDuNom("Ensemble de 5 LSTM"), "deep");
+assert.equal(familleDuNom("CNN 1D"), "deep");
+assert.equal(familleDuNom("Random Forest"), "machine");
+assert.equal(familleDuNom("Reference naive (moyenne)"), "reference");
+assert.equal(familleDuNom("Référence naïve"), "reference");
+
+// ---- phrase « modèles en alerte » : accord correct ----
+assert.equal(phraseModelesEnAlerte(0, 6), "Aucun modèle sur 6 n'est en alerte.");
+assert.equal(phraseModelesEnAlerte(1, 6), "1 modèle sur 6 est en alerte.");
+assert.equal(phraseModelesEnAlerte(3, 6), "3 modèles sur 6 sont en alerte.");
+
+// ---- ancrage d'une étiquette du ruban : jamais hors du ruban ----
+assert.equal(ancrageEtiquette(3, 15), "gauche");
+assert.equal(ancrageEtiquette(50, 15), "centre");
+assert.equal(ancrageEtiquette(100, 15), "droite");
+assert.equal(ancrageEtiquette(85, 15), "droite");
+
+// ---- ruban de potentiel : position en pourcentage, bornée entre 0 et 100 ----
+assert.equal(pourcentageRuban(0, 125), 0);
+assert.equal(pourcentageRuban(62.5, 125), 50);
+assert.equal(pourcentageRuban(125, 125), 100);
+assert.equal(pourcentageRuban(140, 125), 100);
+assert.equal(pourcentageRuban(-5, 125), 0);
+assert.equal(pourcentageRuban(NaN, 125), 0);
+assert.equal(pourcentageRuban(30, 125), 24);
 
 console.log("ok");

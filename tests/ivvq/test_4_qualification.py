@@ -324,8 +324,8 @@ def artefacts_versionnes():
     Les fichiers de modeles suivis par git (commande `git ls-files models`), tries.
 
     Seuls les fichiers versionnes comptent : ce sont eux qu'une personne recupere en clonant le depot. Les
-    modeles a arbres « origine connue » (models/FD00X__*.joblib) ne sont pas versionnes, ils sont refabriques par
-    scripts/preparer_demo.py.
+    modeles a arbres « origine connue » (models/FD00X__*.joblib) sont versionnes pour XGBoost, LightGBM et la
+    reference naive (12 fichiers, 1,4 Mo) ; le Random Forest (241 Mo) ne l'est pas, scripts/preparer_demo.py le fabrique.
 
     Returns
     -------
@@ -380,8 +380,8 @@ def test_qua_a02_artefact_versionne_se_relit(chemin_relatif):
 
     Lecon d'Ariane 5 : les modeles ont ete entraines et sauvegardes sur Mac ; on ne suppose pas qu'ils se relisent
     ailleurs, on le verifie fichier par fichier, avec exactement le code qu'utilisent l'application et l'API
-    (`src.inference.lire_poids_reseau` pour les reseaux, `src.sans_origine.lire_artefact` pour les modeles
-    « sans origine »).
+    (`src.inference.lire_poids_reseau` pour les reseaux, `src.inference.charger_artefact_arbres` pour les arbres et la
+    reference naive « origine connue », `src.sans_origine.lire_artefact` pour les modeles « sans origine »).
 
     Exigences : DO-04 (modeles entraines versionnes), EX-16 (resultats reproductibles), EX-20 (l'API lit ces fichiers).
     Critere : la lecture ne leve aucune erreur et rend un objet capable de predire (reseau torch, ou estimateur
@@ -397,6 +397,10 @@ def test_qua_a02_artefact_versionne_se_relit(chemin_relatif):
         reseau, contenu = inf.lire_poids_reseau(chemin)
         assert hasattr(reseau, "forward"), f"{chemin_relatif} : l'objet relu n'est pas un reseau torch"
         assert isinstance(contenu, dict)
+    elif "/sans_origine/" not in chemin_relatif.replace(os.sep, "/"):
+        # arbres ou reference naive « origine connue » (models/FD00X__*.joblib) : lecture par la fonction du produit
+        artefact = inf.charger_artefact_arbres(chemin)
+        assert hasattr(artefact["modele"], "predict"), f"{chemin_relatif} : l'estimateur relu ne sait pas predire"
     else:
         # modele « sans origine » (XGBoost ou LightGBM) : lecture par la fonction du produit
         artefact = so.lire_artefact(chemin)
