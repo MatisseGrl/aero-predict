@@ -2,6 +2,7 @@
 
 - **Rédigé le** : 2026-11-06, par Matisse (avec Claude Code), à partir de la discussion du même jour.
 - **Statut** : plan validé dans la discussion, **aucune étape exécutée**. Ce fichier sert de feuille de route pendant toute la réorganisation : on coche les cases au fur et à mesure, on note les écarts dans le journal (section 13). On ne réécrit pas une décision déjà actée : si on change d'avis, on ajoute une ligne au journal qui le dit.
+- **Note (2026-12)** : les anciens notebooks cités ci-dessous (01, 01b, 02, 03, 03b, 04a à 04h, 05) sont supprimés depuis la réorganisation (notebook supprimé, consultable au tag git `v1-avant-reorganisation`, ADR-0008). Le contenu de ce plan est conservé tel qu'il a été écrit.
 - **C'est une réorganisation, pas une refonte complète** (voir section 3, principe 0). Le mot « refonte » reste dans le nom du fichier et de la branche (`refonte/notebooks`), choisis avant cette précision.
 - 3 des 13 notebooks sont de Benjamin (01b, 03b, 05) ; il en garde ses propres copies. Rien n'est poussé sur GitHub sans demande explicite de Matisse.
 

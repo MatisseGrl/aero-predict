@@ -1,0 +1,43 @@
+/* style-historique.css : styles de l'onglet « Historique » (js/historique.js).
+   Même règle que style.css : couleurs lues dans les jetons de :root (var(--...)), aucune couleur écrite en dur,
+   aucune ressource externe, aucune ombre, aucun effet de survol décoratif. */
+
+/* Le corps du panneau (liste ou détail) : une colonne de fiches. */
+.hist-corps { display: grid; gap: 16px; min-width: 0; }
+.hist-corps > * { min-width: 0; }
+.hist-notice:empty { display: none; }
+
+/* Les trois compteurs : trois fiches côte à côte dès que la largeur le permet, une colonne sinon. */
+.hist-compteurs { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.hist-compteurs[hidden] { display: none; }
+.hist-compteur { gap: 2px; }
+.hist-compteur-valeur { font-family: var(--police-chiffres); font-size: var(--t-3); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--encre); }
+.hist-compteur-nom { color: var(--encre-douce); }
+
+/* Tableau des moteurs : toute la ligne se clique à la souris, le bouton de la première cellule sert au clavier. */
+.hist-defile { max-height: 520px; }
+.tableau-moteurs th.cellule-texte, .tableau-moteurs td.cellule-texte { text-align: left; }
+.tableau-moteurs tbody td, .tableau-moteurs tbody th { font-variant-numeric: tabular-nums; }
+.tableau-moteurs th[scope="row"] { text-align: left; white-space: nowrap; }
+.hist-ligne-moteur { cursor: pointer; }
+.hist-ligne-moteur:hover td, .hist-ligne-moteur:hover th { background: var(--accent-pale); }
+.hist-bouton-moteur { font-family: var(--police-chiffres); font-weight: 700; padding-left: 0; }
+.hist-reference { overflow-wrap: anywhere; min-width: 12ch; }
+
+/* En-tête d'un moteur : la référence en police des chiffres, puis une liste de définitions en grille. */
+.hist-reference-longue { font-family: var(--police-chiffres); font-size: var(--t-texte); color: var(--encre-douce); overflow-wrap: anywhere; }
+.hist-definitions { display: grid; gap: 10px 20px; grid-template-columns: minmax(0, 1fr); margin: 0; }
+.hist-definition { display: grid; gap: 0; min-width: 0; }
+.hist-definition dt { color: var(--encre-douce); font-size: var(--t-petit); }
+.hist-definition dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Le titre du moteur reçoit le focus à l'ouverture du détail : on le laisse visible mais sans cadre superflu. */
+#hist-titre-moteur:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+@media (min-width: 560px) {
+  .hist-compteurs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hist-definitions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 960px) {
+  .hist-definitions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

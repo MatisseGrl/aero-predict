@@ -54,6 +54,7 @@ import argparse
 import copy
 import datetime
 import os
+import platform
 import sys
 import time
 
@@ -66,6 +67,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import stats  # noqa: E402
 
+from src.alertes import SEUIL_ALERTE_DEFAUT  # noqa: E402
 from src.config_modele import (  # noqa: E402
     CONFIG_LIGHTGBM_BASE,
     CONFIG_LIGHTGBM_FINAL,
@@ -92,7 +94,7 @@ from src.evaluation import (  # noqa: E402
     nb_surestimes,
     score_nasa,
 )
-from src.sous_jeux import SOUS_JEUX, preparer_sous_jeu  # noqa: E402
+from src.sous_jeux import SOUS_JEUX, ajouter_test_au_contexte, preparer_sous_jeu_train  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------
 # Constantes
@@ -118,7 +120,7 @@ CONFIGS_FINALES = {
 }
 MODELES_ABLATION = ["xgboost_phase3"]  # --ablations : le modele de la regle de decision (notebook 01b, section D)
 
-# les deux jeux de features compares : cle -> valeur de l'option `ecart_initial` de preparer_sous_jeu
+# les deux jeux de features compares : cle -> valeur de l'option `ecart_initial` de preparer_sous_jeu_train
 JEU_BASE = "base"                   # features de la Phase 3 (None : option desactivee)
 JEU_CANDIDAT = "ecart_initial_20"   # jeu du notebook 04e : ecart a la moyenne des 20 premiers cycles
 JEUX_FEATURES = {
@@ -160,7 +162,8 @@ PLAFOND_RUL = 125          # plafond de la RUL (Phase 2)
 N_PLIS = 5                 # nombre de plis de la validation croisee par moteur
 GRAINE_PLIS = 42           # graine du melange des moteurs entre plis
 SEUIL_SURESTIMATION = 20   # cycles : surestimation comptee comme dangereuse (choix Phase 3)
-SEUIL_ALERTE = 30          # cycles : seuil d'envoi en maintenance (HYPOTHESE DE TRAVAIL, notebook 05)
+# cycles : seuil d'envoi en maintenance (HYPOTHESE DE TRAVAIL, notebook 05), defini une seule fois dans src/alertes.py
+SEUIL_ALERTE = SEUIL_ALERTE_DEFAUT
 N_JOBS_DEFAUT = 4          # coeurs utilises par XGBoost Phase 3 (ne change pas les resultats, seulement la vitesse)
 
 # chiffres de test FD001 deja publies : controle de reproduction, cle (modele, jeu de features)
@@ -169,13 +172,248 @@ ATTENDU_FD001 = {
     ("xgboost_phase3", JEU_BASE): {"rmse": 19.70, "score_nasa": 852.9, "nb_surestimes": 9},
     ("xgboost_phase3", JEU_CANDIDAT): {"rmse": 13.10, "score_nasa": 237.0, "nb_surestimes": 2},
 }
-# meme controle pour les modeles finaux (31 features + reglages finaux) : chiffres du notebook 04g (Matisse),
-# sauf XGBoost, recalcule sur 1 coeur (le 04g, sur tous les coeurs d'une machine a 16 coeurs, donne 12,70 / 220,0)
+# CONTROLE DE REPRODUCTION DE XGBOOST FINAL : UNE REFERENCE PAR PLATEFORME (docs/decisions/0011-reference-xgboost-par-plateforme.md,
+# statut « Proposee » ; elle remplace la tolerance de 0,10 / 12,0 de l'ADR-0009).
+# Le controle sert a detecter une REGRESSION DU CODE, pas a mesurer la variance du modele d'une machine a l'autre.
+# Avec les reglages finaux 04f (subsample 0,58 et colsample_bytree 0,87, entre autres), XGBoost ne donne pas les memes
+# chiffres d'une plateforme a l'autre, meme sur 1 coeur. Trois
+# mesures du meme code, memes reglages (04f), memes 31 variables, sur 1 coeur :
+#   machine de Matisse (plateforme non relevee)   : RMSE test 12,73 / score NASA 223,5 / 2 surestimes (reference d'origine)
+#   Mac Apple M5 Pro (Darwin arm64, xgboost 3.4.1) : 12,7798 / 232,524 / 2   (sorties/predictions/FD001__xgboost_phase3.json)
+#   runner GitHub (Linux x86_64, Python 3.13)      : 12,4432 / 210,149 / 2   (runs 48139892410 et 48150383247)
+# L'hypothese de l'ADR-0009 (« l'ecart entre machines tient dans 0,10 ») est donc infirmee. La CAUSE n'est pas etablie.
+# HYPOTHESE, non verifiee : le tirage du sous-echantillonnage (subsample) depend de la plateforme. Le fait qui la
+# soutient : XGBoost SANS ces reglages (reglages de base, sans subsample) redonne exactement 19,70 / 852,9 / 9 et
+# 13,10 / 237,0 / 2 sur les trois machines ; Random Forest et LightGBM finaux aussi. Cycle par cycle (13 096 predictions
+# de test de FD001), Linux et Mac donnent les memes predictions pour LightGBM et la reference naive, a 4e-14 pres pour
+# Random Forest, et des predictions differentes pour XGBoost final sur toutes les lignes (jusqu'a 10,6 cycles d'ecart).
+# Sur une plateforme REFERENCEE (table ci-dessous), le controle est serre : un ecart d'arrondi seulement. Sur une plateforme
+# NON REFERENCEE, aucun controle de regression n'est possible : le script affiche les chiffres et continue.
+TOLERANCE_ARRONDI_RMSE = 0.005
+TOLERANCE_ARRONDI_NASA = 0.1
+# Justification : les valeurs de Darwin/arm64 sont relevees en pleine precision (l'ecart attendu d'un rejeu est de l'ordre
+# de 1e-12), comme celles de Linux/x86_64 (fichier de metadonnees de l'artefact predictions-fd001-linux-x86_64 du run
+# 48150383247). Les tolerances couvrent un arrondi d'affichage (RMSE a 2 decimales, score NASA a 1), et restent bien
+# en dessous du plus petit ecart d'une vraie regression observee (XGBoost a reglages de base : 13,10 contre 12,78 en RMSE,
+# 237,0 contre 232,5 en score NASA, soit 0,32 et 4,5 d'ecart avec la reference de plateforme la plus proche).
+# Le nombre de surestimes est controle par egalite stricte.
+
+# chiffres de test FD001 : XGBoost final, par plateforme (platform.system(), platform.machine()).
+# "rmse_plafonnee" (RMSE contre la RUL plafonnee a 125) et "rmse_cv" (validation croisee) servent aux tests de
+# tests/test_evaluation_sous_jeu.py ; le script controle "rmse", "score_nasa" et "nb_surestimes".
+REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME = {
+    # Mac Apple M5 Pro : sorties/predictions/FD001__xgboost_phase3.json (date 2026-11-07), valeurs non arrondies, retrouvees
+    # a l'identique par un rejeu complet sur ce Mac le 2026-12-08 (copie propre du commit a3bb43b, 1 coeur)
+    ("Darwin", "arm64"): {
+        "rmse": 12.779848667747835, "score_nasa": 232.52407398543252, "nb_surestimes": 2,
+        "rmse_plafonnee": 11.457150645860958, "rmse_cv": 9.124066506365905,
+        "origine": "Mac Apple M5 Pro (Darwin arm64), xgboost 3.4.1, 1 coeur, rejeu du 2026-12-08 (commit a3bb43b)",
+    },
+    # runner GitHub : FD001__xgboost_phase3.json de l'artefact du run 48150383247 (2026-12-08, commit eeb8a77), non arrondi ;
+    # memes valeurs que le run 48139892410 (commit 537a519), dont le journal les donnait a 4 et 2 decimales
+    ("Linux", "x86_64"): {
+        "rmse": 12.44319707031401, "score_nasa": 210.1494187887552, "nb_surestimes": 2,
+        "rmse_plafonnee": 11.041521474983718, "rmse_cv": 9.1573023936857,
+        "origine": "runner GitHub Linux x86_64, Python 3.13, requirements-lock.txt, runs 48139892410 et 48150383247, 2026-12-08",
+    },
+}
+
+# meme controle pour les modeles finaux (31 features + reglages finaux) : chiffres du notebook 04g (Matisse).
+# Random Forest et LightGBM : egalite stricte (retrouves a l'identique sur le Mac arm64 le 2026-12-08 ; Random Forest
+# aussi sur le runner Linux, LightGBM pas encore atteint par ce runner). XGBoost : cette entree est la reference
+# D'ORIGINE (machine de Matisse), rappelee dans les messages ; le controle de XGBoost passe par la table par plateforme.
 ATTENDU_FD001_FINAL = {
     ("random_forest", JEU_CANDIDAT): {"rmse": 13.14, "score_nasa": 243.3, "nb_surestimes": 3},
     ("xgboost_phase3", JEU_CANDIDAT): {"rmse": 12.73, "score_nasa": 223.5, "nb_surestimes": 2},
     ("lightgbm", JEU_CANDIDAT): {"rmse": 12.76, "score_nasa": 234.6, "nb_surestimes": 3},
 }
+
+# modeles controles par une reference PAR PLATEFORME, cle (modele, jeu) -> {plateforme -> reference}. Un modele qui n'y
+# figure pas garde l'egalite stricte d'ATTENDU_FD001_FINAL. Si la prochaine execution Linux montre un ecart pour LightGBM,
+# on ajoute ici UNE ligne : ("lightgbm", JEU_CANDIDAT): {("Linux", "x86_64"): {...}, ("Darwin", "arm64"): {...}}.
+REFERENCES_FD001_FINAL_PAR_PLATEFORME = {
+    ("xgboost_phase3", JEU_CANDIDAT): REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME,
+}
+
+
+def plateforme_courante():
+    """
+    Donne la plateforme de la machine qui execute le script : la cle des references par plateforme.
+
+    Returns
+    -------
+    tuple (str, str)
+        (platform.system(), platform.machine()), par exemple ("Darwin", "arm64") ou ("Linux", "x86_64").
+    """
+    return (platform.system(), platform.machine())
+
+
+def choisir_reference(cle_modele, jeu, plateforme=None, attendus=None, references_plateforme=None):
+    """
+    Choisit comment controler la reproduction d'un modele de FD001 : egalite stricte, reference de plateforme, ou rien.
+
+    Parameters
+    ----------
+    cle_modele : str
+        Une cle de MODELES_ARBRES.
+    jeu : str
+        Le jeu de features.
+    plateforme : tuple (str, str), optionnel
+        (systeme, architecture) ; la plateforme courante par defaut (`plateforme_courante`).
+    attendus : dict, optionnel
+        Les chiffres a l'identique, cle (modele, jeu) ; ATTENDU_FD001 par defaut.
+    references_plateforme : dict, optionnel
+        Les references par plateforme, cle (modele, jeu) puis plateforme ; aucune par defaut.
+
+    Returns
+    -------
+    dict
+        "type" : "plateforme_referencee" (controle serre autour de la reference de cette plateforme),
+        "plateforme_inconnue" (le modele a des references par plateforme mais pas pour celle-ci : aucun controle de
+        regression possible), "egalite_stricte" (chiffres publies a l'identique) ou "aucun" (rien a controler) ;
+        "plateforme" (tuple) ; "reference" (dict de la reference utilisee, ou None) ; "origine" (dict d'ATTENDU, la
+        reference d'origine, ou None) ; "connues" (dict plateforme -> reference, vide si le modele n'en a pas).
+    """
+    if plateforme is None:
+        plateforme = plateforme_courante()
+    if attendus is None:
+        attendus = ATTENDU_FD001
+    if references_plateforme is None:
+        references_plateforme = {}
+    cle = (cle_modele, jeu)
+    origine = attendus.get(cle)
+    connues = references_plateforme.get(cle, {})
+    choix = {"plateforme": plateforme, "reference": None, "origine": origine, "connues": connues}
+    if len(connues) > 0:
+        # ce modele est controle par plateforme : la plateforme est referencee ou non
+        if plateforme in connues:
+            choix["type"] = "plateforme_referencee"
+            choix["reference"] = connues[plateforme]
+        else:
+            choix["type"] = "plateforme_inconnue"
+    elif origine is not None:
+        choix["type"] = "egalite_stricte"
+        choix["reference"] = origine
+    else:
+        choix["type"] = "aucun"
+    return choix
+
+
+def controler_reproduction(cle_modele, jeu, metriques_test, plateforme=None, attendus=None, references_plateforme=None):
+    """
+    Controle les metriques de test de FD001 d'un modele face a sa reference, et dit ce qui a ete controle.
+
+    Plateforme referencee : RMSE et score NASA a l'arrondi pres (TOLERANCE_ARRONDI_*), surestimes a l'egalite ; un ecart
+    est une REGRESSION et leve une AssertionError. Plateforme non referencee : rien n'est refuse, le resultat dit qu'aucun
+    controle n'a ete possible, et comment ajouter la plateforme. Egalite stricte : comme avant.
+
+    Parameters
+    ----------
+    cle_modele : str
+        Une cle de MODELES_ARBRES.
+    jeu : str
+        Le jeu de features.
+    metriques_test : dict
+        Les metriques de `metriques_dernier_cycle` ("rmse", "score_nasa", "nb_surestimes").
+    plateforme, attendus, references_plateforme
+        Voir `choisir_reference`.
+
+    Returns
+    -------
+    dict
+        Pret a etre ecrit dans le JSON des metadonnees (cle "controle_reproduction") : "type", "plateforme" (texte
+        « Systeme/architecture »), "controle_effectue" (booleen), "message", et selon le cas "reference" et "ecarts".
+
+    Raises
+    ------
+    AssertionError
+        Sur une plateforme referencee ou en egalite stricte, si un chiffre sort de sa reference.
+    """
+    choix = choisir_reference(cle_modele, jeu, plateforme, attendus, references_plateforme)
+    nom_plateforme = f"{choix['plateforme'][0]}/{choix['plateforme'][1]}"
+    nom = f"FD001/{cle_modele}/{jeu}"
+    resultat = {"type": choix["type"], "plateforme": nom_plateforme, "controle_effectue": False}
+    rmse_obtenu = float(metriques_test["rmse"])
+    nasa_obtenu = float(metriques_test["score_nasa"])
+    surestimes_obtenus = int(metriques_test["nb_surestimes"])
+
+    if choix["type"] == "plateforme_referencee":
+        reference = choix["reference"]
+        ecart_rmse = rmse_obtenu - reference["rmse"]
+        ecart_nasa = nasa_obtenu - reference["score_nasa"]
+        print(f"  Controle de reproduction ({nom}) : plateforme referencee {nom_plateforme} ; RMSE {rmse_obtenu:.4f} "
+              f"(reference {reference['rmse']:.4f}, ecart {ecart_rmse:+.4f}, tolerance d'arrondi {TOLERANCE_ARRONDI_RMSE}) ; "
+              f"score NASA {nasa_obtenu:.2f} (reference {reference['score_nasa']:.2f}, ecart {ecart_nasa:+.2f}, tolerance "
+              f"d'arrondi {TOLERANCE_ARRONDI_NASA}) ; surestimes {surestimes_obtenus} (reference {reference['nb_surestimes']}).")
+        assert abs(ecart_rmse) <= TOLERANCE_ARRONDI_RMSE, (
+            f"REGRESSION {nom} sur {nom_plateforme} : RMSE test {rmse_obtenu:.4f}, ecart {ecart_rmse:+.4f} a la reference de "
+            f"cette plateforme {reference['rmse']} (tolerance d'arrondi {TOLERANCE_ARRONDI_RMSE}) ; le code a change"
+        )
+        assert abs(ecart_nasa) <= TOLERANCE_ARRONDI_NASA, (
+            f"REGRESSION {nom} sur {nom_plateforme} : score NASA {nasa_obtenu:.2f}, ecart {ecart_nasa:+.2f} a la reference de "
+            f"cette plateforme {reference['score_nasa']} (tolerance d'arrondi {TOLERANCE_ARRONDI_NASA}) ; le code a change"
+        )
+        assert surestimes_obtenus == reference["nb_surestimes"], (
+            f"REGRESSION {nom} sur {nom_plateforme} : {surestimes_obtenus} surestimes au lieu de {reference['nb_surestimes']} ; "
+            f"le code a change"
+        )
+        resultat["controle_effectue"] = True
+        resultat["reference"] = {"rmse": reference["rmse"], "score_nasa": reference["score_nasa"],
+                                 "nb_surestimes": reference["nb_surestimes"], "origine": reference["origine"]}
+        resultat["ecarts"] = {"rmse": ecart_rmse, "score_nasa": ecart_nasa}
+        resultat["message"] = (f"Controle serre autour de la reference de la plateforme {nom_plateforme} : chiffres retrouves "
+                               f"a l'arrondi pres.")
+        print(f"  Controle FD001 ({jeu}) : plateforme referencee, chiffres retrouves a l'arrondi pres "
+              f"({reference['rmse']:.4f} / {reference['score_nasa']:.2f} / {reference['nb_surestimes']}).")
+    elif choix["type"] == "plateforme_inconnue":
+        # aucun refus : un ecart ici ne prouve aucun bug, il montre seulement qu'on n'a pas de reference pour cette machine
+        origine = choix["origine"]
+        print(f"  Controle de reproduction ({nom}) : PLATEFORME NON REFERENCEE ({nom_plateforme}). Aucun controle de "
+              f"regression n'est possible ici ; le script continue.")
+        print(f"    Obtenu : RMSE {rmse_obtenu:.4f}, score NASA {nasa_obtenu:.2f}, surestimes {surestimes_obtenus}.")
+        ecarts_connus = {}
+        if origine is not None:
+            print(f"    Reference d'origine (machine de Matisse) : {origine['rmse']} / {origine['score_nasa']} / "
+                  f"{origine['nb_surestimes']} ; ecart RMSE {rmse_obtenu - origine['rmse']:+.4f}, score NASA "
+                  f"{nasa_obtenu - origine['score_nasa']:+.2f}.")
+            ecarts_connus["origine"] = {"rmse": rmse_obtenu - origine["rmse"], "score_nasa": nasa_obtenu - origine["score_nasa"]}
+        for plateforme_connue in choix["connues"]:
+            reference = choix["connues"][plateforme_connue]
+            nom_connue = f"{plateforme_connue[0]}/{plateforme_connue[1]}"
+            print(f"    Plateforme connue {nom_connue} : {reference['rmse']:.4f} / {reference['score_nasa']:.2f} / "
+                  f"{reference['nb_surestimes']} ; ecart RMSE {rmse_obtenu - reference['rmse']:+.4f}, score NASA "
+                  f"{nasa_obtenu - reference['score_nasa']:+.2f}.")
+            ecarts_connus[nom_connue] = {"rmse": rmse_obtenu - reference["rmse"],
+                                         "score_nasa": nasa_obtenu - reference["score_nasa"]}
+        print(f"    Pour referencer cette plateforme : ajouter l'entree {choix['plateforme']!r} avec ces chiffres dans "
+              f"REFERENCES_FD001_FINAL_PAR_PLATEFORME, cle (modele, jeu) (scripts/generer_predictions_arbres.py), et la consigner dans "
+              f"docs/decisions/0011-reference-xgboost-par-plateforme.md.")
+        resultat["obtenu"] = {"rmse": rmse_obtenu, "score_nasa": nasa_obtenu, "nb_surestimes": surestimes_obtenus}
+        resultat["ecarts"] = ecarts_connus
+        resultat["message"] = (f"Plateforme {nom_plateforme} non referencee : aucun controle de regression possible. Pour la "
+                               f"referencer : REFERENCES_FD001_FINAL_PAR_PLATEFORME, cle (modele, jeu), dans scripts/generer_predictions_arbres.py "
+                               f"et docs/decisions/0011-reference-xgboost-par-plateforme.md.")
+    elif choix["type"] == "egalite_stricte":
+        attendu = choix["reference"]
+        assert round(rmse_obtenu, 2) == attendu["rmse"], (
+            f"{nom} : RMSE test {rmse_obtenu:.4f} au lieu de {attendu['rmse']}"
+        )
+        assert round(nasa_obtenu, 1) == attendu["score_nasa"], (
+            f"{nom} : score NASA {nasa_obtenu:.4f} au lieu de {attendu['score_nasa']}"
+        )
+        assert surestimes_obtenus == attendu["nb_surestimes"], (
+            f"{nom} : {surestimes_obtenus} surestimes au lieu de {attendu['nb_surestimes']}"
+        )
+        resultat["controle_effectue"] = True
+        resultat["reference"] = {"rmse": attendu["rmse"], "score_nasa": attendu["score_nasa"],
+                                 "nb_surestimes": attendu["nb_surestimes"]}
+        resultat["message"] = "Chiffres publies retrouves a l'identique."
+        print(f"  Controle FD001 ({jeu}) : chiffres publies retrouves a l'identique ({attendu['rmse']} / "
+              f"{attendu['score_nasa']} / {attendu['nb_surestimes']}).")
+    else:
+        resultat["message"] = "Aucun chiffre de reference pour ce modele : rien a controler."
+    return resultat
+
 
 # description du protocole, recopiee dans chaque fichier de metadonnees
 PROTOCOLE_VALIDATION = (
@@ -292,9 +530,11 @@ def configuration_version_retenue(cle_modele, jeu_retenu, n_jobs=N_JOBS_DEFAUT):
         return configuration_modele(cle_modele, n_jobs=n_jobs)  # pas de reglages finaux : ceux de base
     config = copy.deepcopy(CONFIGS_FINALES[cle_modele])  # copie : la configuration d'origine reste intacte
     if config["famille"] == "xgboost":
-        # 1 coeur IMPOSE (n_jobs ignore ici) : avec subsample < 1, XGBoost ne donne pas les memes arbres selon
+        # 1 coeur IMPOSE (n_jobs ignore ici) : avec les reglages finaux 04f, XGBoost ne donne pas les memes arbres selon
         # le nombre de coeurs (mesure sur FD001, 16 coeurs : RMSE test 12,70 avec tous, 12,73 avec 1, 12,78
-        # avec 4). Sur 1 coeur, le resultat ne depend plus de la machine ; cout : environ 2 s d'entrainement.
+        # avec 4). Le nombre de coeurs est donc fixe, mais le resultat depend encore de la machine : sur 1 coeur,
+        # 12,73 (machine de Matisse), 12,78 (Apple M5 Pro arm64, xgboost 3.4.1) et 12,44 (runner Linux x86_64). Le
+        # controle de reproduction de ce script a une reference par plateforme (REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME). Cout du 1 coeur : environ 2 s.
         config["hyperparametres"]["n_jobs"] = 1
     return config
 
@@ -449,7 +689,7 @@ def valider_un_jeu(contexte, config, plis):
     Parameters
     ----------
     contexte : dict
-        Le contexte renvoye par `preparer_sous_jeu` (X, y, groups).
+        Le contexte renvoye par `preparer_sous_jeu_train` ou `ajouter_test_au_contexte` (X, y, groups).
     config : dict
         La configuration du modele (voir `configuration_modele`).
     plis : list de (numpy.ndarray, numpy.ndarray)
@@ -556,7 +796,7 @@ def appliquer_regle_de_decision(resultats_base, resultats_candidat, par_moteur_b
 # ---------------------------------------------------------------------------------------------------
 
 def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, resultats_cv, duree_preparation,
-                           duree_cv, attendus=None):
+                           duree_cv, attendus=None, references_plateforme=None):
     """
     Entraine le modele final sur tout le train, predit chaque cycle du test et calcule les metriques de test.
 
@@ -566,7 +806,7 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
     Parameters
     ----------
     contexte : dict
-        Le contexte renvoye par `preparer_sous_jeu` pour ce jeu de features.
+        Le contexte de `preparer_sous_jeu_train` (avec le test ajoute si on evalue) pour ce jeu de features.
     cle_modele : str
         Une cle de MODELES_ARBRES (cle du contrat de predictions).
     jeu : str
@@ -580,7 +820,12 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
     duree_preparation, duree_cv : float
         Durees de la preparation et de la validation croisee, en secondes (metadonnees).
     attendus : dict, optionnel
-        Chiffres de test FD001 a retrouver, cle (modele, jeu) ; ATTENDU_FD001 par defaut.
+        Chiffres de test FD001 a retrouver a l'identique, cle (modele, jeu) ; ATTENDU_FD001 par defaut. Le nombre
+        de surestimes est toujours controle a l'identique.
+    references_plateforme : dict, optionnel
+        References par plateforme, cle (modele, jeu) puis (systeme, architecture) ; aucune par defaut. Un modele qui y
+        figure est controle serre sur sa plateforme referencee, et n'est pas controle sur une autre (voir
+        `controler_reproduction` et docs/decisions/0011-reference-xgboost-par-plateforme.md).
 
     Returns
     -------
@@ -631,22 +876,16 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
           f"surestimes > 20 : {metriques_test['nb_surestimes']}, alertes manquees : "
           f"{metriques_test['alertes_manquees']} | entrainement final {duree_entrainement:.1f} s")
 
-    # 5. controle de reproduction sur FD001 : les chiffres deja publies doivent etre retrouves
+    # 5. controle de reproduction sur FD001 : les chiffres deja publies doivent etre retrouves (a l'identique, ou
+    # autour de la reference de la plateforme pour XGBoost ; une plateforme non referencee ne fait pas echouer)
     if attendus is None:
         attendus = ATTENDU_FD001  # chiffres des versions a reglages de base
-    if sous_jeu == "FD001" and (cle_modele, jeu) in attendus:
-        attendu = attendus[(cle_modele, jeu)]
-        assert round(metriques_test["rmse"], 2) == attendu["rmse"], (
-            f"FD001/{cle_modele}/{jeu} : RMSE test {metriques_test['rmse']:.4f} au lieu de {attendu['rmse']}"
+    controle_reproduction = {"type": "non_applicable", "controle_effectue": False,
+                             "message": "Controle de reproduction defini pour FD001 seulement."}
+    if sous_jeu == "FD001":
+        controle_reproduction = controler_reproduction(
+            cle_modele, jeu, metriques_test, attendus=attendus, references_plateforme=references_plateforme,
         )
-        assert round(metriques_test["score_nasa"], 1) == attendu["score_nasa"], (
-            f"FD001/{cle_modele}/{jeu} : score NASA {metriques_test['score_nasa']:.4f} au lieu de {attendu['score_nasa']}"
-        )
-        assert metriques_test["nb_surestimes"] == attendu["nb_surestimes"], (
-            f"FD001/{cle_modele}/{jeu} : {metriques_test['nb_surestimes']} surestimes au lieu de {attendu['nb_surestimes']}"
-        )
-        print(f"  Controle FD001 ({jeu}) : chiffres publies retrouves ({attendu['rmse']} / {attendu['score_nasa']} / "
-              f"{attendu['nb_surestimes']}).")
 
     # 6. fichier du contrat, pour la version retenue seulement
     if ecrire_contrat:
@@ -673,6 +912,7 @@ def evaluer_version_finale(contexte, cle_modele, jeu, config, ecrire_contrat, re
         metadonnees["date"] = datetime.date.today().isoformat()
         metadonnees["source"] = "scripts/generer_predictions_arbres.py"
         metadonnees["config"] = config
+        metadonnees["controle_reproduction"] = controle_reproduction  # le controle de cette execution (cle optionnelle du contrat)
         metadonnees["description_modele"] = decrire_config(config) + f" ; features : {jeu}"
         metadonnees["preparation"] = {
             "normalisation": contexte["normalisation"],
@@ -720,7 +960,7 @@ def ligne_de_resultats(contexte, cle_modele, jeu, retenu, resultats_cv, metrique
     Parameters
     ----------
     contexte : dict
-        Le contexte de `preparer_sous_jeu` pour ce jeu de features.
+        Le contexte de `preparer_sous_jeu_train` plus `ajouter_test_au_contexte` pour ce jeu de features.
     cle_modele : str
         Une cle de MODELES_ARBRES.
     jeu : str
@@ -799,6 +1039,88 @@ def ligne_de_resultats(contexte, cle_modele, jeu, retenu, resultats_cv, metrique
 # Boucle principale
 # ---------------------------------------------------------------------------------------------------
 
+def choisir_jeux_features(sous_jeu, choix_fd001):
+    """
+    Choisit le jeu de features de chaque modele sur un sous-jeu, avec le TRAIN SEUL (exigence EX-10).
+
+    Etapes : preparation des deux jeux de features (`preparer_sous_jeu_train`, qui ne lit pas le test),
+    plis de validation croisee communs, validation croisee de chaque modele sur chaque jeu, puis regle de
+    decision (CV uniquement). Sur FD001 la regle decide et remplit `choix_fd001` ; ailleurs le choix de
+    FD001 est applique tel quel. Exemple : `choisir_jeux_features("FD002", choix)` ne charge ni
+    test_FD002.txt ni RUL_FD002.txt ; le test est ajoute ensuite par `ajouter_test_au_contexte`.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        Le sous-jeu traite (ex. "FD001").
+    choix_fd001 : dict
+        modele -> jeu retenu sur FD001 ; complete sur place quand `sous_jeu` est le sous-jeu de choix.
+
+    Returns
+    -------
+    tuple (dict, dict, list, dict)
+        - contextes : jeu de features -> contexte du train (sans test) ;
+        - durees_preparation : jeu de features -> secondes de preparation ;
+        - plis : les plis de validation croisee communs ;
+        - choix : modele -> dict avec "resultats_cv", "par_moteur", "durees_cv" (un element par jeu),
+          "comparaison" (sortie de la regle) et "origine" (texte).
+    """
+    # 1. preparation des deux jeux de features (train seul)
+    contextes = {}
+    durees_preparation = {}
+    for jeu in JEUX_FEATURES:
+        debut = time.perf_counter()
+        contextes[jeu] = preparer_sous_jeu_train(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
+                                                 ecart_initial=JEUX_FEATURES[jeu])
+        durees_preparation[jeu] = time.perf_counter() - debut
+        contexte = contextes[jeu]
+        print(f"Preparation {jeu:17s} : {contexte['X'].shape[0]} lignes train, {contexte['X'].shape[1]} features, "
+              f"{contexte['groups'].nunique()} moteurs train, "
+              f"normalisation {contexte['normalisation']}, {contexte['nb_regimes']} regime(s) "
+              f"({durees_preparation[jeu]:.1f} s)")
+
+    # garde-fou : memes lignes, memes moteurs, meme cible pour les deux jeux (donc memes plis)
+    base = contextes[JEU_BASE]
+    for jeu in JEUX_FEATURES:
+        assert np.array_equal(contextes[jeu]["groups"].to_numpy(), base["groups"].to_numpy()), "moteurs differents"
+        assert np.array_equal(contextes[jeu]["y"].to_numpy(), base["y"].to_numpy()), "cibles differentes"
+
+    # les MEMES plis pour tous les modeles et les deux jeux de ce sous-jeu (calcules une seule fois)
+    plis = calculer_plis(base["X"], base["y"], base["groups"], n_splits=N_PLIS, random_state=GRAINE_PLIS)
+
+    choix = {}
+    for cle_modele in MODELES_ARBRES:  # un modele a la fois
+        config = configuration_modele(cle_modele)
+        print(f"\n--- {sous_jeu} / {cle_modele} : {decrire_config(config)} ---")
+
+        # 2. validation croisee des deux jeux, sur les memes plis
+        resultats_cv = {}
+        par_moteur = {}
+        durees_cv = {}
+        for jeu in JEUX_FEATURES:
+            resultats_cv[jeu], par_moteur[jeu], durees_cv[jeu] = valider_un_jeu(contextes[jeu], config, plis)
+            print(f"  CV {jeu:17s} : RMSE {resultats_cv[jeu]['rmse_moyen']:.3f} +- "
+                  f"{resultats_cv[jeu]['rmse_ecart_type']:.3f}, NASA {resultats_cv[jeu]['nasa_moyen']:.1f}, "
+                  f"surestimes OOF > 20 : {resultats_cv[jeu]['surestimes_oof']} ({durees_cv[jeu]:.1f} s)")
+
+        # 3. regle de decision (CV uniquement) ; sur FD001 elle decide, ailleurs elle est seulement rapportee
+        comparaison = appliquer_regle_de_decision(resultats_cv[JEU_BASE], resultats_cv[JEU_CANDIDAT],
+                                                  par_moteur[JEU_BASE], par_moteur[JEU_CANDIDAT])
+        if sous_jeu == SOUS_JEU_DE_CHOIX:
+            choix_fd001[cle_modele] = comparaison["jeu_selon_regle"]
+            origine = f"regle appliquee sur {SOUS_JEU_DE_CHOIX}"
+        else:
+            origine = f"choix de {SOUS_JEU_DE_CHOIX} applique tel quel (la regle locale est seulement rapportee)"
+        jeu_retenu = choix_fd001[cle_modele]
+        print(f"  Regle : baisse RMSE CV {comparaison['baisse_rmse_cv']:.3f} (a : {comparaison['condition_a_baisse_rmse']}), "
+              f"Wilcoxon p = {comparaison['p_wilcoxon_bilaterale']:.3g} (b : {comparaison['condition_b_wilcoxon']}) "
+              f"-> selon la regle : {comparaison['jeu_selon_regle']} ; retenu : {jeu_retenu} ({origine})")
+
+        choix[cle_modele] = {"resultats_cv": resultats_cv, "par_moteur": par_moteur, "durees_cv": durees_cv,
+                             "comparaison": comparaison, "origine": origine}
+    return contextes, durees_preparation, plis, choix
+
+
 def generer_predictions(sous_jeux):
     """
     Compare les deux jeux de features, applique la regle sur FD001 et genere les predictions des versions retenues.
@@ -835,55 +1157,21 @@ def generer_predictions(sous_jeux):
     for sous_jeu in sous_jeux_ordonnes:  # un sous-jeu a la fois
         print(f"\n===================== {sous_jeu} =====================")
 
-        # 1. preparation des deux jeux de features
-        contextes = {}
-        durees_preparation = {}
-        for jeu in JEUX_FEATURES:
-            debut = time.perf_counter()
-            contextes[jeu] = preparer_sous_jeu(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
-                                               ecart_initial=JEUX_FEATURES[jeu])
-            durees_preparation[jeu] = time.perf_counter() - debut
-            contexte = contextes[jeu]
-            print(f"Preparation {jeu:17s} : {contexte['X'].shape[0]} lignes train, {contexte['X'].shape[1]} features, "
-                  f"{contexte['groups'].nunique()} moteurs train, {len(contexte['moteurs_test'])} moteurs test, "
-                  f"normalisation {contexte['normalisation']}, {contexte['nb_regimes']} regime(s) "
-                  f"({durees_preparation[jeu]:.1f} s)")
+        # 1 a 3. CHOIX du jeu de features (train seul : le test n'est pas charge, exigence EX-10)
+        contextes, durees_preparation, plis, choix_du_sous_jeu = choisir_jeux_features(sous_jeu, choix_fd001)
 
-        # garde-fou : memes lignes, memes moteurs, meme cible pour les deux jeux (donc memes plis)
-        base = contextes[JEU_BASE]
+        # le test n'est charge qu'ici, une fois les choix faits : il ne sert plus qu'a mesurer
         for jeu in JEUX_FEATURES:
-            assert np.array_equal(contextes[jeu]["groups"].to_numpy(), base["groups"].to_numpy()), "moteurs differents"
-            assert np.array_equal(contextes[jeu]["y"].to_numpy(), base["y"].to_numpy()), "cibles differentes"
-
-        # les MEMES plis pour tous les modeles et les deux jeux de ce sous-jeu (calcules une seule fois)
-        plis = calculer_plis(base["X"], base["y"], base["groups"], n_splits=N_PLIS, random_state=GRAINE_PLIS)
+            contextes[jeu] = ajouter_test_au_contexte(contextes[jeu])
 
         for cle_modele in MODELES_ARBRES:  # un modele a la fois
             config = configuration_modele(cle_modele)
-            print(f"\n--- {sous_jeu} / {cle_modele} : {decrire_config(config)} ---")
-
-            # 2. validation croisee des deux jeux, sur les memes plis
-            resultats_cv = {}
-            par_moteur = {}
-            durees_cv = {}
-            for jeu in JEUX_FEATURES:
-                resultats_cv[jeu], par_moteur[jeu], durees_cv[jeu] = valider_un_jeu(contextes[jeu], config, plis)
-                print(f"  CV {jeu:17s} : RMSE {resultats_cv[jeu]['rmse_moyen']:.3f} +- "
-                      f"{resultats_cv[jeu]['rmse_ecart_type']:.3f}, NASA {resultats_cv[jeu]['nasa_moyen']:.1f}, "
-                      f"surestimes OOF > 20 : {resultats_cv[jeu]['surestimes_oof']} ({durees_cv[jeu]:.1f} s)")
-
-            # 3. regle de decision (CV uniquement) ; sur FD001 elle decide, ailleurs elle est seulement rapportee
-            comparaison = appliquer_regle_de_decision(resultats_cv[JEU_BASE], resultats_cv[JEU_CANDIDAT],
-                                                      par_moteur[JEU_BASE], par_moteur[JEU_CANDIDAT])
-            if sous_jeu == SOUS_JEU_DE_CHOIX:
-                choix_fd001[cle_modele] = comparaison["jeu_selon_regle"]
-                origine = f"regle appliquee sur {SOUS_JEU_DE_CHOIX}"
-            else:
-                origine = f"choix de {SOUS_JEU_DE_CHOIX} applique tel quel (la regle locale est seulement rapportee)"
+            resultats_cv = choix_du_sous_jeu[cle_modele]["resultats_cv"]
+            par_moteur = choix_du_sous_jeu[cle_modele]["par_moteur"]
+            durees_cv = choix_du_sous_jeu[cle_modele]["durees_cv"]
+            comparaison = choix_du_sous_jeu[cle_modele]["comparaison"]
             jeu_retenu = choix_fd001[cle_modele]
-            print(f"  Regle : baisse RMSE CV {comparaison['baisse_rmse_cv']:.3f} (a : {comparaison['condition_a_baisse_rmse']}), "
-                  f"Wilcoxon p = {comparaison['p_wilcoxon_bilaterale']:.3g} (b : {comparaison['condition_b_wilcoxon']}) "
-                  f"-> selon la regle : {comparaison['jeu_selon_regle']} ; retenu : {jeu_retenu} ({origine})")
+            origine = choix_du_sous_jeu[cle_modele]["origine"]
 
             ligne_choix = {}
             ligne_choix["sous_jeu"] = sous_jeu
@@ -958,6 +1246,7 @@ def generer_predictions(sous_jeux):
                 evaluer_version_finale(
                     contextes[jeu_retenu], cle_modele, jeu_retenu, config_finale, True, resultats_cv_final,
                     durees_preparation[jeu_retenu], duree_cv_final, attendus=ATTENDU_FD001_FINAL,
+                    references_plateforme=REFERENCES_FD001_FINAL_PAR_PLATEFORME,
                 )
 
     # 5. mise a jour des resultats (les lignes non recalculees sont conservees)
@@ -1014,8 +1303,9 @@ def lancer_ablations():
         for nom_variante in VARIANTES_ABLATION:
             normalisation, regime_en_feature = VARIANTES_ABLATION[nom_variante]
             debut = time.perf_counter()
-            contexte = preparer_sous_jeu(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
-                                         normalisation=normalisation, regime_en_feature=regime_en_feature)
+            # train seul : le choix de la preparation ne charge pas le test (exigence EX-10)
+            contexte = preparer_sous_jeu_train(sous_jeu, fenetre=FENETRE, plafond=PLAFOND_RUL,
+                                               normalisation=normalisation, regime_en_feature=regime_en_feature)
             duree_preparation = time.perf_counter() - debut
 
             if plis is None:

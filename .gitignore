@@ -228,6 +228,12 @@ mlartifacts/
 *.pth
 *.pkl
 *.joblib
+# exception : les modeles sans origine (src/sans_origine.py) sont versionnes, chaque fichier fait moins de 10 Mo
+!models/sans_origine/*.joblib
+# exception : XGBoost, LightGBM et la reference naive (12 fichiers, 1,4 Mo en tout) sont servis par l'image ; le Random Forest (241 Mo) reste ignore
+!models/FD00?__xgboost_phase3.joblib
+!models/FD00?__lightgbm.joblib
+!models/FD00?__reference_naive.joblib
 
 # Resultats et predictions regeneres par les scripts (scripts/generer_predictions_arbres.py, scripts/entrainer_deep_learning.py)
 sorties/

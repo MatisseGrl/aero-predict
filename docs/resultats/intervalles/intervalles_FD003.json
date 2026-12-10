@@ -1,0 +1,148 @@
+{
+  "sous_jeu": "FD003",
+  "niveau_vise": 0.9,
+  "methode": "arbres : quantile a 90 % de l'erreur absolue hors pli (validation croisee par moteur), par tranche de RUL predite ; LSTM : meme methode, sur les predictions hors pli de l'ensemble de 5 reseaux (decoupage de graine 2000)",
+  "bornes_tranches": [
+    30.0,
+    60.0,
+    100.0
+  ],
+  "nb_plis": 5,
+  "graine_plis": 42,
+  "date": "2026-12-09",
+  "commit": "51a74baff70ca0cf238281543b29bb2993a78009",
+  "modifications_non_commitees": false,
+  "versions": {
+    "python": "3.13.9",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0"
+  },
+  "nb_moteurs_test_rul_au_dessus_plafond": 15,
+  "modeles": {
+    "random_forest": {
+      "demi_largeurs": [
+        6.317354155127452,
+        13.39401837577035,
+        28.47494109613031,
+        13.333351792064448
+      ],
+      "nb_residus": [
+        2966,
+        2882,
+        4219,
+        14653
+      ],
+      "couverture_validation": 0.9000809061488673,
+      "couverture_test": 0.77,
+      "largeur_moyenne_test": 32.49902548716147,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.8823529411764706
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.13333333333333333
+        }
+      }
+    },
+    "xgboost_phase3": {
+      "demi_largeurs": [
+        6.221035003662109,
+        12.431648254394531,
+        26.037330627441406,
+        13.168052673339844
+      ],
+      "nb_residus": [
+        2972,
+        2874,
+        4095,
+        14779
+      ],
+      "couverture_validation": 0.9000809061488673,
+      "couverture_test": 0.84,
+      "largeur_moyenne_test": 30.045683009624483,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.9294117647058824
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.3333333333333333
+        }
+      }
+    },
+    "lightgbm": {
+      "demi_largeurs": [
+        7.27505224999857,
+        13.302667582808311,
+        26.230251191542564,
+        13.157869621779781
+      ],
+      "nb_residus": [
+        3040,
+        2848,
+        4023,
+        14809
+      ],
+      "couverture_validation": 0.9000809061488673,
+      "couverture_test": 0.81,
+      "largeur_moyenne_test": 31.103281564336577,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.9058823529411765
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.26666666666666666
+        }
+      }
+    },
+    "lstm": {
+      "demi_largeurs": [
+        5.376230485737324,
+        9.148752361536026,
+        20.915757715702057,
+        10.954348564147963
+      ],
+      "nb_residus": [
+        3044,
+        2937,
+        3766,
+        14973
+      ],
+      "couverture_validation": 0.9000809061488673,
+      "source_hors_pli": "docs/resultats/protocole_reseaux/FD003_plis2000/predictions_hors_pli_FD003.csv.gz",
+      "colonne": "lstm_5_graines",
+      "graine_plis": 2000,
+      "couverture_test": 0.72,
+      "largeur_moyenne_test": 23.247339031696328,
+      "nb_moteurs_test": 100,
+      "couverture_par_strate": {
+        "au_plus_plafond": {
+          "nb": 85,
+          "couverture": 0.8117647058823529
+        },
+        "au_dessus_plafond": {
+          "nb": 15,
+          "couverture": 0.2
+        }
+      },
+      "graines": [
+        42,
+        43,
+        44,
+        45,
+        46
+      ]
+    }
+  }
+}

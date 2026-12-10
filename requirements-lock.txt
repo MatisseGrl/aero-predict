@@ -1,0 +1,36 @@
+# Versions exactes des paquets importes par le code du depot (src/, app/, scripts/, tests/, notebooks/).
+# Relevees le 2026-12-08 avec importlib.metadata dans le venv du projet (pas de pip dans ce venv, cree par uv).
+# Python 3.13.9, macOS-26.6.2-arm64-arm-64bit-Mach-O (Apple Silicon, arm64).
+# Les dependances indirectes (ex. tqdm, pillow) ne sont pas listees : seules les versions des paquets importes
+# directement sont figees. Installation : pip install -r requirements-lock.txt
+# Les resultats de XGBoost avec subsample < 1 dependent de la machine (ADR-0009) : cette liste ne les fige pas.
+numpy==2.5.3
+pandas==3.0.6
+scipy==1.18.1
+scikit-learn==1.9.1
+matplotlib==3.11.2
+xgboost==3.4.1
+lightgbm==4.7.0
+torch==2.15.0
+optuna==5.0.0
+streamlit==1.66.1
+plotly==7.1.0
+# Phase 6 : API (api/principal.py) ; uvicorn la lance (jamais importe), httpx et python-multipart servent la page et les tests
+fastapi==0.165.2
+uvicorn==0.54.0
+pydantic==2.14.4
+httpx==0.29.0
+python-multipart==0.0.33
+joblib==1.6.0
+cloudpickle==3.1.2
+nbformat==5.11.1
+nbconvert==7.17.1
+ipython==9.17.1
+# noyau lance par nbconvert (scripts/generer_notebooks_resultats.py) : jamais importe, mais necessaire a l'execution
+ipykernel==7.3.0
+pytest==9.2.0
+# --- outils de developpement (README : "pre-commit install") : versions installees dans le .venv de la machine de reference ---
+pre-commit==4.7.0
+# Le hook lui-meme (.pre-commit-config.yaml) tourne dans un environnement isole de pre-commit, a la revision 0.8.1 de nbstripout :
+# la version ci-dessous est celle du paquet installe dans le .venv, pas celle du hook.
+nbstripout==0.9.1

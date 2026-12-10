@@ -226,6 +226,10 @@ def modeles_publies(sous_jeu):
     disponibles = []
     absents = {}
     for cle in MODELES_CONNUS:  # ordre d'affichage du contrat : reference naive, 3 arbres, 2 reseaux
+        if cle not in inf.MODELES_INFERENCE:
+            # modele montre seulement par la demo (le LSTM seul "lstm_1_reseau", ajoute le 2026-11-11 pour comparer
+            # 1 et 5 LSTM) : il ne fait pas partie des six modeles evalues, on l'ignore ici
+            continue
         fichier_present = os.path.exists(chemin_predictions(sous_jeu, cle))
         metadonnees_presentes = os.path.exists(chemin_metadonnees(sous_jeu, cle))
         if fichier_present and metadonnees_presentes:

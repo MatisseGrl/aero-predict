@@ -5,7 +5,7 @@
 ## Configuration locale (une fois, après avoir cloné le repo)
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
 pre-commit install
 ```
 

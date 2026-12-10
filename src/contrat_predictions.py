@@ -34,10 +34,12 @@ import datetime
 import json
 import math
 import os
+import zlib
 
 import numpy as np
 import pandas as pd
 
+from src.alertes import SEUIL_ALERTE_DEFAUT  # seuil d'alerte par defaut, defini une seule fois (src/alertes.py)
 from src.config_modele import RACINE_DEPOT, convertir_en_types_python
 from src.evaluation import alertes_manquees, fausses_alertes, mae, nb_surestimes, rmse, score_nasa
 
@@ -58,13 +60,18 @@ VERSION_CONTRAT = 1
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 
 # les modeles connus : cle (utilisee dans les noms de fichiers) -> nom affiche ; l'ordre sert a l'affichage
-# (les quatre modeles du notebook 05, section B, puis les deux reseaux du notebook 03b)
+# (les quatre modeles du notebook 05, section B, puis les reseaux du notebook 04h).
+# "lstm" est la moyenne de 5 LSTM (graines 42 a 46), le modele retenu ; "lstm_1_reseau" est UN seul de ces
+# LSTM (graine 42, memes reglages), ajoute le 2026-11-11 pour comparer « 1 LSTM » et « 5 LSTM » dans la demo
+# (il ne fait pas partie de l'evaluation de la Phase 4, voir src/evaluation_sous_jeu.py). Mis cote a cote,
+# « LSTM » tout court devenait ambigu : le nom affiche de "lstm" precise donc « 5 réseaux » (la cle ne change pas).
 MODELES_CONNUS = {
     "reference_naive": "Référence naïve (moyenne)",
     "random_forest": "Random Forest",
     "xgboost_phase3": "XGBoost",
     "lightgbm": "LightGBM",
-    "lstm": "LSTM",
+    "lstm": "LSTM (5 réseaux)",
+    "lstm_1_reseau": "LSTM (1 réseau)",
     "cnn1d": "CNN 1D",
 }
 
@@ -609,12 +616,17 @@ def lire_metadonnees(sous_jeu, modele, dossier=None):
     FileNotFoundError
         Si le fichier n'existe pas.
     ValueError
-        Si le contenu ne respecte pas le contrat.
+        Si le contenu est illisible ou ne respecte pas le contrat ; le message commence par le chemin du fichier.
     """
     chemin_json = chemin_metadonnees(sous_jeu, modele, dossier)
-    with open(chemin_json, "r", encoding="utf-8") as fichier:
-        meta = json.load(fichier)
-    valider_metadonnees(meta)
+    try:
+        with open(chemin_json, "r", encoding="utf-8") as fichier:
+            meta = json.load(fichier)
+        valider_metadonnees(meta)
+    except FileNotFoundError:
+        raise  # le message d'origine nomme deja le fichier absent
+    except ValueError as erreur:  # JSON mal forme, texte illisible ou contrat non respecte
+        raise ValueError(f"{chemin_json} : {erreur}") from erreur  # meme type, mais le fichier fautif est nomme
     return meta
 
 
@@ -642,11 +654,17 @@ def lire_predictions(sous_jeu, modele, dossier=None):
     FileNotFoundError
         Si l'un des deux fichiers n'existe pas.
     ValueError
-        Si le contenu ne respecte pas le contrat.
+        Si un fichier est illisible (gzip corrompu ou tronque, JSON mal forme) ou ne respecte pas le contrat ;
+        le message commence par le chemin du fichier fautif.
     """
     chemin_csv = chemin_predictions(sous_jeu, modele, dossier)
-    df = pd.read_csv(chemin_csv, compression="gzip")
-    valider_predictions(df)
+    try:
+        df = pd.read_csv(chemin_csv, compression="gzip")
+        valider_predictions(df)
+    except FileNotFoundError:
+        raise  # le message d'origine nomme deja le fichier absent
+    except (OSError, EOFError, zlib.error, ValueError) as erreur:  # gzip corrompu ou tronque, CSV illisible, contrat
+        raise ValueError(f"{chemin_csv} : {erreur}") from erreur  # un seul type d'erreur, avec le fichier fautif
 
     # types entiers pour les identifiants (le CSV peut les relire en reels selon les valeurs)
     for colonne in ["unit_number", "time_cycles", "regime"]:
@@ -709,7 +727,7 @@ def lister_predictions(dossier=None):
 # Metriques au dernier cycle (producteurs et controle de coherence)
 # ---------------------------------------------------------------------------------------------------
 
-def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seuil_alerte=30):
+def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Recalcule les metriques de test au dernier cycle observe de chaque moteur, comme `evaluer_sur_test`.
 
@@ -726,7 +744,7 @@ def metriques_dernier_cycle(df, plafond=PLAFOND_RUL, seuil_surestimation=20, seu
     seuil_surestimation : float, optionnel
         Seuil des surestimations dangereuses (20 cycles par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention pour les alertes (30 cycles par defaut, hypothese de travail).
+        Seuil d'intervention pour les alertes (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------

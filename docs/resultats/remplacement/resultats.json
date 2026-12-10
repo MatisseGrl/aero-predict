@@ -1,0 +1,458 @@
+{
+  "origine": {
+    "commit": "50cece8ca4d6cfb4ec15be8ae1fc73ce370bfb79",
+    "arbre_propre": true,
+    "statut_git": [],
+    "date": "2026-12-09T05:28:54",
+    "plateforme": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.13.9",
+    "nb_coeurs": 15,
+    "charge_1_min": 6.78
+  },
+  "etapes": {
+    "copie": {
+      "titre": "Copie du dépôt",
+      "duree_s": 0.74,
+      "nb_fichiers_copies": 379,
+      "dossiers_non_versionnes": {
+        "models": "copie",
+        "sorties": "copie"
+      }
+    },
+    "tests_base": {
+      "total": 495,
+      "passes": 494,
+      "echoues": 0,
+      "sautes": 0,
+      "xfail": 1,
+      "echecs": [],
+      "sautes_liste": [],
+      "code": 0,
+      "delai_depasse": false,
+      "duree_s": 231.07,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_base.xml tests",
+      "fin_sortie": [
+        "tests/test_page_estimer.py::test_avec_une_api_distante_le_calcul_passe_par_l_api",
+        "<environnement Python>/lib/python3.13/site-packages/httpx/_client.py:1144: StarletteDeprecationWarning: You should not use the 'timeout' argument with the TestClient. See https://github.com/Kludex/starlette/issues/1108 for more informati...",
+        "return self.request(",
+        "tests/test_pannes.py::test_poids_tenseur_ou_type_de_modele_inconnu",
+        "<copie temporaire du dépôt>/src/deep_learning.py:1806: UserWarning: Using a non-tuple sequence for multidimensional indexing is deprecated and will be changed in pytorch 2.9; use x[tuple(seq)] instead of x[seq]. In pytorch 2.9 this will ...",
+        "modele = creer_modele(contenu[\"type_modele\"], contenu[\"n_entrees\"], graine=0,",
+        "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+        "494 passed, 1 xfailed, 4 warnings in 228.85s (0:03:48)"
+      ],
+      "titre": "Suite de tests, copie intacte (référence)"
+    },
+    "remplacement": {
+      "titre": "Remplacement dans la copie (modification minimale)",
+      "duree_s": 0.01
+    },
+    "entrainement_arbres_fd001": {
+      "commande": "python scripts/generer_predictions_arbres.py --sous-jeux FD001",
+      "code": 1,
+      "delai_depasse": false,
+      "duree_s": 67.24,
+      "fin_sortie": [
+        "Test base (100 moteurs) : RMSE brute 20.45, plafonnee 19.31, NASA 902.7, surestimes > 20 : 11, alertes manquees : 7 | entrainement final 0.5 s",
+        "Traceback (most recent call last):",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1439, in <module>",
+        "main()",
+        "~~~~^^",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1424, in main",
+        "choix, resume = generer_predictions(arguments.sous_jeux)",
+        "~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 1198, in generer_predictions",
+        "metriques_test, test_dernier, durees_finales = evaluer_version_finale(",
+        "~~~~~~~~~~~~~~~~~~~~~~^",
+        "contexte, cle_modele, jeu, config, ecrire_contrat, resultats_cv[jeu], durees_preparation[jeu],",
+        "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "durees_cv[jeu],",
+        "^^^^^^^^^^^^^^^",
+        ")",
+        "^",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 886, in evaluer_version_finale",
+        "controle_reproduction = controler_reproduction(",
+        "cle_modele, jeu, metriques_test, attendus=attendus, references_plateforme=references_plateforme,",
+        ")",
+        "File \"<copie temporaire du dépôt>/scripts/generer_predictions_arbres.py\", line 398, in controler_reproduction",
+        "assert round(rmse_obtenu, 2) == attendu[\"rmse\"], (",
+        "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "AssertionError: FD001/xgboost_phase3/base : RMSE test 20.4492 au lieu de 19.7"
+      ],
+      "fichiers_reecrits": [
+        "sorties/predictions/FD001__random_forest.csv.gz",
+        "sorties/predictions/FD001__random_forest.json",
+        "sorties/predictions/FD001__reference_naive.csv.gz",
+        "sorties/predictions/FD001__reference_naive.json"
+      ],
+      "sortie_complete_lignes": 60,
+      "titre": "Entraînement des arbres de FD001"
+    },
+    "inference_directe": {
+      "code": 0,
+      "duree_s": 3.7,
+      "delai_depasse": false,
+      "fin_sortie": [
+        "SONDE_JSON:{\"chargement\": {\"ok\": true, \"duree_s\": 0.65, \"messages\": [\"XGBoost : configuration modifi\\u00e9e depuis l'entra\\u00eenement, entra\\u00een\\u00e9 sur train_FD001 en 0.4 s et sauvegard\\u00e9 (models/FD001__xgboost_phase3.joblib).\"], \"indisponibles\": {}, \"classe_estimateur\": \"lightgbm.sklearn..."
+      ],
+      "sonde": {
+        "chargement": {
+          "ok": true,
+          "duree_s": 0.65,
+          "messages": [
+            "XGBoost : configuration modifiée depuis l'entraînement, entraîné sur train_FD001 en 0.4 s et sauvegardé (models/FD001__xgboost_phase3.joblib)."
+          ],
+          "indisponibles": {},
+          "classe_estimateur": "lightgbm.sklearn.LGBMRegressor",
+          "nom_affiche_par_le_projet": "XGBoost",
+          "en_memoire": false,
+          "description": "LightGBM (reglages finaux 04g) (lightgbm, perte native)",
+          "nb_features": 31
+        },
+        "direct": {
+          "ok": true,
+          "nb_moteurs": 100,
+          "duree_s": 1.57,
+          "rmse": 12.7613,
+          "score_nasa": 234.63,
+          "nb_non_finies": 0,
+          "nb_intervalles": 100,
+          "natures_intervalle": {
+            "calibre": 100
+          },
+          "messages_intervalle": []
+        },
+        "intervalle": {
+          "ok": false,
+          "fichier_recalcule_par_l_essai": false,
+          "date_calibration": "2026-12-08",
+          "commit_calibration": "ac8a9b2f09fcd6effbbb08982ba932fbefbfe96b",
+          "demi_largeurs_de_la_cle": [
+            5.875144004821777,
+            10.358196258544922,
+            21.65131378173828,
+            15.935722351074219
+          ],
+          "demi_largeurs_lightgbm": [
+            6.167041346483801,
+            10.7691566834959,
+            21.188750906036375,
+            15.689727633252645
+          ],
+          "etat": "present, mais demi-largeurs calibrees pour l'ancien modele de la cle (fichier non recalcule : scripts/calibrer_intervalles.py n'est pas relance par l'essai)"
+        },
+        "journal": {
+          "ok": true,
+          "nb_evenements_prediction": 100
+        },
+        "explication": {
+          "ok": true,
+          "nb_variables": 31,
+          "ecart_additivite": 7.105427357601002e-14
+        },
+        "contrat": {
+          "ok": false,
+          "lecture_et_coherence_sans_erreur": true,
+          "nb_lignes": 13096,
+          "nom_affiche": "XGBoost",
+          "source": "scripts/generer_predictions_arbres.py",
+          "rmse_test_du_fichier": 12.779848667747835,
+          "fichier_reecrit_par_l_essai": false,
+          "date_du_fichier": "2026-12-08T17:36:23",
+          "etat": "fichier lu sans erreur, mais c'est celui de l'ancien modele (non reecrit par l'essai) : contrat non eprouve sur le remplacant"
+        }
+      },
+      "titre": "Inférence en direct (100 moteurs), journal, intervalle, explication, contrat"
+    },
+    "page_tester_un_moteur": {
+      "total": 2,
+      "passes": 2,
+      "echoues": 0,
+      "sautes": 0,
+      "xfail": 0,
+      "echecs": [],
+      "sautes_liste": [],
+      "code": 0,
+      "delai_depasse": false,
+      "duree_s": 3.63,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_page.xml tests/test_application.py::test_page_s_ouvre_sans_exception tests/test_application.py::test_un_moteur_de_fd001_se_predit",
+      "fin_sortie": [
+        ".. [100%]",
+        "2 passed in 2.26s"
+      ],
+      "titre": "Page « Tester un moteur » (AppTest)"
+    },
+    "rejeu_jury": {
+      "commande": "python scripts/rejouer_pour_le_jury.py",
+      "code": 1,
+      "delai_depasse": false,
+      "duree_s": 7.87,
+      "fin_sortie": [
+        "==============================================================================",
+        "REJEU POUR LE JURY - FD001 - 2026-12-09 05:34",
+        "==============================================================================",
+        "[1/3] Rechargement des modèles depuis models/ ...",
+        "terminé en 0.5 s",
+        "[2/3] Prédiction des moteurs de test de FD001 au dernier cycle, puis RMSE et score NASA ...",
+        "100 moteurs prédits en 2.3 s",
+        "modèle RMSE publié écart score NASA publié écart verdict",
+        "LSTM (5 réseaux) 11.16 11.16 -0.00 227.2 227.2 -0.0 identique au rapport",
+        "XGBoost 12.76 12.73 +0.03 234.6 223.5 +11.1 ECART",
+        "XGBoost : référence de cette plateforme (Darwin/arm64) 12.78 / 232.5, écart -0.0185 / +2.11 (tolérance d'arrondi 0.005 / 0.1).",
+        "XGBoost : référence d'origine d'une autre machine (colonne « publié ») 12.73 / 223.5.",
+        "[3/3] Latence de 240 prédictions, une série de l'archive (préparation + modèle) ...",
+        "modèle médiane p95 max archive médiane / p95 verdict (objectif 200 ms au p95)",
+        "LSTM (5 réseaux) 13.1 ms 13.7 ms 14.9 ms 13.4 / 14.2 ms (2026-12-08) objectif tenu",
+        "rapport direct / archive : médiane x1.0, p95 x1.0 ; plage du p95 archivé entre 3 séries : 14.0 à 15.4 ms (étendue 1.5 ms)",
+        "cohérence (règle : p95 direct <= 1.5 x plus grand p95 des séries archivées, soit 23.1 ms ; ici x0.89) : cohérent",
+        "XGBoost 5.9 ms 6.4 ms 7.8 ms 6.4 / 7.1 ms (2026-12-08) objectif tenu",
+        "rapport direct / archive : médiane x0.9, p95 x0.9 ; plage du p95 archivé entre 3 séries : 6.9 à 8.0 ms (étendue 1.1 ms)",
+        "cohérence (règle : p95 direct <= 1.5 x plus grand p95 des séries archivées, soit 12.0 ms ; ici x0.80) : cohérent",
+        "charge de la machine (os.getloadavg, 1 / 5 / 15 min) : 27.97 / 13.49 / 9.41 pour 15 coeurs logiques",
+        "COHÉRENCE DIRECT / ARCHIVE : cohérent",
+        "==============================================================================",
+        "1 ligne(s) en ECART. Durée totale (imports compris) : 7.5 s",
+        "=============================================================================="
+      ],
+      "fichiers_reecrits": [],
+      "sortie_complete_lignes": 31,
+      "titre": "Rejeu pour le jury (FD001)"
+    },
+    "tests_apres": {
+      "total": 495,
+      "passes": 480,
+      "echoues": 12,
+      "sautes": 2,
+      "xfail": 1,
+      "echecs": [
+        {
+          "test": "tests.test_anti_triche::test_cycles_futurs_sans_effet",
+          "message": "AssertionError: xgboost_phase3 assert np.float64(1.83859030808145) <= 0.0001"
+        },
+        {
+          "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD001-xgboost_phase3]",
+          "message": "AssertionError: FD001/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.024358 123.185768 1.838590 1 xgboost_phase3 30 118.843897 117.957077 0.886820 2 xgboost_phase3 31 118.620228 118.303955 0.316272 3 xgboost_phase3 15 125.887042 124.9985..."
+        },
+        {
+          "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD002-xgboost_phase3]",
+          "message": "AssertionError: FD002/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 123.851766 125.358162 1.506396 1 xgboost_phase3 30 122.341369 124.310524 1.969155 2 xgboost_phase3 31 125.648763 126.872375 1.223612 3 xgboost_phase3 129 115.696143 118.463..."
+        },
+        {
+          "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD003-xgboost_phase3]",
+          "message": "AssertionError: FD003/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 126.087672 125.295105 0.792567 1 xgboost_phase3 30 125.946944 125.382965 0.563979 2 xgboost_phase3 31 125.567631 124.988708 0.578923 3 xgboost_phase3 116 124.197857 122.456..."
+        },
+        {
+          "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD004-xgboost_phase3]",
+          "message": "AssertionError: FD004/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.192170 125.636009 0.443840 1 xgboost_phase3 30 121.985030 122.769836 0.784806 2 xgboost_phase3 31 124.517136 124.605743 0.088608 3 xgboost_phase3 115 121.248334 119.770..."
+        },
+        {
+          "test": "tests.test_api::test_sante_est_degrade_quand_un_modele_present_est_illisible",
+          "message": "AssertionError: assert 'degrade' == 'ok' - ok + degrade"
+        },
+        {
+          "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD001]",
+          "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 2.842171e-14 True sorties/predictions/FD001__random_forest.c..."
+        },
+        {
+          "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD002]",
+          "message": "AssertionError: FD002, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 258 0.000000e+00 True sorties/predictions/FD002__reference_naive.csv.gz 1 random_forest Random Forest 258 2.842171e-14 True sorties/predictions/FD002__random_forest..."
+        },
+        {
+          "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD003]",
+          "message": "AssertionError: FD003, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 233 1.421085e-14 True sorties/predictions/FD003__reference_naive.csv.gz 1 random_forest Random Forest 233 2.842171e-14 True sorties/predictions/FD003__random_forest..."
+        },
+        {
+          "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD004]",
+          "message": "AssertionError: FD004, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 230 0.000000e+00 True sorties/predictions/FD004__reference_naive.csv.gz 1 random_forest Random Forest 230 4.263256e-14 True sorties/predictions/FD004__random_forest..."
+        },
+        {
+          "test": "tests.test_evaluation_sous_jeu::test_modele_sans_reseau_s_execute",
+          "message": "AssertionError: La prédiction recalculée diffère du fichier de la démo."
+        },
+        {
+          "test": "tests.test_mesures::test_rejeu_reel_xgboost_sur_la_plateforme_courante",
+          "message": "AssertionError: {'rmse': 12.761303514546174, 'score_nasa': 234.63180514798017, 'ecart_rmse': 0.03130351454617397, 'ecart_nasa': 11.131805147980174, ...} assert 'ECART' == 'identique à ...te plateforme' - identique à la référence de cette plateforme + ECART"
+        }
+      ],
+      "sautes_liste": [
+        {
+          "test": "tests.test_explicabilite::test_additivite_sur_les_vrais_modeles[xgboost_phase3-FD003]",
+          "message": "modele xgboost_phase3 de FD003 indisponible (lancer python scripts/preparer_demo.py)"
+        },
+        {
+          "test": "tests.test_explicabilite::test_additivite_sur_les_vrais_modeles[xgboost_phase3-FD004]",
+          "message": "modele xgboost_phase3 de FD004 indisponible (lancer python scripts/preparer_demo.py)"
+        }
+      ],
+      "code": 1,
+      "delai_depasse": false,
+      "duree_s": 166.74,
+      "commande": "python -m pytest -q -p no:cacheprovider --junitxml <copie temporaire du dépôt>/junit_apres.xml tests",
+      "fin_sortie": [
+        "FAILED tests/test_api.py::test_sante_est_degrade_quand_un_modele_present_est_illisible",
+        "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD001]",
+        "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD002]",
+        "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD003]",
+        "FAILED tests/test_evaluation_sous_jeu.py::test_verifier_moteur_egal_fichiers_demo[FD004]",
+        "FAILED tests/test_evaluation_sous_jeu.py::test_modele_sans_reseau_s_execute",
+        "FAILED tests/test_mesures.py::test_rejeu_reel_xgboost_sur_la_plateforme_courante",
+        "12 failed, 480 passed, 2 skipped, 1 xfailed, 4 warnings in 164.92s (0:02:44)"
+      ],
+      "titre": "Suite de tests, après remplacement"
+    }
+  },
+  "ordre_etapes": [
+    "copie",
+    "tests_base",
+    "remplacement",
+    "entrainement_arbres_fd001",
+    "inference_directe",
+    "page_tester_un_moteur",
+    "rejeu_jury",
+    "tests_apres"
+  ],
+  "echecs_nouveaux": [
+    {
+      "test": "tests.test_anti_triche::test_cycles_futurs_sans_effet",
+      "message": "AssertionError: xgboost_phase3 assert np.float64(1.83859030808145) <= 0.0001"
+    },
+    {
+      "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD001-xgboost_phase3]",
+      "message": "AssertionError: FD001/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.024358 123.185768 1.838590 1 xgboost_phase3 30 118.843897 117.957077 0.886820 2 xgboost_phase3 31 118.620228 118.303955 0.316272 3 xgboost_phase3 15 125.887042 124.9985..."
+    },
+    {
+      "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD002-xgboost_phase3]",
+      "message": "AssertionError: FD002/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 123.851766 125.358162 1.506396 1 xgboost_phase3 30 122.341369 124.310524 1.969155 2 xgboost_phase3 31 125.648763 126.872375 1.223612 3 xgboost_phase3 129 115.696143 118.463..."
+    },
+    {
+      "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD003-xgboost_phase3]",
+      "message": "AssertionError: FD003/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 126.087672 125.295105 0.792567 1 xgboost_phase3 30 125.946944 125.382965 0.563979 2 xgboost_phase3 31 125.567631 124.988708 0.578923 3 xgboost_phase3 116 124.197857 122.456..."
+    },
+    {
+      "test": "tests.test_anti_triche::test_direct_egal_precalcule[FD004-xgboost_phase3]",
+      "message": "AssertionError: FD004/xgboost_phase3, moteur 1 : modele time_cycles rul_directe rul_precalculee ecart_absolu 0 xgboost_phase3 1 125.192170 125.636009 0.443840 1 xgboost_phase3 30 121.985030 122.769836 0.784806 2 xgboost_phase3 31 124.517136 124.605743 0.088608 3 xgboost_phase3 115 121.248334 119.770..."
+    },
+    {
+      "test": "tests.test_api::test_sante_est_degrade_quand_un_modele_present_est_illisible",
+      "message": "AssertionError: assert 'degrade' == 'ok' - ok + degrade"
+    },
+    {
+      "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD001]",
+      "message": "AssertionError: FD001, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 31 0.000000e+00 True sorties/predictions/FD001__reference_naive.csv.gz 1 random_forest Random Forest 31 2.842171e-14 True sorties/predictions/FD001__random_forest.c..."
+    },
+    {
+      "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD002]",
+      "message": "AssertionError: FD002, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 258 0.000000e+00 True sorties/predictions/FD002__reference_naive.csv.gz 1 random_forest Random Forest 258 2.842171e-14 True sorties/predictions/FD002__random_forest..."
+    },
+    {
+      "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD003]",
+      "message": "AssertionError: FD003, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 233 1.421085e-14 True sorties/predictions/FD003__reference_naive.csv.gz 1 random_forest Random Forest 233 2.842171e-14 True sorties/predictions/FD003__random_forest..."
+    },
+    {
+      "test": "tests.test_evaluation_sous_jeu::test_verifier_moteur_egal_fichiers_demo[FD004]",
+      "message": "AssertionError: FD004, moteur 1 : cle modele nb_cycles_compares ecart_max identique fichier 0 reference_naive Référence naïve (moyenne) 230 0.000000e+00 True sorties/predictions/FD004__reference_naive.csv.gz 1 random_forest Random Forest 230 4.263256e-14 True sorties/predictions/FD004__random_forest..."
+    },
+    {
+      "test": "tests.test_evaluation_sous_jeu::test_modele_sans_reseau_s_execute",
+      "message": "AssertionError: La prédiction recalculée diffère du fichier de la démo."
+    },
+    {
+      "test": "tests.test_mesures::test_rejeu_reel_xgboost_sur_la_plateforme_courante",
+      "message": "AssertionError: {'rmse': 12.761303514546174, 'score_nasa': 234.63180514798017, 'ecart_rmse': 0.03130351454617397, 'ecart_nasa': 11.131805147980174, ...} assert 'ECART' == 'identique à ...te plateforme' - identique à la référence de cette plateforme + ECART"
+    }
+  ],
+  "sautes_nouveaux": [
+    {
+      "test": "tests.test_explicabilite::test_additivite_sur_les_vrais_modeles[xgboost_phase3-FD003]",
+      "message": "modele xgboost_phase3 de FD003 indisponible (lancer python scripts/preparer_demo.py)"
+    },
+    {
+      "test": "tests.test_explicabilite::test_additivite_sur_les_vrais_modeles[xgboost_phase3-FD004]",
+      "message": "modele xgboost_phase3 de FD004 indisponible (lancer python scripts/preparer_demo.py)"
+    }
+  ],
+  "fichiers_cle": {
+    "FD001": {
+      "reecrits": [],
+      "non_reecrits": [
+        "FD001__xgboost_phase3.csv.gz",
+        "FD001__xgboost_phase3.json"
+      ]
+    },
+    "FD002": {
+      "reecrits": [],
+      "non_reecrits": [
+        "FD002__xgboost_phase3.csv.gz",
+        "FD002__xgboost_phase3.json"
+      ]
+    },
+    "FD003": {
+      "reecrits": [],
+      "non_reecrits": [
+        "FD003__xgboost_phase3.csv.gz",
+        "FD003__xgboost_phase3.json"
+      ]
+    },
+    "FD004": {
+      "reecrits": [],
+      "non_reecrits": [
+        "FD004__xgboost_phase3.csv.gz",
+        "FD004__xgboost_phase3.json"
+      ]
+    }
+  },
+  "barrieres": [
+    {
+      "fichier": "scripts/generer_predictions_arbres.py",
+      "repere": "ATTENDU_FD001",
+      "role": "chiffres de test publies de XGBoost (jeux « base » 19.70 / 852.9 / 9 et « ecart_initial_20 » 13.10 / 237.0 / 2), controles par egalite stricte dans controler_reproduction : c'est ce controle qui arrete l'entrainement",
+      "trouve": true
+    },
+    {
+      "fichier": "scripts/generer_predictions_arbres.py",
+      "repere": "ATTENDU_FD001_FINAL",
+      "role": "chiffres finaux de XGBoost (12.73 / 223.5 / 2), rappeles dans les messages du controle",
+      "trouve": true
+    },
+    {
+      "fichier": "scripts/generer_predictions_arbres.py",
+      "repere": "REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME",
+      "role": "references par plateforme de XGBoost final (Darwin arm64 et Linux x86_64) : le controle de reproduction et le rejeu du jury les lisent",
+      "trouve": true
+    },
+    {
+      "fichier": "scripts/rejouer_pour_le_jury.py",
+      "repere": "PUBLIE",
+      "role": "chiffres publies repris par le rejeu pour le jury et par test_mesures",
+      "trouve": true
+    },
+    {
+      "fichier": "src/contrat_predictions.py",
+      "repere": "MODELES_CONNUS",
+      "role": "nom affiche de la cle xgboost_phase3 (« XGBoost ») : inchange par l'essai, donc affiche pour un modele LightGBM",
+      "trouve": true
+    },
+    {
+      "fichier": "docs/resultats/intervalles/intervalles_FD001.json",
+      "repere": "xgboost_phase3",
+      "role": "demi-largeurs d'intervalle calibrees sur les residus de l'ancien XGBoost, lues par la cle",
+      "trouve": true
+    }
+  ],
+  "arret_entrainement": {
+    "message": "AssertionError: FD001/xgboost_phase3/base : RMSE test 20.4492 au lieu de 19.7",
+    "chiffre_fige": "19.7",
+    "constante": "ATTENDU_FD001[(\"xgboost_phase3\", \"base\")]"
+  },
+  "modification": {
+    "fichiers": [
+      "scripts/generer_predictions_arbres.py"
+    ],
+    "lignes_ajoutees": 2,
+    "lignes_supprimees": 2,
+    "diff": "--- a/scripts/generer_predictions_arbres.py\n+++ b/scripts/generer_predictions_arbres.py\n@@ -107,3 +107,3 @@\n     \"random_forest\": CONFIG_RANDOM_FOREST_BASE,\n-    \"xgboost_phase3\": CONFIG_PHASE3,\n+    \"xgboost_phase3\": CONFIG_LIGHTGBM_BASE,\n     \"lightgbm\": CONFIG_LIGHTGBM_BASE,\n--- a/scripts/generer_predictions_arbres.py\n+++ b/scripts/generer_predictions_arbres.py\n@@ -117,3 +117,3 @@\n     \"random_forest\": CONFIG_RANDOM_FOREST_FINAL,\n-    \"xgboost_phase3\": CONFIG_XGBOOST_FINAL,\n+    \"xgboost_phase3\": CONFIG_LIGHTGBM_FINAL,\n     \"lightgbm\": CONFIG_LIGHTGBM_FINAL,"
+  },
+  "depot_inchange": true,
+  "statut_git_identique": true,
+  "duree_totale_s": 481.2
+}

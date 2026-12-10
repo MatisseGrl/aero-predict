@@ -1,0 +1,92 @@
+/* Feuille de style commune des 15 documents a deposer (PDF A4, imprimes par Chrome sans interface). */
+@page { size: A4; margin: 14mm; }
+
+html { font-size: 9.5pt; }
+body {
+  font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 9.5pt; line-height: 1.3; color: #111; margin: 0;
+}
+
+/* Titres sobres */
+h1 { font-size: 13pt; margin: 8pt 0 3pt; }
+h2 { font-size: 11pt; margin: 8pt 0 3pt; border-bottom: 0.5pt solid #888; padding-bottom: 1pt; }
+h3 { font-size: 9.5pt; margin: 6pt 0 2pt; }
+h1, h2, h3 { break-after: avoid; }
+p { margin: 2pt 0 4pt; }
+ul, ol { margin: 2pt 0 4pt; padding-left: 16pt; }
+li { margin: 0; }
+a { color: #111; text-decoration: underline; }
+code { font-family: Menlo, Consolas, monospace; font-size: 8.3pt; background: #f2f2f2; padding: 0 1pt; }
+/* chemins et noms de tests longs : coupure possible en fin de ligne, sans caractere invisible dans la source.
+   LIMITE : cela vaut pour les paragraphes et les listes, PAS pour les cellules de tableau (mise en page auto : la
+   largeur minimale de la cellule ne change pas, un code trop long sort du tableau et Chrome rogne la fin).
+   Limiter `anywhere` aux cellules fait depasser 208, 311 et 312. Le test de tests/test_livrables.py verifie que
+   chaque fragment de code des sources se retrouve en entier dans le PDF : un code rogne fait echouer le test. */
+code { overflow-wrap: break-word; }
+pre { font-size: 8pt; background: #f2f2f2; padding: 3pt; white-space: pre-wrap; }
+img { max-width: 100%; }
+
+/* Bandeau d'en-tete genere par le script */
+.bandeau {
+  border: 0.6pt solid #333; background: #f4f4f4; padding: 3pt 6pt; margin-bottom: 6pt;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8pt;
+}
+.bandeau .projet { font-size: 8pt; color: #333; }
+.bandeau .titre { font-size: 11pt; font-weight: bold; }
+.bandeau .meta { font-size: 7.5pt; color: #333; text-align: right; }
+
+/* Tableaux denses */
+table { border-collapse: collapse; width: 100%; font-size: 8.3pt; margin: 3pt 0 5pt; }
+th, td { border: 0.4pt solid #777; padding: 1.5pt 3pt; text-align: left; vertical-align: top; }
+th { background: #e4e4e4; font-weight: bold; }
+/* pandoc ecrit des largeurs de colonnes egales : on les ignore, la largeur suit le contenu */
+colgroup { display: none; }
+table { table-layout: auto; }
+tr { break-inside: avoid; }
+thead { display: table-header-group; }
+
+/* Texte de 8 pt pour les sources */
+.petit { font-size: 8pt; color: #333; }
+
+/* Encadre court */
+.note { border: 0.6pt solid #555; border-left: 3pt solid #333; background: #fafafa; padding: 2pt 5pt; margin: 4pt 0; }
+
+/* Architecture fonctionnelle a 5 zones, dans cet ordre dans le HTML :
+   1 IHM, 2 Interface partenaire, 3 Securite, 4 Coeur de metier, 5 Donnees. */
+.zones {
+  display: grid; gap: 4pt; margin: 4pt 0;
+  grid-template-columns: 1fr 3fr 1.5fr;
+  grid-template-areas: "ihm ihm part" "sec coeur don";
+}
+.zone { border: 0.7pt solid #333; padding: 3pt 5pt; font-size: 8.3pt; background: #fff; break-inside: avoid; }
+.zone > strong:first-child, .zone > .titre-zone { display: block; border-bottom: 0.4pt solid #888; margin-bottom: 2pt; font-size: 8.8pt; }
+.zone ul { padding-left: 11pt; margin: 1pt 0; }
+.zone:nth-child(1) { grid-area: ihm; background: #f0f0f0; }
+.zone:nth-child(2) { grid-area: part; background: #f7f7f7; }
+.zone:nth-child(3) { grid-area: sec; background: #ececec; }
+.zone:nth-child(4) { grid-area: coeur; background: #fff; }
+.zone:nth-child(5) { grid-area: don; background: #f0f0f0; }
+
+/* Architecture technique : boites reliees par des fleches. Une .fleche entre deux .boite. */
+.flux { display: flex; flex-wrap: wrap; align-items: stretch; gap: 3pt; margin: 4pt 0; }
+.boite { border: 0.7pt solid #333; padding: 3pt 5pt; font-size: 8.3pt; background: #f7f7f7; flex: 1 1 60pt; break-inside: avoid; }
+.boite strong { display: block; }
+.fleche { align-self: center; font-size: 12pt; font-weight: bold; padding: 0 1pt; }
+.fleche::before { content: "\2192"; }
+
+/* Pastilles de statut : le libelle est ecrit, la couleur ne porte pas seule l'information.
+   La bordure change de style (pleine, tiretee, pointillee, double) pour rester distincte en noir et blanc. */
+[class^="st-"], [class*=" st-"] {
+  display: inline-block; font-size: 7.5pt; font-weight: bold; line-height: 1.2;
+  padding: 0 4pt; border-radius: 6pt; border: 0.8pt solid #333; white-space: nowrap;
+}
+.st-livre { background: #cfe8cf; border-style: solid; }
+.st-partiel { background: #fbe7b0; border-style: dashed; }
+.st-non-livre { background: #f4c4c4; border-style: double; border-width: 2pt; }
+.st-externe { background: #d8e1f3; border-style: dotted; border-width: 1.2pt; }
+.st-integre { background: #cfe8cf; border-style: solid; }
+.st-non-integre { background: #f4c4c4; border-style: double; border-width: 2pt; }
+.st-simule { background: #e8dcf3; border-style: dashed; }
+.st-preenregistre { background: #e9e9e9; border-style: dotted; border-width: 1.2pt; }
+.st-tiers { background: #d8e1f3; border-style: dashed; }
+.st-non-fonctionnel { background: #f4c4c4; border-style: solid; text-decoration: line-through; }
