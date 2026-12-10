@@ -1,5 +1,5 @@
-// expliquer.js : l'onglet « Expliquer une prédiction ». Il explique le moteur et le cycle COURANTS de l'onglet
-// « Suivre un moteur » : quels capteurs poussent la RUL prédite vers le haut ou vers le bas.
+// expliquer.js : l'onglet « Explication ». Il explique le moteur et le cycle COURANTS de l'onglet
+// « Diagnostic » : quels capteurs poussent la RUL prédite vers le haut ou vers le bas.
 //
 // L'appel à l'API (POST /expliquer) n'est fait qu'À LA DEMANDE (bouton « Expliquer ce cycle », ou changement de modèle),
 // jamais à chaque pas du rejeu. Il n'envoie que les cycles reçus jusqu'à t, comme le rejeu (voir suivi.js, lireContexte).
@@ -20,11 +20,11 @@ const NB_VARIABLES = 8; // capteurs détaillés dans la cascade ; les autres son
 const NB_LIGNES_CLASSEMENT = 10; // lignes du classement global dessinées (le tableau les donne toutes)
 const SEUIL_COMPLETUDE = 0.02; // écart de complétude accepté par les tests (tests/test_explicabilite_reseaux.py), en cycles
 const SEUIL_ADDITIVITE = 0.001; // écart d'additivité accepté pour les arbres (tests/test_api_explication.py), en cycles
-const MESSAGE_AUCUN_MOTEUR = "Aucun moteur chargé. Dans « Suivre un moteur », choisissez un moteur, faites avancer le rejeu jusqu'au cycle voulu, puis cliquez sur « Expliquer ce cycle ».";
+const MESSAGE_AUCUN_MOTEUR = "Aucun moteur n'est chargé. Lancez d'abord un diagnostic : testez un moteur au hasard ou déposez un fichier de mesures, laissez le rejeu avancer jusqu'au cycle voulu, puis revenez ici.";
 
 // Les modèles qu'on peut expliquer, par mode (clés de l'API). Random Forest et la référence naïve n'ont pas d'explication.
 const MODELES_ORIGINE = [
-  { cle: "lstm", nom: "LSTM (5 réseaux), modèle retenu" },
+  { cle: "lstm", nom: "LSTM (5 réseaux)" }, // sans « modèle retenu » : la décision n'est actée que sur FD001 et FD002 (voir RESERVE_RETENU dans pur.js)
   { cle: "cnn1d", nom: "CNN 1D" },
   { cle: "xgboost_phase3", nom: "XGBoost" },
   { cle: "lightgbm", nom: "LightGBM" },
@@ -56,7 +56,7 @@ const el = {};
 function trouverElements() {
   const ids = {
     erreur: "exp-erreur", contexte: "exp-contexte", modele: "exp-modele", calculer: "exp-calculer",
-    chargement: "exp-chargement", vide: "exp-vide", resultat: "exp-resultat", titre: "exp-titre", brut: "exp-brut",
+    chargement: "exp-chargement", vide: "exp-vide", videBloc: "exp-vide-bloc", videTitre: "exp-vide-titre", allerDiagnostic: "exp-aller-diagnostic", resultat: "exp-resultat", titre: "exp-titre", brut: "exp-brut",
     fiabilite: "exp-fiabilite", avertissements: "exp-avertissements", listeAvertissements: "exp-liste-avertissements",
     cascade: "exp-cascade", tableau: "exp-tableau", fenetreBloc: "exp-fenetre-bloc", fenetre: "exp-fenetre",
     fenetreTableau: "exp-fenetre-tableau",
@@ -167,7 +167,7 @@ function afficherContexte(contexte) {
   if (contexte.origineConnue) {
     mode = "premier vol connu";
   }
-  el.contexte.textContent = contexte.description + " · " + contexte.sousJeu + " · cycle " + contexte.cycle + " · mode " + mode;
+  el.contexte.textContent = "Moteur expliqué : " + contexte.description + ", sous-jeu " + contexte.sousJeu + ", au cycle " + contexte.cycle + " (mode " + mode + ").";
   if (etat.occupe) {
     el.calculer.setAttribute("aria-disabled", "true");
   } else {
@@ -183,7 +183,16 @@ function afficherContexte(contexte) {
  */
 function afficherVide(message, annoncer) {
   el.vide.textContent = message;
-  el.vide.hidden = false;
+  el.videBloc.hidden = false;
+  // le bouton vers le diagnostic n'a de sens que sans moteur chargé
+  el.allerDiagnostic.hidden = etat.contexte !== null;
+  if (etat.contexte === null) {
+    el.videTitre.textContent = "Lancez d'abord un diagnostic";
+  } else if (annoncer) {
+    el.videTitre.textContent = "Explication indisponible pour ce modèle";
+  } else {
+    el.videTitre.textContent = "Explication pas encore calculée";
+  }
   el.resultat.hidden = true;
   el.global.hidden = true;
   etat.affiche = null;
@@ -217,7 +226,7 @@ export function ouvrirExplication() {
   if (etat.cache[cle]) {
     afficher(etat.cache[cle], etat.contexte, cle);
   } else if (!etat.affiche || etat.affiche.cle !== cle) {
-    afficherVide("Cliquez sur « Expliquer ce cycle » pour calculer l'explication du cycle " + etat.contexte.cycle + ".", false);
+    afficherVide("Cliquez sur « Expliquer ce cycle » pour calculer l'explication du cycle " + etat.contexte.cycle + ". Le calcul prend quelques secondes.", false);
   }
 }
 
@@ -327,7 +336,7 @@ function afficher(reponse, contexte, cle) {
     majStatuts();
     return;
   }
-  el.vide.hidden = true;
+  el.videBloc.hidden = true;
   el.resultat.hidden = false;
   el.titre.textContent = modele.nom + " prédit " + fr(modele.prediction_affichee, 1) + " cycles au cycle " + reponse.cycle_final;
   majNoteSortieBrute(modele);
@@ -377,7 +386,7 @@ function majAvertissements(reponse) {
   const fiabilite = reponse.fiabilite;
   el.fiabilite.hidden = !(fiabilite && !fiabilite.fiable);
   if (fiabilite && !fiabilite.fiable) {
-    el.fiabilite.textContent = "⚠ Suivi peu fiable : " + fiabilite.nb_vols + " vols observés, au moins " + fiabilite.nb_vols_min + " demandés. L'explication décrit ce que le modèle fait de ces mesures, sans plus de garantie.";
+    el.fiabilite.textContent = "Suivi peu fiable : " + fiabilite.nb_vols + " vols observés, au moins " + fiabilite.nb_vols_min + " sont demandés. L'explication décrit ce que le modèle fait de ces mesures, sans plus de garantie.";
   }
   vider(el.listeAvertissements);
   for (let i = 0; i < reponse.avertissements.length; i++) {
@@ -625,6 +634,10 @@ export function demarrerExplication() {
   remplirModeles(true);
   afficherContexte(null);
   afficherVide(MESSAGE_AUCUN_MOTEUR, false);
+  // le bouton de l'état vide renvoie vers l'onglet Diagnostic (principal.js écoute cet événement)
+  el.allerDiagnostic.addEventListener("click", function () {
+    document.dispatchEvent(new CustomEvent("aero:ouvrir-onglet", { detail: { onglet: "suivi" } }));
+  });
   el.modele.addEventListener("change", lancerExplication); // changer de modèle est une demande de la personne
   el.calculer.addEventListener("click", function () {
     if (el.calculer.getAttribute("aria-disabled") === "true") {

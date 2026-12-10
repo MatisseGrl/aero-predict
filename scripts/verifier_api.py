@@ -9,7 +9,7 @@ Appels faits, sur le moteur 1 du jeu de test de FD001 (obtenu par GET /moteurs-t
 ne construit aucun chemin de fichier de test, regle EX-10) :
   1. GET /sante et GET /docs doivent repondre 200 ;
   2. POST /predire sans origine, sous-jeu FD001 ;
-  3. POST /predire avec origine connue, sous-jeu FD001 ;
+  3. POST /predire avec origine connue, sous-jeu FD001 (la reponse doit contenir xgboost_phase3 et lightgbm, sauf --sans-arbres) ;
   4. POST /predire en detection automatique du sous-jeu (sans origine) ;
   5. POST /predire sur un suivi qui commence au cycle 11 (le premier vol n'est pas connu), en detection automatique.
 Chaque reponse doit contenir au moins un modele, et chaque RUL doit etre un nombre fini. Sinon, le script s'arrete avec le code 1.
@@ -282,7 +282,7 @@ def attendre_sante(base, processus=None):
     raise RuntimeError("Pas de reponse de " + base + "/sante en " + str(DELAI_DEMARRAGE_S) + " s.")
 
 
-def verifier_prediction(nom, base, corps, mode_attendu=None):
+def verifier_prediction(nom, base, corps, mode_attendu=None, modeles_attendus=None):
     """
     Envoie un POST /predire, affiche la reponse et verifie que chaque RUL est un nombre fini.
 
@@ -296,6 +296,8 @@ def verifier_prediction(nom, base, corps, mode_attendu=None):
         Corps JSON de la requete.
     mode_attendu : str, optional
         Si donne, le champ « mode » de la reponse doit lui etre egal.
+    modeles_attendus : list de str, optional
+        Si donne, chacune de ces cles de modele doit figurer dans « modeles » de la reponse (sinon : un probleme).
 
     Returns
     -------
@@ -319,6 +321,10 @@ def verifier_prediction(nom, base, corps, mode_attendu=None):
     modeles = reponse.get("modeles", {})
     if len(modeles) == 0:
         problemes.append(nom + " : aucun modele dans la reponse")
+    if modeles_attendus is not None:
+        for cle in modeles_attendus:
+            if cle not in modeles:
+                problemes.append(nom + " : le modele « " + cle + " » est attendu et absent de la reponse")
     for cle in modeles:
         rul = modeles[cle].get("rul")
         print("    " + cle + " : RUL " + str(rul))
@@ -328,7 +334,11 @@ def verifier_prediction(nom, base, corps, mode_attendu=None):
     return problemes
 
 
-def verifier(base, avec_interface=True, securite=False, cle_supervision=None, origine_autorisee=None):
+# modeles a arbres que l'image Docker embarque et doit servir en mode « origine connue » (le Random Forest, lourd, n'y est pas)
+ARBRES_ATTENDUS_ORIGINE_CONNUE = ["xgboost_phase3", "lightgbm"]
+
+
+def verifier(base, avec_interface=True, securite=False, cle_supervision=None, origine_autorisee=None, arbres_attendus=True):
     """
     Passe tous les controles sur le service qui repond a l'adresse `base`.
 
@@ -342,6 +352,9 @@ def verifier(base, avec_interface=True, securite=False, cle_supervision=None, or
         Vrai : controle aussi la lecture ouverte, la supervision protegee et le CORS (service configure comme en production).
     cle_supervision, origine_autorisee : str, optional
         La cle de supervision et l'origine CORS du service, pour les controles de securite.
+    arbres_attendus : bool, optional
+        Vrai (defaut) : le mode origine connue doit servir XGBoost et LightGBM (image Docker, depot complet). Faux pour un
+        service lance sans ces modeles (option --sans-arbres).
 
     Returns
     -------
@@ -349,6 +362,9 @@ def verifier(base, avec_interface=True, securite=False, cle_supervision=None, or
         Les problemes trouves (liste vide si tout passe).
     """
     problemes = []
+    attendus = None
+    if arbres_attendus:
+        attendus = ARBRES_ATTENDUS_ORIGINE_CONNUE
     sante = attendre_sante(base)
     print("--- /sante : " + json.dumps(sante, ensure_ascii=False)[:400])
     if sante.get("statut") not in ("ok", "degrade"):
@@ -362,7 +378,7 @@ def verifier(base, avec_interface=True, securite=False, cle_supervision=None, or
     problemes = problemes + verifier_prediction(
         "sans origine, FD001", base, {"sous_jeu": "FD001", "origine_connue": False, "mesures": lignes}, "sans_origine")
     problemes = problemes + verifier_prediction(
-        "origine connue, FD001", base, {"sous_jeu": "FD001", "origine_connue": True, "mesures": lignes}, "origine_connue")
+        "origine connue, FD001", base, {"sous_jeu": "FD001", "origine_connue": True, "mesures": lignes}, "origine_connue", attendus)
     problemes = problemes + verifier_prediction(
         "auto (sous-jeu detecte)", base, {"sous_jeu": "auto", "origine_connue": False, "mesures": lignes}, "sans_origine")
     problemes = problemes + verifier_prediction(
@@ -413,6 +429,8 @@ def main():
     analyseur.add_argument("--url", default=None, help="adresse d'un service deja lance (sinon : lance l'API en local)")
     analyseur.add_argument("--sans-interface", action="store_true",
                            help="par defaut, controle aussi que / redirige vers /interface/ et que /interface/ est la page web de l'API (HTML, lang=fr) ; cette option saute ce controle (API sans interface web)")
+    analyseur.add_argument("--sans-arbres", action="store_true",
+                           help="par defaut, exige que le mode origine connue serve XGBoost et LightGBM ; cette option saute ce controle (service lance sans ces modeles)")
     analyseur.add_argument("--securite", action="store_true",
                            help="controle aussi la lecture ouverte, la supervision protegee par cle et le CORS")
     analyseur.add_argument("--cle-supervision", default=None,
@@ -442,7 +460,8 @@ def main():
             processus = lancer_serveur_local(port, dossier.name, environnement_supplementaire=supplement)
             base = "http://127.0.0.1:" + str(port)
             attendre_sante(base, processus)
-        problemes = verifier(base, not arguments.sans_interface, arguments.securite, cle, arguments.origine_autorisee)
+        problemes = verifier(base, not arguments.sans_interface, arguments.securite, cle, arguments.origine_autorisee,
+                             not arguments.sans_arbres)
     except (RuntimeError, OSError, ValueError) as erreur:
         problemes = ["echec : " + str(erreur)]
     finally:

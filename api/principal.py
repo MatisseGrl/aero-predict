@@ -1782,6 +1782,22 @@ ORIGINES_CORS = securite.origines_configurees()
 installer_middlewares(app, ORIGINES_CORS)
 
 
+def journaliser_erreur_base_une_fois(texte):
+    """
+    Ecrit « erreur_serveur » au journal pour une base inaccessible, UNE seule fois par etat d'erreur (pas a chaque appel).
+
+    Commun a /sante et a GET /historique : meme texte d'erreur = meme etat = une seule ligne.
+
+    Parameters
+    ----------
+    texte : str
+        Le message d'erreur (« base inaccessible : <type> : <detail> »).
+    """
+    if ETAT_SANTE_BASE["erreur"] != texte:
+        ETAT_SANTE_BASE["erreur"] = texte
+        journal.enregistrer("erreur_serveur", {"message": texte, "source": "api"})
+
+
 def bloc_base():
     """
     Etat de la base pour /sante, SANS jamais la creer ni l'ecrire (lecture seule) : active ou non, nombre de moteurs, de predictions et d'alertes.
@@ -1810,9 +1826,7 @@ def bloc_base():
             bloc["active"] = False
             bloc["remarque"] = "base inaccessible (détail dans le journal du serveur) ; les prédictions avec « suivi » ne seront pas enregistrées."
             texte = f"base inaccessible : {type(erreur).__name__} : {erreur}"
-            if ETAT_SANTE_BASE["erreur"] != texte:  # une seule ligne de journal par etat, pas une par appel de /sante
-                ETAT_SANTE_BASE["erreur"] = texte
-                journal.enregistrer("erreur_serveur", {"message": texte, "source": "api"})
+            journaliser_erreur_base_une_fois(texte)
     if securite.environnement() == "production":
         if bloc["remarque"] != "":
             bloc["remarque"] = bloc["remarque"] + " "
@@ -1861,8 +1875,8 @@ def sante():
     statut = "ok"
     if nb_origine == 0 or nb_sans == 0 or len(remarques) > 0:
         statut = "degrade"  # le service repond mais un mode n'a aucun modele, ou un modele present est illisible
-    # dire ce qui manque : les modeles a arbres « origine connue » (.joblib non versionnes) sont absents d'une image
-    # construite depuis le depot ; le mode origine connue sert alors les seuls modeles restants (reseaux versionnes)
+    # dire ce qui manque, SANS changer le statut : l'image versionne XGBoost, LightGBM et la reference naive, mais pas le
+    # Random Forest (241 Mo, hors depot et hors image) ; le mode origine connue sert alors les modeles restants
     for sous_jeu in SOUS_JEUX:
         absents = []
         for cle in inf.MODELES_ARBRES:
@@ -1870,13 +1884,20 @@ def sante():
                 absents.append(cle)
         if len(absents) > 0:
             restants = []
+            illisibles_du_couple = illisibles[MODE_ORIGINE_CONNUE].get(sous_jeu, {})
             for cle in disponibles[MODE_ORIGINE_CONNUE][sous_jeu]:
+                if cle in illisibles_du_couple:  # present mais illisible : il ne sert pas, on ne le dit pas utilise
+                    continue
                 restants.append(cle)
             suite = "le mode origine connue n'a aucun modèle."
             if len(restants) > 0:
                 suite = f"le mode origine connue utilise les modèles présents ({', '.join(restants)})."
-            remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
-                             f"({', '.join(absents)}) ; {suite}")
+            if absents == ["random_forest"]:
+                remarques.append(f"{sous_jeu} : le Random Forest « origine connue » est absent de ce déploiement "
+                                 f"(241 Mo pour les quatre sous-jeux, non versionné) ; {suite}")
+            else:
+                remarques.append(f"{sous_jeu} : modèles à arbres « origine connue » absents de ce déploiement "
+                                 f"({', '.join(absents)}) ; {suite}")
     return {"statut": statut, "commit": version_commit(), "version_api": VERSION_API, "modeles": disponibles,
             "illisibles": illisibles, "remarques": remarques, "securite": securite.bloc_securite(ORIGINES_CORS),
             "base": bloc_base()}
@@ -2178,8 +2199,51 @@ def statut_des_mesures(origine):
             "source": "fichier ou données envoyés par l'appelant : l'équipe ne les a pas produits"}
 
 
+@app.get("/historique", tags=["Historique"], summary="Liste des moteurs enregistrés", dependencies=CONSULTATION)
+def liste_historique(
+    limite: int = Query(20, ge=1, le=100, description="Nombre maximal de moteurs renvoyés (les plus récemment actifs d'abord)."),
+    decalage: int = Query(0, ge=0, le=1000000, description="Nombre de moteurs sautés (les plus récents d'abord) : page suivante = décalage + limite."),
+):
+    """
+    Liste les moteurs enregistres en base (champ « suivi » de POST /predire), le plus recemment actif d'abord.
+
+    Chaque moteur reprend les champs de « moteur » de GET /historique/{id_moteur} et ajoute « nb_lectures »,
+    « nb_predictions », « nb_alertes », « dernier_cycle » (plus grand cycle predit, null sans prediction) et
+    « derniere_activite ». Lecture seule : cette route ne cree jamais la base. Base absente : liste vide ; base
+    inaccessible : liste vide et « base.active » faux (jamais d'erreur 500). Aucune lecture brute n'est renvoyee.
+    """
+    moteurs = []
+    nb_total = 0
+    try:
+        moteurs, nb_total = bd.lister_moteurs(limite, decalage)
+    except (sqlite3.Error, OSError) as erreur:  # base corrompue ou verrouillee : liste vide, bloc « base » le dit
+        # meme texte et meme deduplication que /sante : ouvrir l'onglet Historique dix fois n'ajoute qu'une ligne au journal
+        journaliser_erreur_base_une_fois(f"base inaccessible : {type(erreur).__name__} : {erreur}")
+    statuts = [
+        {"noms": "prédictions et alertes enregistrées", "statut": STATUT_REEL,
+         "source": "enregistrées par l'API à chaque appel avec « suivi » (base SQLite du serveur)"},
+    ]
+    # les mesures : un element par origine presente dans la page, donne par statut_des_mesures (comme le detail d'un moteur) ;
+    # sans moteur, l'entree generique
+    origines = []
+    for moteur in moteurs:
+        if moteur["origine"] not in origines:
+            origines.append(moteur["origine"])
+    if len(origines) == 0:
+        statuts.append({"noms": "mesures des moteurs", "statut": STATUT_TIERS,
+                        "source": "fournies par les appelants : origine déclarée par eux (jeu de test NASA, fichier ou rejeu simulé)"})
+    for origine in origines:
+        # meme regle que GET /historique/{id_moteur} : l'origine est declaree par l'appelant, l'API ne peut pas la verifier
+        element = statut_des_mesures(origine)
+        element["noms"] = "mesures des moteurs (" + origine + ")"
+        statuts.append(element)
+    statuts.append({"noms": "transmission des alertes à la GMAO", "statut": STATUT_SIMULE,
+                    "source": "fichier alertes_gmao.jsonl du serveur, pas de vraie GMAO"})
+    return {"moteurs": moteurs, "nb_total": nb_total, "base": bloc_base(), "statuts": statuts}
+
+
 @app.get("/historique/{id_moteur}", tags=["Historique"], summary="Historique d'un moteur enregistré", dependencies=CONSULTATION,
-         responses={404: {"description": "Moteur inconnu."}})
+         responses={404: {"description": "Moteur inconnu."}, 503: {"description": "Base inaccessible."}})
 def historique(
     id_moteur: int = Path(ge=1, le=ID_MAX, description="Identifiant du moteur (champ « id_moteur » de la réponse de /predire)."),
     limite: int = Query(bd.LIMITE_PAGE_DEFAUT, ge=1, le=bd.LIMITE_PAGE_MAX, description="Nombre maximal de CYCLES renvoyés (tous les modèles de ces cycles)."),
@@ -2195,7 +2259,11 @@ def historique(
     « cycle_suivant » est le `depuis_cycle` de la page d'apres (null a la derniere), « nb_predictions_total » et
     « nb_cycles_total » donnent la taille de l'historique entier.
     """
-    contenu = bd.lire_historique(id_moteur, limite, depuis_cycle)
+    try:
+        contenu = bd.lire_historique(id_moteur, limite, depuis_cycle)
+    except (sqlite3.Error, OSError) as erreur:  # base corrompue ou verrouillee : 503 sans chemin, comme GET /historique le dit en liste
+        journaliser_erreur_base_une_fois(f"base inaccessible : {type(erreur).__name__} : {erreur}")
+        raise HTTPException(status_code=503, detail="Base inaccessible (détail dans le journal du serveur).")
     if contenu is None:
         raise HTTPException(status_code=404, detail=f"Moteur inconnu : {id_moteur} (aucun moteur enregistré sous cet identifiant).")
     contenu["statuts"] = [

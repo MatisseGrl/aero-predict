@@ -19,9 +19,10 @@
 sorties
 sorties.nosync
 
-# modeles a arbres « origine connue » : 231 Mo, non versionnes. Seul models/sans_origine/ (plus profond) et
-# les poids des reseaux models/04h/*.pt restent dans l'image.
-models/*.joblib
+# Random Forest « origine connue » : 241 Mo pour les 4 sous-jeux, non versionnes. XGBoost, LightGBM et la reference
+# naive (12 fichiers, 1,4 Mo, versionnes), models/origine_connue/, models/sans_origine/ et les poids des reseaux
+# models/04h/*.pt restent dans l'image.
+models/*__random_forest.joblib
 
 # inutiles a l'execution du service
 notebooks

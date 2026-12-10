@@ -70,6 +70,8 @@ function detailEvenement(evenement) {
     let valeur = evenement[noms[i]];
     if (typeof valeur === "object" && valeur !== null) {
       valeur = JSON.stringify(valeur);
+    } else if (typeof valeur === "number" && !Number.isInteger(valeur)) {
+      valeur = fr(valeur, 2); // un nombre à virgule s'écrit à la française, comme partout dans la page
     }
     morceaux.push(noms[i] + "=" + valeur);
   }

@@ -16,6 +16,9 @@ export const STATUT_PREENREGISTRE = "préenregistré";
 export const STATUT_TIERS = "fourni par un tiers";
 export const STATUT_NON_FONCTIONNEL = "non fonctionnel";
 
+// Titre de la section de statuts, identique dans chaque onglet (consigne du jury : elle reste toujours visible, discrète).
+export const TITRE_STATUTS = "Ce qui est réel, simulé ou préenregistré";
+
 // Classe CSS et symbole de chaque statut (les couleurs sont dans style.css, foncées pour le contraste AA).
 const APPARENCE_STATUTS = {};
 APPARENCE_STATUTS[STATUT_REEL] = { classe: "statut-reel", symbole: "●" };
@@ -43,7 +46,7 @@ export function creerBadgeStatut(statut) {
 }
 
 /**
- * Remplit la ligne « Statut des éléments montrés » d'un onglet.
+ * Remplit la section de statuts d'un onglet (« Ce qui est réel, simulé ou préenregistré »).
  * @param {HTMLElement} conteneur L'élément à remplir (il est vidé d'abord).
  * @param {Array<Object>} elements La liste {noms, statut, source} : venue de l'API (champ « statuts ») et de la page.
  * @returns {void}
@@ -52,7 +55,7 @@ export function afficherStatuts(conteneur, elements) {
   while (conteneur.firstChild) {
     conteneur.removeChild(conteneur.firstChild);
   }
-  conteneur.appendChild(creer("h3", "statuts-titre", "Statut des éléments montrés"));
+  conteneur.appendChild(creer("h3", "statuts-titre", TITRE_STATUTS));
   const liste = creer("ul", "statuts-liste");
   // on n'affiche pas deux fois le même groupe d'éléments (même nom, même statut)
   const dejaVus = {};

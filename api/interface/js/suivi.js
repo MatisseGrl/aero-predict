@@ -1,48 +1,59 @@
-// suivi.js : l'onglet « Suivre un moteur ». Le navigateur REJOUE la vie d'un moteur : à chaque pas il envoie à l'API
-// les seules mesures reçues jusqu'au cycle t (jamais les vols futurs, sauf la validation d'un fichier déposé : voir
-// `texteGarantie`) et affiche la RUL prédite.
+// suivi.js : l'onglet « Diagnostic ». Le navigateur REJOUE la vie d'un moteur : à chaque pas il envoie à l'API les seules
+// mesures reçues jusqu'au cycle t (jamais les vols futurs, sauf la validation d'un fichier déposé : voir
+// `PHRASE_GARANTIE_FICHIER`) et affiche la RUL prédite.
 //
 // Le fichier est organisé ainsi :
 //   1. constantes et état de la page ;
-//   2. remise à zéro, chargement du moteur ou du fichier ;
-//   3. le rejeu (un calcul à la fois, Lecture, Pause, « Aller au dernier cycle ») ;
+//   2. remise à zéro, accueil, chargement du moteur ou du fichier ;
+//   3. le rejeu (un calcul à la fois, Lecture, Pause, « Aller au dernier cycle ») et l'enregistrement en base ;
 //   4. l'affichage, mis à jour SUR PLACE (les éléments ne sont pas reconstruits à chaque cycle : le focus et le
 //      <details> ouvert restent où ils sont) ;
 //   5. le branchement des commandes (fonction `demarrerSuivi`, appelée par principal.js).
 
-import { creer, vider, fr, frSigne, attendre, creerTableau } from "./outils.js";
+import { creer, vider, ajouter, fr, frSigne, attendre, creerTableau, creerDefile, etiqueterCellules } from "./outils.js";
 import { listerMoteurs, lireMoteurTest, predire, predireFichier, ErreurApi, estAnnulation } from "./appels.js";
-import { dessinerCourbes, creerLegendeBascule } from "./graphiques.js";
-import { afficherStatuts, creerBadgeAlerte, EXPLICATIONS_ALERTE, STATUT_SIMULE, STATUT_PREENREGISTRE } from "./statuts.js";
-import { decouperFichier, construireDemande, classerAlerte, enAlerte, empreinteTexte } from "./pur.js";
+import { dessinerCourbes, creerLegendeBascule, creerRuban, mettreAJourRuban } from "./graphiques.js";
+import { afficherStatuts, creerBadgeAlerte, EXPLICATIONS_ALERTE, STATUT_REEL, STATUT_SIMULE, STATUT_PREENREGISTRE } from "./statuts.js";
+import {
+  decouperFichier, construireDemande, construireSuivi, raisonNonEnregistre, analyserAvertissements, familleDuModele, familleDuNom, phraseModelesEnAlerte,
+  classerAlerte, enAlerte, empreinteTexte, CLE_MODELE_RETENU, RUL_PLAFOND, phrasePlafond, retenuActeSur,
+} from "./pur.js";
 
 // ============================================================================================================
 // 1. Constantes et état
 // ============================================================================================================
 
-const SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"];
-const CLE_MODELE_RETENU = "lstm"; // l'ensemble de 5 LSTM : le modèle retenu de l'évaluation
+// Les quatre sous-jeux C-MAPSS et leur description (nombre de régimes de vol et de modes de panne du jeu de données).
+const SOUS_JEUX = [
+  { nom: "FD001", description: "1 régime de vol, 1 mode de panne" },
+  { nom: "FD002", description: "6 régimes de vol, 1 mode de panne" },
+  { nom: "FD003", description: "1 régime de vol, 2 modes de panne" },
+  { nom: "FD004", description: "6 régimes de vol, 2 modes de panne" },
+];
 const PAUSE_ENTRE_CYCLES_MS = 120; // petit temps de lecture entre deux cycles pendant la lecture automatique
-const RUL_PLAFOND = 125; // la RUL est plafonnée à 125 à l'entraînement : échelle minimale du graphique
 const PHRASE_GARANTIE_TEST = "Le navigateur n'envoie à l'API que les cycles reçus jusqu'à t : les vols futurs ne quittent jamais la page.";
 const PHRASE_GARANTIE_FICHIER = "Fichier déposé : la validation envoie le fichier entier une seule fois (le sous-jeu détecté vient donc du fichier entier). Le rejeu n'envoie ensuite que les cycles reçus jusqu'à t.";
+const PHRASE_BASE_TEST = "Les prédictions et les alertes de ce moteur de test sont gardées dans la base SQLite du serveur, puis consultables dans l'onglet Historique.";
+const PHRASE_BASE_FICHIER = "Un fichier enregistré laisse sur le serveur ses mesures, les prédictions et les alertes. L'onglet Historique montre les prédictions à toute personne autorisée à consulter ; les mesures brutes ne sont lisibles que par le rôle supervision. Tout reste là tant que l'exploitant ne vide pas la base (une démonstration en ligne la vide à chaque redémarrage).";
 
-// Modèle mis en avant : trait épais, couleur d'accent. Les autres : traits fins, atténués, un motif de tirets chacun.
-const STYLE_MIS_EN_AVANT = { couleur: "#0A5C66", tirets: "", epaisseur: 4 };
+// Styles des courbes : les couleurs sont des jetons de style.css (var(--...)), jamais une couleur écrite ici.
+// Modèle retenu : trait épais bleu balisage. Les autres : traits fins, un motif de tirets ET une couleur chacun.
+const STYLE_MIS_EN_AVANT = { couleur: "var(--accent)", tirets: "", epaisseur: 4 };
 const STYLES_AUTRES = [
-  { couleur: "#6B4C8A", tirets: "8 4", epaisseur: 1.75 },
-  { couleur: "#8A6A2F", tirets: "2 4", epaisseur: 2 },
-  { couleur: "#3F6EA8", tirets: "10 3 2 3", epaisseur: 1.75 },
-  { couleur: "#5E6B7C", tirets: "4 4", epaisseur: 1.75 },
-  { couleur: "#8A3D63", tirets: "14 4", epaisseur: 1.75 },
+  { couleur: "var(--courbe-1)", tirets: "8 4", epaisseur: 1.75 },
+  { couleur: "var(--courbe-2)", tirets: "2 4", epaisseur: 2 },
+  { couleur: "var(--courbe-3)", tirets: "10 3 2 3", epaisseur: 1.75 },
+  { couleur: "var(--courbe-4)", tirets: "4 4", epaisseur: 1.75 },
+  { couleur: "var(--courbe-5)", tirets: "14 4", epaisseur: 1.75 },
 ];
 // La vraie RUL se reconnaît sans la couleur : longs tirets, trait plus épais et étiquette « vraie RUL » en bout de courbe.
-const STYLE_VERITE = { couleur: "#0E1B2C", tirets: "16 6", epaisseur: 2.5 };
-const COULEUR_SEUIL = "#B3261E";
+const STYLE_VERITE = { couleur: "var(--encre)", tirets: "16 6", epaisseur: 2.5 };
+const COULEUR_SEUIL = "var(--alerte)";
 
 // L'état de la page. « t » est le nombre de lignes reçues par les modèles (0 : aucune).
 const etat = {
-  source: "test", // "test" ou "fichier"
+  source: "test", // "test" ou "fichier" : d'où viennent les mesures du moteur chargé
+  sousJeuChoisi: "FD001", // le segment choisi dans l'accueil
   moteur: null, // réponse de GET /moteurs-test/{sous_jeu}/{numero}
   fichierChoisi: null, // le File choisi ou déposé (gardé pour revalider si on change un réglage)
   fichierNom: "", // son nom
@@ -56,7 +67,8 @@ const etat = {
   numeros: [], // le numéro de cycle de chaque ligne
   verite: null, // la vraie RUL de chaque ligne (moteur de test seulement), sinon null
   t: 0, // nombre de lignes reçues
-  resultats: {}, // nombre de lignes reçues -> réponse de /predire (ne dépend ni du seuil : voir `alerteDuModele`)
+  resultats: {}, // nombre de lignes reçues -> réponse de /predire (ne dépend pas du seuil : voir `enAlerte`)
+  infosBase: {}, // nombre de lignes reçues -> {enregistre, idMoteur, raison} : ce que la base a vraiment fait pour ce cycle
   dernierNeuf: 0, // le dernier n calculé par un appel à l'API (les autres viennent de la mémoire)
   revele: false, // la vraie RUL est-elle révélée ?
   lecture: false, // un parcours (Lecture ou « Aller au dernier cycle ») est-il en cours ?
@@ -71,13 +83,18 @@ const etat = {
   erreur: "", // dernier message d'erreur affiché
   masquees: {}, // courbes masquées par la légende : {identifiant: true}
   signatureLegende: "", // pour ne refaire la légende que si ses entrées changent
+  moteurVisible: false, // la vue « moteur » (et non l'accueil) est-elle affichée ?
+  ruban: null, // le ruban de potentiel (construit une fois)
+  nbMoteursListe: 0, // nombre de moteurs de test du sous-jeu choisi, lu dans la réponse de l'API
+  caseBaseTouchee: false, // la personne a-t-elle coché ou décoché « Enregistrer ce suivi » ? Son choix n'est alors plus écrasé
+  suiviSuspendu: "", // après un conflit 409 : la raison pour laquelle ce moteur n'est plus enregistré (remis à "" par remettreAZero)
 };
 
 // Les éléments de la page (remplis par `demarrerSuivi`).
 const el = {};
 
 // ============================================================================================================
-// 2. Remise à zéro, chargement du moteur ou du fichier
+// 2. Remise à zéro, accueil, chargement du moteur ou du fichier
 // ============================================================================================================
 
 /**
@@ -94,11 +111,13 @@ function remettreAZero() {
   etat.boucle = etat.boucle + 1;
   etat.t = 0;
   etat.resultats = {};
+  etat.infosBase = {};
   etat.dernierNeuf = 0;
   etat.revele = false;
   etat.lecture = false;
   etat.occupe = false;
   etat.progression = "";
+  etat.suiviSuspendu = "";
   effacerErreur();
 }
 
@@ -111,7 +130,7 @@ function lireReglages() {
     origineConnue: el.modeOrigine.checked,
     debut: Number(el.debut.value),
     seuil: Number(el.seuil.value),
-    sousJeu: el.sousJeuTest.value,
+    sousJeu: etat.sousJeuChoisi,
     numero: Number(el.numero.value),
   };
 }
@@ -148,22 +167,27 @@ function preparerLignesTest() {
 
 /**
  * Charge le moteur de test choisi (sous-jeu + numéro) depuis l'API, puis prépare le rejeu.
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} Vrai si le moteur est chargé et prêt à être rejoué.
  */
 async function chargerMoteur() {
   const reglages = lireReglages();
   if (!reglages.numero) {
-    return;
+    return false;
   }
+  etat.source = "test";
   remettreAZero();
   etat.moteur = null;
   etat.lignes = [];
+  if (!etat.caseBaseTouchee) {
+    el.caseBase.checked = true; // un moteur de test s'enregistre par défaut, tant que la personne n'a pas fait son choix
+  }
+  majAideMode();
   poserChargement("Chargement du moteur " + reglages.numero + " de " + reglages.sousJeu + "…");
   const generation = etat.generation;
   try {
     const moteur = await lireMoteurTest(reglages.sousJeu, reglages.numero, etat.controleur.signal);
     if (generation !== etat.generation) {
-      return;
+      return false;
     }
     etat.moteur = moteur;
     el.debut.max = String(moteur.nb_cycles);
@@ -173,19 +197,21 @@ async function chargerMoteur() {
     majSortieDebut();
     poserChargement("");
     preparerLignesTest();
+    return true;
   } catch (erreur) {
     if (estAnnulation(erreur) || generation !== etat.generation) {
-      return;
+      return false;
     }
     poserChargement("");
     afficherErreur(erreur);
     rendre();
+    return false;
   }
 }
 
 /**
  * Remplit le menu des moteurs de test d'un sous-jeu (GET /moteurs-test/{sous_jeu}). Une réponse qui n'est plus celle du
- * sous-jeu choisi est ignorée.
+ * sous-jeu choisi est ignorée. Le nombre de moteurs affiché vient de la réponse de l'API.
  * @param {string} sousJeu "FD001" à "FD004".
  * @returns {Promise<boolean>} Vrai si le menu a été rempli avec CETTE réponse.
  */
@@ -199,7 +225,7 @@ async function remplirListeMoteurs(sousJeu) {
   poserChargement("Lecture de la liste des moteurs de " + sousJeu + "…");
   try {
     const reponse = await listerMoteurs(sousJeu, etat.controleurListe.signal);
-    if (jeton !== etat.jetonListe || el.sousJeuTest.value !== sousJeu) {
+    if (jeton !== etat.jetonListe || etat.sousJeuChoisi !== sousJeu) {
       return false; // le sous-jeu a changé entre-temps : cette liste n'est plus la bonne
     }
     vider(el.numero);
@@ -207,6 +233,9 @@ async function remplirListeMoteurs(sousJeu) {
       ajouterOption(el.numero, String(reponse.moteurs[i]), "Moteur " + reponse.moteurs[i]);
     }
     etat.statutsListe = reponse.statuts;
+    etat.nbMoteursListe = reponse.moteurs.length;
+    el.nbMoteurs.textContent = reponse.moteurs.length + " moteurs de test dans " + sousJeu + ".";
+    afficherStatuts(el.statuts, elementsDeStatut()); // la section de statuts reste visible dès l'accueil
     poserChargement("");
     return true;
   } catch (erreur) {
@@ -215,9 +244,85 @@ async function remplirListeMoteurs(sousJeu) {
     }
     poserChargement("");
     vider(el.numero); // la liste de l'ancien sous-jeu ne doit pas rester dans le menu
+    etat.nbMoteursListe = 0;
+    el.nbMoteurs.textContent = "";
     afficherErreur(erreur);
     return false;
   }
+}
+
+/**
+ * Choisit un sous-jeu dans l'accueil : met en avant son segment et recharge la liste de ses moteurs.
+ * @param {string} sousJeu "FD001" à "FD004".
+ * @returns {Promise<boolean>} Vrai si la liste des moteurs de ce sous-jeu est prête.
+ */
+async function choisirSousJeu(sousJeu) {
+  etat.sousJeuChoisi = sousJeu;
+  const segments = el.segments.querySelectorAll(".segment");
+  for (let i = 0; i < segments.length; i++) {
+    const entree = segments[i].querySelector("input");
+    const actif = entree.value === sousJeu;
+    entree.checked = actif;
+    if (actif) {
+      segments[i].classList.add("segment-actif");
+    } else {
+      segments[i].classList.remove("segment-actif");
+    }
+  }
+  return remplirListeMoteurs(sousJeu);
+}
+
+/**
+ * « Tester un moteur au hasard » : tire un sous-jeu parmi les quatre, puis un moteur de ce sous-jeu (dans la liste donnée
+ * par l'API), charge ses mesures et LANCE le rejeu automatiquement.
+ * @returns {Promise<void>}
+ */
+async function testerAuHasard() {
+  const sousJeu = SOUS_JEUX[Math.floor(Math.random() * SOUS_JEUX.length)].nom;
+  const pret = await choisirSousJeu(sousJeu);
+  if (!pret) {
+    return;
+  }
+  await suivreMoteurTire();
+}
+
+/**
+ * Tire un moteur au hasard dans la liste affichée (le sous-jeu choisi), le charge et lance le rejeu.
+ * @returns {Promise<void>}
+ */
+async function suivreMoteurTire() {
+  const nombre = el.numero.options.length;
+  if (nombre === 0) {
+    return;
+  }
+  el.numero.selectedIndex = Math.floor(Math.random() * nombre);
+  await suivreMoteurChoisi();
+}
+
+/**
+ * Charge le moteur choisi dans le menu et lance le rejeu dès qu'il est prêt.
+ * @returns {Promise<void>}
+ */
+async function suivreMoteurChoisi() {
+  const pret = await chargerMoteur();
+  if (pret) {
+    parcourir(true);
+  }
+}
+
+/**
+ * Revient à l'accueil : oublie le moteur ou le fichier chargé et remet le suivi à zéro.
+ * @returns {void}
+ */
+function retourAccueil() {
+  remettreAZero();
+  etat.lignes = [];
+  etat.moteur = null;
+  etat.infoSousJeu = null;
+  etat.source = "test";
+  viderChampFichier();
+  majAideMode();
+  rendre();
 }
 
 /**
@@ -229,10 +334,15 @@ async function remplirListeMoteurs(sousJeu) {
  */
 async function chargerFichier(fichier) {
   const reglages = lireReglages();
+  etat.source = "fichier";
   remettreAZero();
   etat.fichierChoisi = fichier;
   etat.lignes = [];
   etat.moteur = null;
+  if (!etat.caseBaseTouchee) {
+    el.caseBase.checked = false; // un fichier déposé ne s'enregistre pas par défaut, tant que la personne n'a pas fait son choix
+  }
+  majAideMode();
   rendre();
   poserChargement("Validation du fichier « " + fichier.name + " » (le premier appel charge les modèles)…");
   const generation = etat.generation;
@@ -257,8 +367,9 @@ async function chargerFichier(fichier) {
     etat.verite = null;
     etat.sousJeuReel = reponse.sous_jeu;
     etat.infoSousJeu = { sousJeu: reponse.sous_jeu, detecte: reponse.sous_jeu_detecte, raison: reponse.raison_sous_jeu };
-    // l'estimation au dernier cycle vient d'être calculée : on la garde et on l'affiche
+    // l'estimation au dernier cycle vient d'être calculée : on la garde et on l'affiche (sans enregistrement en base)
     etat.resultats[etat.lignes.length] = reponse;
+    etat.infosBase[etat.lignes.length] = { enregistre: false, idMoteur: null, raison: "ce cycle a été calculé à la validation du fichier, sans enregistrement" };
     etat.dernierNeuf = etat.lignes.length;
     etat.t = etat.lignes.length;
     poserChargement("");
@@ -274,11 +385,12 @@ async function chargerFichier(fichier) {
 }
 
 // ============================================================================================================
-// 3. Le rejeu : un calcul à la fois
+// 3. Le rejeu : un calcul à la fois, avec enregistrement en base
 // ============================================================================================================
 
 /**
  * Fabrique le corps de la requête POST /predire pour les n premières lignes du suivi (voir `construireDemande`).
+ * Ce corps ne contient PAS le champ « suivi » : il sert aussi à l'onglet Explication (voir `lireContexte`).
  * @param {number} n Le nombre de lignes reçues.
  * @returns {Object} Le corps JSON de la requête.
  */
@@ -293,6 +405,77 @@ function demandePour(n) {
     origineConnue: reglages.origineConnue,
     seuil: reglages.seuil,
   });
+}
+
+/**
+ * Fabrique le champ « suivi » (origine et référence du moteur en base) du moteur ou du fichier en cours, ou null si la case
+ * « Enregistrer ce suivi dans la base » est décochée.
+ * @returns {Object|null} {origine, reference}, ou null.
+ */
+function suiviPourBase() {
+  if (!el.caseBase.checked) {
+    return null;
+  }
+  const reglages = lireReglages();
+  let numero = 0;
+  if (etat.moteur) {
+    numero = etat.moteur.numero;
+  }
+  let debut = 1;
+  if (!reglages.origineConnue && etat.numeros.length > 0) {
+    debut = etat.numeros[0]; // le premier cycle réellement rejoué (le début choisi pour un moteur de test, celui du fichier sinon)
+  }
+  return construireSuivi({
+    source: etat.source,
+    sousJeu: etat.sousJeuReel,
+    numero: numero,
+    empreinteFichier: etat.fichierEmpreinte,
+    origineConnue: reglages.origineConnue,
+    debut: debut,
+  });
+}
+
+/**
+ * Demande la prédiction des n premiers cycles, avec « suivi » si l'enregistrement est actif. Si l'API répond 409 (un cycle
+ * est déjà en base avec d'autres valeurs), la prédiction est redemandée UNE fois sans « suivi » pour qu'elle s'affiche quand même.
+ * @param {number} n Le nombre de lignes reçues.
+ * @returns {Promise<Object>} {reponse, info} ; « info » dit ce que la base a vraiment fait : {enregistre, idMoteur, raison}.
+ * @throws {ErreurApi} Toute erreur autre qu'un conflit 409 avec « suivi ».
+ */
+async function predireAvecSuivi(n) {
+  const suivi = suiviPourBase();
+  const demande = demandePour(n);
+  if (suivi === null) {
+    const reponseSans = await predire(demande, etat.controleur.signal);
+    return { reponse: reponseSans, info: { enregistre: false, idMoteur: null, raison: "l'enregistrement est désactivé dans les réglages" } };
+  }
+  if (etat.suiviSuspendu !== "") {
+    // un conflit 409 a déjà eu lieu pour ce moteur : on ne retente pas l'enregistrement à chaque pas
+    const reponseSuspendue = await predire(demande, etat.controleur.signal);
+    return { reponse: reponseSuspendue, info: { enregistre: false, idMoteur: null, raison: etat.suiviSuspendu } };
+  }
+  demande.suivi = suivi;
+  try {
+    const reponse = await predire(demande, etat.controleur.signal);
+    let info = { enregistre: reponse.enregistre === true, idMoteur: reponse.id_moteur, raison: "" };
+    if (!info.enregistre) {
+      info.raison = raisonNonEnregistre(reponse);
+    }
+    return { reponse: reponse, info: info };
+  } catch (erreur) {
+    if (!(erreur instanceof ErreurApi) || erreur.statut !== 409) {
+      throw erreur;
+    }
+    // conflit : ce moteur a déjà ce cycle en base avec d'autres valeurs. On calcule quand même, sans rien écrire.
+    const reponseRetentee = await predire(demandePour(n), etat.controleur.signal);
+    const detail = erreur.message.replace(/[. ]+$/, ""); // le point final du message de l'API ne doit pas doubler celui de la ligne
+    const raisonConflit = "un cycle de ce moteur est déjà en base avec d'autres mesures (" + detail + ")";
+    etat.suiviSuspendu = raisonConflit; // les pas suivants partent directement sans « suivi »
+    return {
+      reponse: reponseRetentee,
+      info: { enregistre: false, idMoteur: null, raison: raisonConflit },
+    };
+  }
 }
 
 /**
@@ -321,11 +504,12 @@ async function allerA(n) {
     etat.progression = "Calcul du cycle " + etat.numeros[n - 1] + " sur " + etat.numeros[etat.numeros.length - 1] + "…";
     majCommandes();
     try {
-      const reponse = await predire(demandePour(n), etat.controleur.signal);
+      const calcul = await predireAvecSuivi(n);
       if (generation !== etat.generation) {
         return false;
       }
-      etat.resultats[n] = reponse;
+      etat.resultats[n] = calcul.reponse;
+      etat.infosBase[n] = calcul.info;
       etat.dernierNeuf = n;
     } catch (erreur) {
       if (generation === etat.generation && !estAnnulation(erreur)) {
@@ -459,7 +643,9 @@ function annoncer() {
   const modele = reponse.modeles[cle];
   let texte = "Cycle " + reponse.cycle_final + " reçu. " + modele.nom + " : RUL prédite " + fr(modele.rul, 1) + " cycles.";
   if (enAlerte(modele.rul, seuilCourant())) {
-    texte = texte + " Alerte de maintenance.";
+    texte = texte + " Alerte de maintenance : intervention à planifier.";
+  } else {
+    texte = texte + " Pas d'alerte.";
   }
   el.annonce.textContent = texte;
 }
@@ -497,7 +683,7 @@ function estDesactive(controle) {
 }
 
 /**
- * Met à jour la barre de commandes : libellés, contrôles grisés, curseur du cycle (valeur et texte lu), progression.
+ * Met à jour la barre de rejeu : libellés, contrôles grisés, curseur du cycle (valeur et texte lu), progression.
  * @returns {void}
  */
 function majCommandes() {
@@ -569,17 +755,22 @@ function libelleCycle() {
 }
 
 /**
- * Rend la phrase « mode » plus claire pour la personne qui choisit.
+ * Rend les phrases d'aide des réglages (mode, base de données) plus claires pour la personne qui choisit.
  * @returns {void}
  */
 function majAideMode() {
   const reglages = lireReglages();
   if (reglages.origineConnue) {
-    el.aideMode.textContent = "Les modèles de l'évaluation répondent, dont l'ensemble de 5 LSTM (modèle retenu). Ils lisent l'âge du moteur : le suivi part du cycle 1.";
+    el.aideMode.textContent = "Les modèles de l'évaluation répondent, dont l'ensemble de 5 LSTM (modèle retenu sur FD001 et FD002 ; décision de l'équipe attendue sur FD003 et FD004). Ils lisent l'âge du moteur : le suivi part du cycle 1.";
   } else {
     el.aideMode.textContent = "Le suivi peut commencer à n'importe quel âge : les modèles « sans origine » ne lisent que les derniers cycles. Un peu moins précis qu'avec le premier vol connu quand le suivi part du cycle 1, mais peu sensibles à un suivi qui commence tard.";
   }
   el.blocDebut.hidden = reglages.origineConnue || etat.source !== "test";
+  if (etat.source === "fichier") {
+    el.aideBase.textContent = PHRASE_BASE_FICHIER;
+  } else {
+    el.aideBase.textContent = PHRASE_BASE_TEST;
+  }
 }
 
 /**
@@ -600,17 +791,20 @@ function majSortieSeuil() {
 
 /**
  * Écrit en français d'où vient l'intervalle d'un modèle et sa couverture MESURÉE sur le test (publiée telle quelle).
- * Mêmes formulations que `texte_source_intervalle` de app/vues/prediction_en_direct.py.
+ * Formulations proches de `texte_source_intervalle` de app/vues/prediction_en_direct.py, avec en plus la réserve sur le cycle où la
+ * couverture a été mesurée (le rejeu montre aussi des cycles de début de vie, où elle est plus faible).
  * @param {Object} intervalle L'intervalle renvoyé par l'API : {bas, haut, nature, niveau_vise, couverture_test}.
  * @returns {string} Par exemple « intervalle à 90 % calibré en validation ; couverture mesurée sur le test : 87 % ».
  */
 export function texteSourceIntervalle(intervalle) {
   const couverture = intervalle.couverture_test;
+  // la couverture n'est mesurée qu'au dernier cycle observé des moteurs de test : elle ne vaut pas à chaque cycle du rejeu
+  const reserve = " (mesurée au dernier cycle des moteurs de test seulement ; plus faible en début de vie)";
   if (intervalle.nature === "dispersion") {
     if (couverture === null) {
       return "dispersion des 5 réseaux, non calibrée";
     }
-    return "dispersion des 5 réseaux, non calibrée ; couverture mesurée : " + fr(100 * couverture, 0) + " %";
+    return "dispersion des 5 réseaux, non calibrée ; couverture mesurée : " + fr(100 * couverture, 0) + " %" + reserve;
   }
   let debut = "intervalle calibré en validation";
   if (intervalle.niveau_vise !== null) {
@@ -619,7 +813,27 @@ export function texteSourceIntervalle(intervalle) {
   if (couverture === null) {
     return debut + " ; couverture sur le test non mesurée";
   }
-  return debut + " ; couverture mesurée sur le test : " + fr(100 * couverture, 0) + " %";
+  return debut + " ; couverture sur le test : " + fr(100 * couverture, 0) + " %" + reserve;
+}
+
+/**
+ * Écrit l'intervalle en une phrase lisible par un non-spécialiste (une RUL ne peut pas être négative : la borne basse est ramenée à 0).
+ * @param {Object|null} intervalle L'intervalle renvoyé par l'API, ou null.
+ * @returns {string} Par exemple « Fourchette du modèle (90 % visé en validation) : entre 102,4 et 134,2 cycles. ».
+ */
+function phraseIntervalle(intervalle) {
+  if (!intervalle) {
+    return "Ce modèle ne donne pas de fourchette.";
+  }
+  // « probable » promettrait plus que ce qui est mesuré : la couverture ne l'est qu'au dernier cycle des moteurs de test
+  let mot = "Fourchette du modèle";
+  if (intervalle.niveau_vise !== null && intervalle.niveau_vise !== undefined) {
+    mot = "Fourchette du modèle (" + fr(100 * intervalle.niveau_vise, 0) + " % visé en validation)";
+  }
+  if (intervalle.nature === "dispersion") {
+    mot = "Fourchette indicative";
+  }
+  return mot + " : entre " + fr(Math.max(intervalle.bas, 0), 1) + " et " + fr(intervalle.haut, 1) + " cycles.";
 }
 
 /**
@@ -631,7 +845,7 @@ function texteIntervalleCourt(intervalle) {
   if (!intervalle) {
     return "pas d'intervalle";
   }
-  let texte = "[" + fr(intervalle.bas, 1) + " ; " + fr(intervalle.haut, 1) + "] ";
+  let texte = "[" + fr(Math.max(intervalle.bas, 0), 1) + " ; " + fr(intervalle.haut, 1) + "] ";
   if (intervalle.nature === "dispersion") {
     texte = texte + "dispersion des réseaux, non calibrée";
   } else if (intervalle.niveau_vise !== null) {
@@ -643,6 +857,25 @@ function texteIntervalleCourt(intervalle) {
     texte = texte + ", couverture test " + fr(100 * intervalle.couverture_test, 0) + " %";
   }
   return texte;
+}
+
+/**
+ * Fabrique la cellule « Intervalle et source » du tableau des modèles : les bornes sur une seule ligne, puis la source en dessous.
+ * @param {Object|null} intervalle L'intervalle renvoyé par l'API, ou null.
+ * @returns {HTMLElement} La cellule <td>.
+ */
+function creerCelluleIntervalle(intervalle) {
+  const cellule = creer("td", "cellule-texte cellule-intervalle");
+  if (!intervalle) {
+    cellule.textContent = "pas d'intervalle";
+    return cellule;
+  }
+  cellule.appendChild(creer("span", "intervalle-bornes", "[" + fr(Math.max(intervalle.bas, 0), 1) + " ; " + fr(intervalle.haut, 1) + "]"));
+  // la source, sans les bornes : on reprend la version courte et on retire le crochet de tête
+  const complet = texteIntervalleCourt(intervalle);
+  const fin = complet.indexOf("] ");
+  cellule.appendChild(creer("span", "intervalle-source", complet.substring(fin + 2)));
+  return cellule;
 }
 
 /**
@@ -694,9 +927,10 @@ function cyclesCalcules() {
 }
 
 /**
- * Met à jour le grand bloc du modèle mis en avant : nom, bandeau d'alerte, RUL en grand, jauge, intervalle et sa source,
- * alerte, vérité après révélation, fiabilité (mode sans origine). Les éléments existent déjà : on change seulement leur texte.
- * L'alerte est recalculée ICI avec le seuil courant (règle de src/alertes.py : RUL prédite <= seuil), sans nouvel appel.
+ * Met à jour la fiche verdict : nom du modèle retenu, grand chiffre de RUL, ruban de potentiel, fourchette en une phrase,
+ * état en clair (« Pas d'alerte » ou « Alerte : intervention à planifier »), vérité après révélation, fiabilité (mode sans
+ * origine). Les éléments existent déjà : on change seulement leur texte. L'alerte est recalculée ICI avec le seuil courant
+ * (règle de src/alertes.py : RUL prédite <= seuil), sans nouvel appel.
  * @param {Object} reponse La réponse du cycle courant.
  * @returns {void}
  */
@@ -704,12 +938,21 @@ function majHero(reponse) {
   const cle = cleMisEnAvant(reponse);
   const modele = reponse.modeles[cle];
   const seuil = seuilCourant();
+  const alerte = enAlerte(modele.rul, seuil);
   el.heroNom.textContent = modele.nom;
   el.heroRetenu.hidden = cle !== CLE_MODELE_RETENU;
+  el.heroRetenu.textContent = "modèle " + texteBadgeRetenu(etat.sousJeuReel);
   el.heroRul.textContent = fr(modele.rul, 1);
   el.heroCycle.textContent = String(reponse.cycle_final);
 
-  // bandeau : combien de modèles sont en alerte avec le seuil courant
+  // la couleur du filet supérieur de la fiche suit l'état : vert sans alerte, rouge en alerte
+  if (alerte) {
+    el.hero.className = "fiche fiche-verdict fiche-alerte";
+  } else {
+    el.hero.className = "fiche fiche-verdict fiche-ok";
+  }
+
+  // combien de modèles sont en alerte avec le seuil courant
   let enAlerteNombre = 0;
   const cles = Object.keys(reponse.modeles);
   for (let i = 0; i < cles.length; i++) {
@@ -717,42 +960,43 @@ function majHero(reponse) {
       enAlerteNombre = enAlerteNombre + 1;
     }
   }
-  if (enAlerteNombre > 0) {
-    el.heroBandeau.className = "bandeau bandeau-alerte";
-    el.heroBandeau.textContent = "⚠ Alerte maintenance : " + enAlerteNombre + " modèle(s) sur " + cles.length + " prédisent une RUL ≤ " + fr(seuil, 0) + " cycles.";
-  } else {
-    el.heroBandeau.className = "bandeau bandeau-calme";
-    el.heroBandeau.textContent = "Aucune alerte : aucun modèle ne prédit une RUL ≤ " + fr(seuil, 0) + " cycles.";
-  }
 
-  // jauge de la RUL : remplissage jusqu'à la RUL, repère du seuil
-  el.heroJauge.setAttribute("aria-label", "RUL prédite " + fr(modele.rul, 1) + " cycles sur une échelle de 0 à " + RUL_PLAFOND + " ; seuil d'alerte à " + fr(seuil, 0) + " cycles.");
-  el.heroJaugeRemplissage.style.width = Math.min(Math.max(modele.rul / RUL_PLAFOND, 0), 1) * 100 + "%";
-  el.heroJaugeRepere.style.left = Math.min(seuil / RUL_PLAFOND, 1) * 100 + "%";
-  el.heroJaugeSeuil.textContent = "seuil " + fr(seuil, 0);
-
+  // ruban de potentiel : repère de la RUL, fourchette, zone d'alerte, vraie RUL après révélation
+  const veriteVisible = etat.revele && etat.verite !== null;
+  let bas = null;
+  let haut = null;
   if (modele.intervalle) {
-    el.heroIntervalle.textContent = "[" + fr(modele.intervalle.bas, 1) + " ; " + fr(modele.intervalle.haut, 1) + "]";
-    el.heroSource.textContent = texteSourceIntervalle(modele.intervalle);
+    bas = modele.intervalle.bas;
+    haut = modele.intervalle.haut;
+  }
+  let vraie = null;
+  if (veriteVisible) {
+    vraie = etat.verite[etat.t - 1];
+  }
+  mettreAJourRuban(etat.ruban, { rul: modele.rul, bas: bas, haut: haut, seuil: seuil, alerte: alerte, vraie: vraie });
+
+  el.heroIntervalle.textContent = phraseIntervalle(modele.intervalle);
+  if (modele.intervalle) {
+    el.heroSource.textContent = "Source : " + texteSourceIntervalle(modele.intervalle) + ".";
   } else {
-    el.heroIntervalle.textContent = "";
-    el.heroSource.textContent = "Pas d'intervalle pour ce modèle.";
+    el.heroSource.textContent = "";
   }
 
-  if (enAlerte(modele.rul, seuil)) {
-    el.heroAlerte.className = "badge-alerte";
-    el.heroAlerte.textContent = "⚠ Alerte : RUL prédite ≤ " + fr(seuil, 0) + " cycles";
+  // état en clair (la règle existante : alerte si la RUL prédite est inférieure ou égale au seuil)
+  if (alerte) {
+    el.heroAlerte.className = "etat-verdict etat-verdict-alerte";
+    el.heroAlerte.textContent = "Alerte : intervention à planifier";
+    el.heroDetailAlerte.textContent = "La RUL prédite est inférieure ou égale au seuil d'alerte de " + fr(seuil, 0) + " cycles. " + phraseModelesEnAlerte(enAlerteNombre, cles.length);
   } else {
-    el.heroAlerte.className = "note";
-    el.heroAlerte.textContent = "Pas d'alerte (RUL prédite > " + fr(seuil, 0) + " cycles).";
+    el.heroAlerte.className = "etat-verdict etat-verdict-ok";
+    el.heroAlerte.textContent = "Pas d'alerte";
+    el.heroDetailAlerte.textContent = "La RUL prédite dépasse le seuil d'alerte de " + fr(seuil, 0) + " cycles. " + phraseModelesEnAlerte(enAlerteNombre, cles.length);
   }
 
   // après révélation : vraie RUL, écart, statut d'alerte
-  const veriteVisible = etat.revele && etat.verite !== null;
   el.heroVerite.hidden = !veriteVisible;
   if (veriteVisible) {
-    const vraie = etat.verite[etat.t - 1];
-    const statut = classerAlerte(enAlerte(modele.rul, seuil), vraie, seuil);
+    const statut = classerAlerte(alerte, vraie, seuil);
     el.heroVraie.textContent = fr(vraie, 1) + " cycles";
     el.heroEcart.textContent = frSigne(modele.rul - vraie, 1) + " cycles";
     vider(el.heroStatut);
@@ -779,8 +1023,40 @@ function majHero(reponse) {
 }
 
 /**
- * Met à jour le tableau compact des autres modèles : modèle, RUL prédite, intervalle et source courte, alerte ; après
- * révélation : vraie RUL, écart, statut d'alerte.
+ * Fabrique une ligne de tableau (<tr>) : le nom du modèle en en-tête de ligne, puis des cellules de texte.
+ * @param {string} classe La classe de la ligne (ou "").
+ * @param {HTMLElement} nom Le contenu de la première cellule.
+ * @param {Array<string>} cellules Les textes des cellules suivantes.
+ * @returns {HTMLElement} La ligne.
+ */
+function creerLigneModele(classe, nom, cellules) {
+  const ligne = creer("tr", classe);
+  const entete = creer("th");
+  entete.setAttribute("scope", "row");
+  entete.appendChild(nom);
+  ligne.appendChild(entete);
+  for (let i = 0; i < cellules.length; i++) {
+    ligne.appendChild(creer("td", "", cellules[i]));
+  }
+  return ligne;
+}
+
+/**
+ * Écrit le mot du badge du modèle mis en avant : « retenu » seulement là où la décision est actée (FD001 et FD002).
+ * @param {string} sousJeu Le sous-jeu en cours de rejeu.
+ * @returns {string} « retenu » ou « mis en avant ».
+ */
+function texteBadgeRetenu(sousJeu) {
+  if (retenuActeSur(sousJeu)) {
+    return "retenu";
+  }
+  return "mis en avant";
+}
+
+/**
+ * Met à jour le tableau « Tous les modèles » : trois groupes titrés (deep learning, machine learning, référence sans apprentissage), une ligne par modèle
+ * (RUL prédite, intervalle, alerte) ; un modèle absent du serveur devient une ligne discrète « non déployé sur ce serveur » ;
+ * après révélation : vraie RUL, écart, statut d'alerte.
  * @param {Object} reponse La réponse du cycle courant.
  * @returns {void}
  */
@@ -788,32 +1064,109 @@ function majTableau(reponse) {
   const cles = ordreDesModeles(reponse);
   const seuil = seuilCourant();
   const veriteVisible = etat.revele && etat.verite !== null;
+  const analyse = analyserAvertissements(reponse.avertissements);
   vider(el.conteneurTableau);
-  el.blocTableau.hidden = cles.length < 2;
-  el.noteEcart.hidden = !veriteVisible;
-  if (cles.length < 2) {
-    return;
+  // la note sur le plafond ne s'affiche que si la vraie RUL dépasse le plafond, avec la part calculée du plafond dans l'écart
+  let phraseEcart = "";
+  if (veriteVisible) {
+    const retenu = reponse.modeles[CLE_MODELE_RETENU];
+    if (retenu) {
+      phraseEcart = phrasePlafond(retenu.rul, etat.verite[etat.t - 1], RUL_PLAFOND, fr);
+    }
   }
+  el.noteEcart.hidden = phraseEcart === "";
+  el.noteEcart.textContent = phraseEcart;
+
   const entetes = ["Modèle", "RUL prédite (cycles)", "Intervalle et source", "Alerte"];
   if (veriteVisible) {
     entetes.push("Vraie RUL", "Écart", "Statut d'alerte");
   }
-  const lignes = [];
-  for (let i = 1; i < cles.length; i++) {
-    const modele = reponse.modeles[cles[i]];
-    const alerte = enAlerte(modele.rul, seuil);
-    let texteAlerte = "Pas d'alerte";
-    if (alerte) {
-      texteAlerte = "⚠ Alerte";
+  const conteneur = creerDefile("Tableau de tous les modèles", "defile-libre");
+  const tableau = creer("table", "tableau tableau-modeles tableau-empile");
+  tableau.appendChild(creer("caption", "", "RUL prédite par chaque modèle au cycle " + reponse.cycle_final));
+  const tete = creer("thead");
+  const ligneTete = creer("tr");
+  for (let i = 0; i < entetes.length; i++) {
+    const cellule = creer("th", "", entetes[i]);
+    cellule.setAttribute("scope", "col");
+    if (i === 2 || i === 3 || i === 6) {
+      cellule.className = "cellule-texte"; // les colonnes de texte (intervalle, alerte, statut) s'alignent à gauche comme leurs cellules
     }
-    const ligne = [modele.nom, fr(modele.rul, 1), texteIntervalleCourt(modele.intervalle), texteAlerte];
-    if (veriteVisible) {
-      const vraie = etat.verite[etat.t - 1];
-      ligne.push(fr(vraie, 1), frSigne(modele.rul - vraie, 1), classerAlerte(alerte, vraie, seuil));
-    }
-    lignes.push(ligne);
+    ligneTete.appendChild(cellule);
   }
-  el.conteneurTableau.appendChild(creerTableau("RUL prédite par les autres modèles au cycle " + reponse.cycle_final, entetes, lignes));
+  tete.appendChild(ligneTete);
+  tableau.appendChild(tete);
+
+  const groupes = [{ famille: "deep", titre: "Deep learning" }, { famille: "machine", titre: "Machine learning" }, { famille: "reference", titre: "Référence sans apprentissage" }];
+  for (let g = 0; g < groupes.length; g++) {
+    const corps = creer("tbody");
+    const ligneGroupe = creer("tr", "groupe-modeles");
+    const titreGroupe = creer("th", "", groupes[g].titre);
+    titreGroupe.setAttribute("scope", "rowgroup");
+    titreGroupe.setAttribute("colspan", String(entetes.length));
+    ligneGroupe.appendChild(titreGroupe);
+    corps.appendChild(ligneGroupe);
+    let nbLignes = 0;
+
+    // les modèles présents dans la réponse
+    for (let i = 0; i < cles.length; i++) {
+      if (familleDuModele(cles[i]) !== groupes[g].famille) {
+        continue;
+      }
+      const modele = reponse.modeles[cles[i]];
+      const alerte = enAlerte(modele.rul, seuil);
+      let texteAlerte = "Pas d'alerte";
+      if (alerte) {
+        texteAlerte = "Alerte";
+      }
+      const nom = creer("span", "nom-modele");
+      nom.appendChild(creer("span", "", modele.nom));
+      if (cles[i] === CLE_MODELE_RETENU) {
+        nom.appendChild(creer("span", "badge badge-retenu", texteBadgeRetenu(etat.sousJeuReel)));
+      }
+      const cellules = [fr(modele.rul, 1), texteIntervalleCourt(modele.intervalle), texteAlerte];
+      if (veriteVisible) {
+        const vraie = etat.verite[etat.t - 1];
+        cellules.push(fr(vraie, 1), frSigne(modele.rul - vraie, 1), classerAlerte(alerte, vraie, seuil));
+      }
+      let classe = "";
+      if (cles[i] === CLE_MODELE_RETENU) {
+        classe = "ligne-retenue";
+      }
+      const ligne = creerLigneModele(classe, nom, cellules);
+      ligne.replaceChild(creerCelluleIntervalle(modele.intervalle), ligne.children[2]); // l'intervalle et sa source se lisent à gauche
+      ligne.children[3].className = "cellule-texte"; // l'alerte aussi
+      if (veriteVisible) {
+        ligne.children[6].className = "cellule-texte"; // le statut d'alerte (texte long)
+      }
+      corps.appendChild(ligne);
+      nbLignes = nbLignes + 1;
+    }
+
+    // les modèles absents du serveur : une ligne discrète au lieu d'un encadré d'avertissement
+    for (let i = 0; i < analyse.indisponibles.length; i++) {
+      if (familleDuNom(analyse.indisponibles[i].nom) !== groupes[g].famille) {
+        continue;
+      }
+      const absent = analyse.indisponibles[i];
+      // une seule cellule qui couvre toutes les colonnes de chiffres
+      const ligneAbsent = creerLigneModele("ligne-absente", creer("span", "", absent.nom), ["non déployé sur ce serveur"]);
+      ligneAbsent.children[1].setAttribute("colspan", String(entetes.length - 1));
+      ligneAbsent.children[1].className = "cellule-texte";
+      if (absent.raison !== "") {
+        ligneAbsent.children[1].setAttribute("title", absent.raison);
+      }
+      corps.appendChild(ligneAbsent);
+      nbLignes = nbLignes + 1;
+    }
+
+    if (nbLignes > 0) {
+      tableau.appendChild(corps);
+    }
+  }
+  etiqueterCellules(tableau);
+  conteneur.appendChild(tableau);
+  el.conteneurTableau.appendChild(conteneur);
 }
 
 /**
@@ -922,7 +1275,7 @@ function majGraphique(reponse) {
   if (!largeur) {
     largeur = 560;
   }
-  let hauteur = 290;
+  let hauteur = 300;
   if (largeur < 520) {
     hauteur = 250;
   }
@@ -987,7 +1340,37 @@ function majBoutonsLegende() {
 }
 
 /**
- * Rassemble les éléments de la ligne « Statut des éléments montrés » : ce que dit l'API, plus ce que la page ajoute.
+ * Met à jour la ligne qui dit la vérité sur l'enregistrement en base du cycle courant : « Enregistré en base : moteur n° 12 »
+ * avec un bouton vers l'onglet Historique, ou « Non enregistré : » suivi de la raison.
+ * @returns {void}
+ */
+function majLigneBase() {
+  const info = etat.infosBase[etat.t];
+  const visible = etat.lignes.length > 0 && etat.t > 0 && Boolean(info);
+  el.ligneBase.hidden = !visible;
+  if (!visible) {
+    return;
+  }
+  if (info.enregistre && info.idMoteur !== null) {
+    el.ligneBase.className = "ligne-base ligne-base-ok";
+    el.texteBase.textContent = "Enregistré en base : moteur n° " + info.idMoteur + ".";
+    el.voirHistorique.hidden = false;
+    el.voirHistorique.setAttribute("data-id-moteur", String(info.idMoteur));
+  } else {
+    el.ligneBase.className = "ligne-base ligne-base-non";
+    el.texteBase.textContent = "Non enregistré : " + info.raison + ".";
+    // un moteur déjà en base (écriture partielle) reste consultable
+    if (info.idMoteur !== null && info.idMoteur !== undefined) {
+      el.voirHistorique.hidden = false;
+      el.voirHistorique.setAttribute("data-id-moteur", String(info.idMoteur));
+    } else {
+      el.voirHistorique.hidden = true;
+    }
+  }
+}
+
+/**
+ * Rassemble les éléments de la section « Ce qui est réel, simulé ou préenregistré » : ce que dit l'API, plus ce que la page ajoute.
  * Pour un moteur de test, l'entrée générique de l'API « mesures du moteur : fourni par un tiers » n'est pas reprise : elle
  * contredirait « mesures et RUL vraie : préenregistré » (les mesures du jeu de test sont lues dans un fichier). Elle reste
  * pour un fichier déposé, dont les mesures viennent bien de l'appelant.
@@ -1014,25 +1397,62 @@ function elementsDeStatut() {
       elements.push(reponse.statuts[i]);
     }
   }
-  elements.push({
-    noms: "rejeu cycle par cycle", statut: STATUT_SIMULE,
-    source: "le navigateur envoie les cycles reçus jusqu'à t, par pas de " + etat.pas + " ; aucun avion réel",
-  });
-  if (etat.source === "test") {
+  if (etat.lignes.length > 0) {
+    elements.push({
+      noms: "rejeu cycle par cycle", statut: STATUT_SIMULE,
+      source: "le navigateur envoie les cycles reçus jusqu'à t, par pas de " + etat.pas + " ; aucun avion réel",
+    });
+  }
+  if (etat.source === "test" && etat.lignes.length > 0) {
     elements.push({
       noms: "vraie RUL", statut: STATUT_PREENREGISTRE,
       source: "RUL_" + etat.sousJeuReel + ".txt (jeu de test NASA C-MAPSS), cachée jusqu'à la révélation",
+    });
+  }
+  const info = etat.infosBase[etat.t];
+  if (info && info.enregistre) {
+    elements.push({
+      noms: "prédictions enregistrées", statut: STATUT_REEL,
+      source: "base SQLite de ce serveur, consultable dans l'onglet Historique",
     });
   }
   return elements;
 }
 
 /**
+ * Écrit la barre « moteur » (source, sous-jeu, numéro ou nom du fichier, nombre de cycles).
+ * @returns {void}
+ */
+function majBarreMoteur() {
+  vider(el.resume);
+  if (etat.source === "test" && etat.moteur) {
+    ajouter(el.resume, [
+      creer("strong", "", "Moteur de test n° " + etat.moteur.numero),
+      document.createTextNode(", sous-jeu " + etat.moteur.sous_jeu + ", " + etat.moteur.nb_cycles + " cycles de mesures."),
+    ]);
+  } else if (etat.source === "fichier" && etat.lignes.length > 0 && etat.infoSousJeu) {
+    let detecte = "indiqué";
+    if (etat.infoSousJeu.detecte) {
+      detecte = "détecté sur le fichier entier";
+    }
+    let texte = ", " + etat.lignes.length + " cycles de mesures. Sous-jeu " + etat.infoSousJeu.sousJeu + " (" + detecte + "). " + etat.infoSousJeu.raison;
+    if (etat.fichierTrie) {
+      texte = texte + " Les lignes n'étaient pas dans l'ordre des cycles : la page les a triées pour le rejeu.";
+    }
+    ajouter(el.resume, [creer("strong", "", "Fichier « " + etat.fichierNom + " »"), document.createTextNode(texte)]);
+  }
+}
+
+/**
  * Met à jour tout l'onglet à partir de l'état. Aucun élément n'est reconstruit sauf le dessin, le contenu des tableaux
- * et la ligne de statuts : le focus clavier et le <details> ouvert restent en place.
+ * et la section de statuts : le focus clavier et le <details> ouvert restent en place.
  * @returns {void}
  */
 function rendre() {
+  const avaitMoteur = etat.moteurVisible;
+  etat.moteurVisible = etat.lignes.length > 0;
+  el.accueil.hidden = etat.moteurVisible;
+  el.vueMoteur.hidden = !etat.moteurVisible;
   majCommandes();
   afficherStatuts(el.statuts, elementsDeStatut());
 
@@ -1043,32 +1463,21 @@ function rendre() {
     el.garantie.textContent = PHRASE_GARANTIE_TEST;
   }
 
-  // résumé de la source (moteur de test ou fichier)
-  el.resume.textContent = "";
-  if (etat.source === "test" && etat.moteur) {
-    el.resume.textContent = "Moteur " + etat.moteur.numero + " du jeu de test " + etat.moteur.sous_jeu + " : " + etat.moteur.nb_cycles + " cycles au total.";
-  } else if (etat.source === "fichier" && etat.lignes.length > 0 && etat.infoSousJeu) {
-    let detecte = "indiqué";
-    if (etat.infoSousJeu.detecte) {
-      detecte = "détecté sur le fichier entier";
-    }
-    let texte = "Fichier « " + etat.fichierNom + " » : " + etat.lignes.length + " cycles. Sous-jeu " + etat.infoSousJeu.sousJeu + " (" + detecte + "). " + etat.infoSousJeu.raison;
-    if (etat.fichierTrie) {
-      texte = texte + " Les lignes n'étaient pas dans l'ordre des cycles : la page les a triées pour le rejeu.";
-    }
-    el.resume.textContent = texte;
+  // le bouton qui vient de disparaître avait le focus : on le donne au contrôle suivant logique
+  if (etat.moteurVisible && !avaitMoteur) {
+    el.lecture.focus();
+  } else if (!etat.moteurVisible && avaitMoteur) {
+    el.hasardGlobal.focus();
   }
 
-  if (etat.lignes.length === 0) {
+  if (!etat.moteurVisible) {
     el.resultatComplet.hidden = true;
-    el.vide.hidden = false;
-    if (etat.source === "test") {
-      el.vide.textContent = "Choisissez un moteur de test pour commencer.";
-    } else {
-      el.vide.textContent = "Déposez un fichier de mesures d'un seul moteur (format C-MAPSS à espaces, ou CSV avec en-tête) pour commencer.";
-    }
+    el.ligneBase.hidden = true;
     return;
   }
+  majBarreMoteur();
+  majLigneBase();
+
   const reponse = etat.resultats[etat.t];
   if (!reponse) {
     el.resultatComplet.hidden = true;
@@ -1082,16 +1491,18 @@ function rendre() {
   majTableau(reponse);
   majGraphique(reponse);
 
-  // avertissements de l'API (sauf la raison de fiabilité, déjà affichée dans le bloc de fiabilité quand l'estimation est peu fiable)
+  // avertissements de l'API : les modèles absents sont des lignes du tableau ; la raison de fiabilité est déjà dans la fiche
+  // quand l'estimation est peu fiable ; le reste reste affiché, dans une notice compacte
   let raisonFiabilite = "";
   if (reponse.fiabilite && !reponse.fiabilite.fiable) {
     raisonFiabilite = reponse.fiabilite.raison;
   }
+  const analyse = analyserAvertissements(reponse.avertissements);
   vider(el.listeAvertissements);
   let nombre = 0;
-  for (let i = 0; i < reponse.avertissements.length; i++) {
-    if (reponse.avertissements[i] !== raisonFiabilite) {
-      el.listeAvertissements.appendChild(creer("li", "", reponse.avertissements[i]));
+  for (let i = 0; i < analyse.autres.length; i++) {
+    if (analyse.autres[i] !== raisonFiabilite) {
+      el.listeAvertissements.appendChild(creer("li", "", analyse.autres[i]));
       nombre = nombre + 1;
     }
   }
@@ -1119,20 +1530,20 @@ function rendre() {
  */
 function trouverElements() {
   const ids = {
-    sourceTest: "source-test", sourceFichier: "source-fichier", blocTest: "bloc-test", blocFichier: "bloc-fichier",
-    sousJeuTest: "sous-jeu-test", numero: "numero-moteur", hasard: "btn-hasard", sousJeuFichier: "sous-jeu-fichier",
-    zoneDepot: "zone-depot", champFichier: "champ-fichier", nomFichier: "nom-fichier",
-    modeOrigine: "mode-origine", modeSans: "mode-sans", aideMode: "aide-mode", blocDebut: "bloc-debut", debut: "debut-suivi",
-    sortieDebut: "sortie-debut", seuil: "seuil-alerte", sortieSeuil: "sortie-seuil",
+    accueil: "accueil", vueMoteur: "vue-moteur", hasardGlobal: "btn-hasard-global", depot: "btn-depot", champFichier: "champ-fichier",
+    segments: "segments-sous-jeu", numero: "numero-moteur", lancerMoteur: "btn-lancer-moteur", hasard: "btn-hasard", nbMoteurs: "nb-moteurs",
+    changer: "btn-changer", panneau: "panneau-suivi",
+    sousJeuFichier: "sous-jeu-fichier", modeOrigine: "mode-origine", modeSans: "mode-sans", aideMode: "aide-mode",
+    blocDebut: "bloc-debut", debut: "debut-suivi", sortieDebut: "sortie-debut", seuil: "seuil-alerte", sortieSeuil: "sortie-seuil",
+    choixPas: "choix-pas", caseBase: "case-base", aideBase: "aide-base",
     chargement: "etat-chargement", erreur: "zone-erreur", resume: "resume-source", commandes: "commandes",
-    lecture: "btn-lecture", suivant: "btn-suivant", dernier: "btn-dernier", choixPas: "choix-pas",
+    lecture: "btn-lecture", suivant: "btn-suivant", dernier: "btn-dernier",
     curseurCycle: "curseur-cycle", sortieCycle: "sortie-cycle", etatCalcul: "etat-calcul", reveler: "btn-reveler",
     veriteInconnue: "verite-inconnue", expliquer: "btn-expliquer", vide: "zone-vide", resultatComplet: "resultat-complet", statuts: "statuts-suivi",
-    annonce: "annonce-suivi", garantie: "garantie",
-    hero: "hero", heroNom: "hero-nom", heroRetenu: "hero-retenu", heroBandeau: "hero-bandeau", heroRul: "hero-rul",
-    heroCycle: "hero-cycle", heroJauge: "hero-jauge", heroJaugeRemplissage: "hero-jauge-remplissage",
-    heroJaugeRepere: "hero-jauge-repere", heroJaugeSeuil: "hero-jauge-seuil", heroIntervalle: "hero-intervalle",
-    heroSource: "hero-source", heroAlerte: "hero-alerte", heroVerite: "hero-verite", heroVraie: "hero-vraie",
+    annonce: "annonce-suivi", garantie: "garantie", ligneBase: "ligne-base", texteBase: "texte-base", voirHistorique: "btn-voir-historique",
+    hero: "hero", heroNom: "hero-nom", heroRetenu: "hero-retenu", heroRul: "hero-rul",
+    heroCycle: "hero-cycle", heroJauge: "hero-jauge", heroIntervalle: "hero-intervalle",
+    heroSource: "hero-source", heroAlerte: "hero-alerte", heroDetailAlerte: "hero-detail-alerte", heroVerite: "hero-verite", heroVraie: "hero-vraie",
     heroEcart: "hero-ecart", heroStatut: "hero-statut", heroExplication: "hero-explication",
     fiabilite: "fiabilite", fiabiliteTitre: "fiabilite-titre", fiabiliteTexte: "fiabilite-texte",
     fiabiliteJauge: "fiabilite-jauge", fiabiliteRemplissage: "fiabilite-remplissage", fiabiliteRaison: "fiabilite-raison",
@@ -1160,38 +1571,34 @@ function ajouterOption(menu, valeur, texte) {
 }
 
 /**
- * Remet le champ fichier à vide et efface le nom affiché : rechoisir le même fichier déclenchera de nouveau « change ».
+ * Construit les quatre segments « FD001 » à « FD004 » de l'accueil, chacun avec sa description du jeu de données.
+ * @returns {void}
+ */
+function construireSegments() {
+  for (let i = 0; i < SOUS_JEUX.length; i++) {
+    const segment = creer("label", "segment");
+    const entree = creer("input");
+    entree.type = "radio";
+    entree.name = "sous-jeu-choisi";
+    entree.value = SOUS_JEUX[i].nom;
+    segment.appendChild(entree);
+    ajouter(segment, [creer("span", "segment-nom", SOUS_JEUX[i].nom), creer("span", "segment-detail", SOUS_JEUX[i].description)]);
+    entree.addEventListener("change", function () {
+      choisirSousJeu(SOUS_JEUX[i].nom);
+    });
+    el.segments.appendChild(segment);
+  }
+}
+
+/**
+ * Remet le champ fichier à vide : rechoisir le même fichier déclenchera de nouveau « change ».
  * @returns {void}
  */
 function viderChampFichier() {
   el.champFichier.value = "";
-  el.nomFichier.textContent = "Aucun fichier choisi";
   etat.fichierChoisi = null;
-}
-
-/**
- * Change de source (moteur de test ou fichier déposé) : montre le bon bloc et remet le suivi à zéro.
- * @returns {void}
- */
-function changerSource() {
-  if (el.sourceFichier.checked) {
-    etat.source = "fichier";
-  } else {
-    etat.source = "test";
-  }
-  el.blocTest.hidden = etat.source !== "test";
-  el.blocFichier.hidden = etat.source !== "fichier";
-  remettreAZero();
-  etat.lignes = [];
-  etat.moteur = null;
-  etat.infoSousJeu = null;
-  viderChampFichier();
-  majAideMode();
-  if (etat.source === "test") {
-    chargerMoteur();
-  } else {
-    rendre();
-  }
+  etat.fichierNom = "";
+  etat.fichierEmpreinte = "";
 }
 
 /**
@@ -1223,43 +1630,62 @@ function changerSeuil() {
 }
 
 /**
- * Choisit un moteur de test au hasard dans la liste et le charge.
- * @returns {void}
- */
-function tirerAuHasard() {
-  const nombre = el.numero.options.length;
-  if (nombre === 0) {
-    return;
-  }
-  el.numero.selectedIndex = Math.floor(Math.random() * nombre);
-  chargerMoteur();
-}
-
-/**
  * Prend en charge un fichier choisi ou déposé.
  * @param {File} fichier Le fichier.
  * @returns {void}
  */
 function recevoirFichier(fichier) {
-  el.nomFichier.textContent = fichier.name;
   chargerFichier(fichier);
 }
 
 /**
- * Branche le glisser-déposer sur la zone de dépôt (le champ fichier reste utilisable au clavier).
+ * Dit si un glisser en cours porte un fichier (et non du texte ou un lien glissé dans la page).
+ * @param {DragEvent} evenement L'événement dragover ou drop.
+ * @returns {boolean} Vrai si l'un des types glissés est « Files ».
+ */
+function glisseUnFichier(evenement) {
+  if (!evenement.dataTransfer || !evenement.dataTransfer.types) {
+    return false;
+  }
+  const types = Array.from(evenement.dataTransfer.types);
+  return types.indexOf("Files") !== -1;
+}
+
+/**
+ * Branche le choix et le glisser-déposer d'un fichier : le bouton « Déposer un fichier de mesures » ouvre le choix de
+ * fichier ; on peut aussi glisser un fichier n'importe où dans la page tant que l'onglet Diagnostic est affiché. Les écouteurs sont
+ * sur le document : un fichier lâché hors du panneau (bandeau, pied de page) ferait sinon ouvrir le fichier par le navigateur,
+ * qui quitterait l'application. Sur un autre onglet, le dépôt est refusé sans rien faire (le rejeu en cours n'est pas perdu).
  * @returns {void}
  */
 function brancherDepot() {
-  el.zoneDepot.addEventListener("dragover", function (evenement) {
-    evenement.preventDefault();
-    el.zoneDepot.classList.add("depot-survol");
+  el.depot.addEventListener("click", function () {
+    el.champFichier.click();
   });
-  el.zoneDepot.addEventListener("dragleave", function () {
-    el.zoneDepot.classList.remove("depot-survol");
-  });
-  el.zoneDepot.addEventListener("drop", function (evenement) {
+  document.addEventListener("dragover", function (evenement) {
+    if (!glisseUnFichier(evenement)) {
+      return;
+    }
     evenement.preventDefault();
-    el.zoneDepot.classList.remove("depot-survol");
+    if (!el.panneau.hidden) {
+      el.panneau.classList.add("depot-survol");
+    }
+  });
+  document.addEventListener("dragleave", function (evenement) {
+    // le survol d'un enfant envoie aussi « dragleave » : on ne retire la marque que si le pointeur quitte la fenêtre
+    if (evenement.relatedTarget === null) {
+      el.panneau.classList.remove("depot-survol");
+    }
+  });
+  document.addEventListener("drop", function (evenement) {
+    if (!glisseUnFichier(evenement)) {
+      return;
+    }
+    evenement.preventDefault();
+    el.panneau.classList.remove("depot-survol");
+    if (el.panneau.hidden) {
+      return; // un autre onglet est affiché : le fichier n'est pas pris en compte
+    }
     if (evenement.dataTransfer.files.length > 0) {
       recevoirFichier(evenement.dataTransfer.files[0]);
     }
@@ -1321,8 +1747,8 @@ function brancherRejeu() {
 }
 
 /**
- * Décrit le moteur et le cycle courants, pour l'onglet « Expliquer une prédiction ». Le corps de la demande ne contient
- * que les lignes reçues jusqu'au cycle t (même fonction `construireDemande` que le rejeu).
+ * Décrit le moteur et le cycle courants, pour l'onglet « Explication ». Le corps de la demande ne contient
+ * que les lignes reçues jusqu'au cycle t (même fonction `construireDemande` que le rejeu), sans champ « suivi ».
  * @returns {Object|null} {description, sousJeu, cycle, origineConnue, signature, demande} ; null si aucun cycle n'est reçu.
  */
 export function lireContexte() {
@@ -1355,40 +1781,51 @@ export function lireContexte() {
 }
 
 /**
- * Démarre l'onglet : trouve les éléments, branche les commandes, charge la liste des moteurs puis le premier moteur.
+ * Appelée à chaque ouverture de l'onglet Diagnostic : redessine le graphique à la largeur réelle du panneau.
+ * @returns {void}
+ */
+export function ouvrirSuivi() {
+  // le panneau vient d'être affiché : le graphique est redessiné à sa largeur réelle (un redimensionnement fait ailleurs l'a ignoré)
+  if (etat.resultats[etat.t]) {
+    majGraphique(etat.resultats[etat.t]);
+  }
+}
+
+/**
+ * Démarre l'onglet : trouve les éléments, construit les segments et le ruban, branche les commandes, charge la liste des
+ * moteurs du premier sous-jeu. L'onglet s'ouvre sur l'accueil : aucun moteur n'est chargé avant que la personne agisse.
  * @returns {Promise<void>}
  */
 export async function demarrerSuivi() {
   trouverElements();
+  construireSegments();
   for (let i = 0; i < SOUS_JEUX.length; i++) {
-    ajouterOption(el.sousJeuTest, SOUS_JEUX[i], SOUS_JEUX[i]);
-    ajouterOption(el.sousJeuFichier, SOUS_JEUX[i], SOUS_JEUX[i]);
+    ajouterOption(el.sousJeuFichier, SOUS_JEUX[i].nom, SOUS_JEUX[i].nom);
   }
+  etat.ruban = creerRuban();
+  el.heroJauge.appendChild(etat.ruban.element);
   remettreAZero();
   majAideMode();
   majSortieSeuil();
   majSortieDebut();
 
-  el.sourceTest.addEventListener("change", changerSource);
-  el.sourceFichier.addEventListener("change", changerSource);
-  el.sousJeuTest.addEventListener("change", async function () {
-    remettreAZero();
-    etat.lignes = [];
-    etat.moteur = null;
-    rendre();
-    const rempli = await remplirListeMoteurs(el.sousJeuTest.value);
-    if (rempli) {
-      chargerMoteur();
-    }
+  el.hasardGlobal.addEventListener("click", testerAuHasard);
+  el.lancerMoteur.addEventListener("click", suivreMoteurChoisi);
+  el.hasard.addEventListener("click", suivreMoteurTire);
+  el.changer.addEventListener("click", retourAccueil);
+  el.voirHistorique.addEventListener("click", function () {
+    const identifiant = Number(el.voirHistorique.getAttribute("data-id-moteur"));
+    document.dispatchEvent(new CustomEvent("aero:ouvrir-historique", { detail: { idMoteur: identifiant } }));
   });
-  el.numero.addEventListener("change", chargerMoteur);
-  el.hasard.addEventListener("click", tirerAuHasard);
   el.sousJeuFichier.addEventListener("change", changerReglage);
   el.modeOrigine.addEventListener("change", changerReglage);
   el.modeSans.addEventListener("change", changerReglage);
   el.debut.addEventListener("input", majSortieDebut);
   el.debut.addEventListener("change", changerReglage);
   el.seuil.addEventListener("input", changerSeuil);
+  el.caseBase.addEventListener("change", function () {
+    etat.caseBaseTouchee = true; // le choix de la personne ne sera plus remplacé par la valeur par défaut
+  });
   brancherDepot();
   brancherRejeu();
 
@@ -1396,15 +1833,13 @@ export async function demarrerSuivi() {
   window.addEventListener("resize", function () {
     clearTimeout(minuterie);
     minuterie = setTimeout(function () {
-      if (etat.resultats[etat.t]) {
+      // panneau caché : sa largeur mesurée vaut 0 et le graphique reprendrait la largeur de repli ; il est redessiné à la réouverture
+      if (!el.panneau.hidden && etat.resultats[etat.t]) {
         majGraphique(etat.resultats[etat.t]);
       }
     }, 150); // le graphique reprend la largeur disponible
   });
 
-  const rempli = await remplirListeMoteurs("FD001");
-  if (rempli && el.numero.options.length > 0) {
-    el.numero.value = el.numero.options[0].value;
-  }
-  await chargerMoteur();
+  rendre();
+  await choisirSousJeu("FD001");
 }

@@ -443,3 +443,161 @@ def test_aucune_valeur_qui_ressemble_a_une_cle_dans_l_interface():
     for identifiant in ["sup-cle", "sup-cle-consultation"]:
         champ = re.search(r'<input[^>]*id="' + identifiant + r'"[^>]*>', page)
         assert champ is not None and 'type="password"' in champ.group(0) and 'autocomplete="new-password"' in champ.group(0)
+
+
+# ---------------------------------------------------------------------------------------------------
+# Structure de la page refondue : six onglets, quatre feuilles de style, jetons de couleur, adresses de l'historique
+# ---------------------------------------------------------------------------------------------------
+
+ONGLETS_ATTENDUS = ["suivi", "banc", "comparaison", "explication", "historique", "supervision"]
+FEUILLES_ATTENDUES = ["style.css", "style-onglets.css", "style-banc.css", "style-historique.css"]
+
+
+def test_la_page_a_six_onglets_dans_l_ordre_avec_leurs_panneaux():
+    """Six onglets ARIA dans l'ordre Diagnostic, Banc d'essai, Modeles, Explication, Historique, Supervision ; chacun pointe vers son panneau, le panneau vers son onglet ; un seul onglet selectionne, les autres panneaux caches ; ids uniques."""
+    page = lire(os.path.join(DOSSIER_INTERFACE, "index.html"))
+    identifiants = re.findall(r'\bid="([^"]+)"', page)
+    assert len(identifiants) == len(set(identifiants)), "identifiant en double dans index.html"
+    boutons = re.findall(r'<button[^>]*role="tab"[^>]*>', page)
+    assert len(boutons) == 6
+    trouves = []
+    selectionnes = 0
+    for bouton in boutons:
+        identifiant = re.search(r'\bid="onglet-([a-z]+)"', bouton).group(1)
+        trouves.append(identifiant)
+        assert f'aria-controls="panneau-{identifiant}"' in bouton
+        if 'aria-selected="true"' in bouton:
+            selectionnes = selectionnes + 1
+        panneau = re.search(r'<section[^>]*id="panneau-' + identifiant + r'"[^>]*>', page)
+        assert panneau is not None, identifiant
+        assert 'role="tabpanel"' in panneau.group(0)
+        assert f'aria-labelledby="onglet-{identifiant}"' in panneau.group(0)
+        if identifiant != "suivi":
+            assert "hidden" in panneau.group(0), f"le panneau {identifiant} devrait etre cache au chargement"
+    assert trouves == ONGLETS_ATTENDUS
+    assert selectionnes == 1
+    noms = re.findall(r'role="tab"[^>]*>([^<]+)</button>', page)
+    assert noms == ["Diagnostic", "Banc d'essai", "Modèles", "Explication", "Historique", "Supervision"]
+
+
+def test_les_quatre_feuilles_de_style_sont_liees_et_servies_dans_l_ordre():
+    """index.html lie style.css puis les trois feuilles d'onglets, et chacune est servie en text/css."""
+    page = lire(os.path.join(DOSSIER_INTERFACE, "index.html"))
+    liees = re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
+    assert liees == FEUILLES_ATTENDUES
+    clair = client()
+    for nom in FEUILLES_ATTENDUES:
+        reponse = clair.get("/interface/" + nom)
+        assert reponse.status_code == 200 and "text/css" in reponse.headers["content-type"], nom
+
+
+def test_chaque_identifiant_cherche_par_le_js_existe_dans_la_page():
+    """Chaque getElementById("...") litteral et chaque id de la table des elements de suivi.js existe dans index.html (ou est pose par le JS)."""
+    page = lire(os.path.join(DOSSIER_INTERFACE, "index.html"))
+    identifiants = set(re.findall(r'\bid="([^"]+)"', page))
+    cherches = set()
+    for chemin in lister_fichiers_js():
+        texte = lire(chemin)
+        for trouve in re.findall(r'getElementById\(\s*"([^"]+)"\s*\)', texte):
+            cherches.add(trouve)
+    suivi = lire(os.path.join(DOSSIER_INTERFACE, "js", "suivi.js"))
+    debut = suivi.index("heroCycle:")
+    bloc = suivi[debut:debut + 3000]
+    for trouve in re.findall(r':\s*"([a-z][a-z0-9-]+)"', bloc[:bloc.index("};")]):
+        cherches.add(trouve)
+    assert len(cherches) >= 20
+    manquants = []
+    for identifiant in sorted(cherches):
+        if identifiant not in identifiants:
+            manquants.append(identifiant)
+    assert manquants == [], f"identifiants cherches par le JS et absents de la page : {manquants}"
+
+
+def test_aucune_couleur_en_dur_ni_ombre_dans_les_feuilles_de_style():
+    """Direction artistique : les couleurs sont des jetons de :root ; hors de :root, aucun #hex ni rgb()/hsl() ; pas d'ombre portee ; aucune couleur en dur non plus dans le JS."""
+    for nom in FEUILLES_ATTENDUES:
+        texte = re.sub(r"/\*.*?\*/", "", lire(os.path.join(DOSSIER_INTERFACE, nom)), flags=re.DOTALL)
+        if nom == "style.css":
+            texte = texte[texte.index("}", texte.index(":root")) + 1:]
+        assert re.search(r"#[0-9a-fA-F]{3,8}\b", texte) is None, f"couleur en dur dans {nom}"
+        assert re.search(r"\b(?:rgb|rgba|hsl|hsla)\(", texte) is None, f"couleur fonctionnelle dans {nom}"
+        assert "box-shadow" not in texte and "text-shadow" not in texte, f"ombre dans {nom}"
+        assert "text-transform" not in texte, f"libelle force en capitales dans {nom}"
+    for chemin in lister_fichiers_js():
+        brut = re.sub(r"//[^\n]*", "", lire(chemin))
+        assert re.search(r"""["']#[0-9a-fA-F]{3,8}["']""", brut) is None, f"couleur en dur dans {chemin}"
+
+
+def test_les_adresses_de_l_historique_sont_dans_adresses_et_dans_l_api():
+    """ADRESSES contient GET /historique (liste) et GET /historique/{id_moteur} (detail), et l'API les expose."""
+    texte = lire(os.path.join(DOSSIER_INTERFACE, "js", "appels.js"))
+    chemins = []
+    for route in principal.app.routes:
+        chemins.append(route.path)
+    for adresse in ["/historique", "/historique/{id_moteur}"]:
+        assert f'"{adresse}"' in texte
+        assert adresse in chemins
+
+
+def test_la_cle_du_modele_retenu_et_les_cles_deep_learning_sont_identiques_dans_les_modules_purs():
+    """pur.js, pur_banc.js et pur_onglets.js n'importent rien (Node les charge seuls) : les constantes qu'ils recopient doivent rester identiques."""
+    pur = lire(os.path.join(DOSSIER_INTERFACE, "js", "pur.js"))
+    banc = lire(os.path.join(DOSSIER_INTERFACE, "js", "pur_banc.js"))
+    onglets = lire(os.path.join(DOSSIER_INTERFACE, "js", "pur_onglets.js"))
+    retenu = 'export const CLE_MODELE_RETENU = "lstm";'
+    assert retenu in pur and retenu in banc
+    cles = re.search(r"CLES_DEEP\w* = (\[[^\]]*\]);", pur).group(1)
+    assert re.search(r"CLES_DEEP\w* = (\[[^\]]*\]);", banc).group(1) == cles
+    assert re.search(r"CLES_DEEP\w* = (\[[^\]]*\]);", onglets).group(1) == cles
+    # les modules a DOM n'ont plus leur propre copie : ils importent la constante de pur.js
+    for nom in ["suivi.js", "comparaison.js", "historique.js"]:
+        texte = lire(os.path.join(DOSSIER_INTERFACE, "js", nom))
+        assert 'const CLE_MODELE_RETENU' not in texte, nom
+        assert re.search(r"import \{[^}]*CLE_MODELE_RETENU[^}]*\} from \"\./pur\.js\"", texte, re.DOTALL), nom
+
+
+def test_les_constantes_recopiees_dans_le_js_valent_celles_du_serveur():
+    """Le plafond de la RUL (125) et le seuil du banc d'essai (30) sont ecrits cote JS : ils doivent rester egaux a src/contrat_predictions.py et src/alertes.py."""
+    from src.alertes import SEUIL_ALERTE_DEFAUT
+    from src.contrat_predictions import PLAFOND_RUL
+    dossier = os.path.join(DOSSIER_INTERFACE, "js")
+    pur = lire(os.path.join(dossier, "pur.js"))
+    banc = lire(os.path.join(dossier, "pur_banc.js"))
+    historique = lire(os.path.join(dossier, "pur_historique.js"))
+    assert int(re.search(r"export const RUL_PLAFOND = (\d+);", pur).group(1)) == PLAFOND_RUL
+    assert float(re.search(r"export const SEUIL_BANC = (\d+);", banc).group(1)) == SEUIL_ALERTE_DEFAUT
+    assert int(re.search(r"const PLAFOND_ECHELLE = (\d+);", historique).group(1)) == PLAFOND_RUL
+    # une seule copie du plafond pour les modules a DOM : ils l'importent de pur.js
+    for nom in ["suivi.js", "banc.js", "graphiques.js"]:
+        texte = lire(os.path.join(dossier, nom))
+        assert "const RUL_PLAFOND" not in texte, nom
+    assert "const ECHELLE_RUBAN = RUL_PLAFOND;" in lire(os.path.join(dossier, "graphiques.js"))
+
+
+def test_le_js_n_a_aucun_operateur_ternaire():
+    """Regle du depot : code non condense, donc if/else explicite et jamais `a ? b : c` (les textes entre guillemets et les commentaires sont ignores)."""
+    for chemin in lister_fichiers_js():
+        for numero, ligne in enumerate(lire(chemin).split("\n"), start=1):
+            code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', ligne)
+            code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", code)
+            code = re.sub(r"//.*$", "", code)
+            code = re.sub(r"/\*.*?\*/", "", code)
+            if code.strip().startswith("*"):
+                continue
+            assert " ? " not in code, f"operateur ternaire dans {chemin}:{numero}"
+
+
+def test_chaque_script_node_de_l_interface_est_lance_par_un_test_python():
+    """Chaque tests/test_interface_pur*.mjs est cite par un fichier de test Python : un script Node oublie ne serait jamais execute."""
+    dossier = os.path.join(RACINE_DEPOT, "tests")
+    textes = ""
+    for nom in os.listdir(dossier):
+        if nom.endswith(".py"):
+            textes = textes + lire(os.path.join(dossier, nom))
+    scripts = []
+    for nom in os.listdir(dossier):
+        if nom.startswith("test_interface_pur") and nom.endswith(".mjs"):
+            scripts.append(nom)
+    assert len(scripts) >= 4
+    for nom in scripts:
+        assert nom in textes, f"{nom} n'est lance par aucun test Python"
