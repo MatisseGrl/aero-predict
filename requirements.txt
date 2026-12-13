@@ -1,4 +1,7 @@
-# Outils de développement (hooks git, pas liés à une phase)
+# Dépendances de ce que le code importe vraiment (src/, app/, scripts/, tests/, notebooks/), vérifié par grep le
+# 2026-12-08. Versions exactes relevées dans le venv du projet : requirements-lock.txt (ADR-0009).
+
+# Outils de développement (hooks git, pas liés à une phase : utilisés par .pre-commit-config.yaml, pas importés)
 pre-commit
 nbstripout
 pytest
@@ -8,27 +11,37 @@ pandas
 numpy
 scipy
 matplotlib
-seaborn
-jupyter
+
+# Notebooks : exécution (scripts/generer_notebooks_resultats.py) et lecture (tests)
+nbconvert
+nbformat
+ipykernel
+ipython
 
 # Phase 3 : modélisation ML classique + deep learning
 scikit-learn
 xgboost
 lightgbm
 torch
+joblib
+cloudpickle
 
 # Phase 4 : optimisation des hyperparamètres (recherche guidée TPE)
 optuna
-
-# Phase 4-5 : explicabilité
-shap
 
 # Phase 5 : dashboard
 streamlit
 plotly
 
-# Phase 6 : plateforme MLOps (bonus)
+# Phase 6 : API (api/principal.py, lancement : uvicorn api.principal:app) ; httpx sert à la page « Estimer un nouveau
+# moteur » (appel de l'API distante) et aux tests ; python-multipart lit les fichiers téléversés (POST /predire/fichier)
 fastapi
 uvicorn
-sqlalchemy
-mlflow
+pydantic
+httpx
+python-multipart
+
+# Retirés le 2026-12-08, car aucun fichier du dépôt (notebooks compris) ne les importe :
+# seaborn (EDA), jupyter (remplacé par nbconvert, nbformat, ipykernel), shap (explicabilité, non réalisée),
+# sqlalchemy, mlflow (Phase 6 plateforme MLOps, base de données et suivi des expériences : non réalisés).
+# (fastapi et uvicorn ont été remis le 2026-12-09 : l'API les utilise.)

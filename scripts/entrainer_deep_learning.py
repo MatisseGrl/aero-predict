@@ -38,6 +38,11 @@ FD002, FD003, FD004 (src/sous_jeux.py) : version de chaque reseau retenue sur FD
 chaque cycle de chaque moteur test, fichiers de predictions et poids. Option --cv-sous-jeux : ajoute une
 validation croisee 5 plis (plus couteuse) sur ces sous-jeux.
 
+Separation train / test (exigence EX-10) : les etapes de CHOIX (entrees, candidats, nombre d'epoques par la
+separation 80/20) utilisent `preparer_donnees_train`, qui ne lit que train_FD00X.txt ; `ajouter_test_aux_donnees`
+charge et prepare le test (avec ce que le train a appris) juste avant les modeles finaux. Exemple :
+`preparer_donnees_train("FD002", True)` n'a pas de cle "test" ; apres `ajouter_test_aux_donnees` elle a "fenetres_test".
+
 Exemples, depuis la racine du depot (durees mesurees le 2026-11-04, 6 processus, machine partagee) :
 
     python scripts/entrainer_deep_learning.py                    # 4 sous-jeux, candidats FD001 compris (29 min)
@@ -67,6 +72,7 @@ import pandas as pd  # noqa: E402
 
 # les modules du projet AVANT torch : xgboost / lightgbm (charges par src.config_modele) doivent l'etre avant
 # PyTorch, sinon conflit OpenMP (voir src/deep_learning.py)
+from src.alertes import SEUIL_ALERTE_DEFAUT  # noqa: E402
 from src.config_modele import convertir_en_types_python  # noqa: E402
 from src.contrat_predictions import (  # noqa: E402
     MODELES_CONNUS,
@@ -120,7 +126,7 @@ ALPHA_ASYMETRIQUE = 2.2563503313740805
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 GRAINE = 42  # graine principale : poids initiaux, ordre des lots, separations des moteurs
 SEUIL_SURESTIMATION = 20  # cycles (choix de la Phase 3)
-SEUIL_ALERTE = 30  # cycles, hypothese de travail (pas de valeur officielle)
+SEUIL_ALERTE = SEUIL_ALERTE_DEFAUT  # cycles, hypothese de travail (pas de valeur officielle), definie dans src/alertes.py
 PLAFOND_RUL = 125
 N_PLIS = 5
 GRAINE_PLIS = 42  # memes plis que les arbres (Phase 3, notebook 05, scripts/generer_predictions_arbres.py)
@@ -448,14 +454,16 @@ def historiques_simplifies(historiques):
 # Preparation des donnees
 # ---------------------------------------------------------------------------------------------------
 
-def preparer_donnees(sous_jeu, avec_time_cycles, longueur=LONGUEUR_FENETRE_DEFAUT, ecart_initial=None):
+def preparer_donnees_train(sous_jeu, avec_time_cycles, longueur=LONGUEUR_FENETRE_DEFAUT, ecart_initial=None):
     """
-    Prepare le train et le test d'un sous-jeu et construit les fenetres (une par ligne).
+    Prepare le TRAIN seul d'un sous-jeu et construit ses fenetres (une par ligne) : le fichier de test n'est pas lu.
 
     FD001 : src/features.py (pipeline valide des Phases 1 a 3). FD002 a FD004 : src/sous_jeux.py (meme
     pipeline, normalisation par regime pour FD002 / FD004). Les entrees des reseaux sont les capteurs
     normalises puis lisses du contexte, eventuellement l'ecart a l'etat initial de chaque capteur (mis a
     l'echelle par un min-max appris sur le TRAIN seulement), puis time_cycles / 100 si demande.
+    C'est la seule preparation que les etapes de CHOIX (choix des entrees, candidats) ont le droit d'appeler
+    (exigence EX-10) ; `ajouter_test_aux_donnees` ajoute le test pour l'evaluation finale.
 
     Parameters
     ----------
@@ -473,70 +481,129 @@ def preparer_donnees(sous_jeu, avec_time_cycles, longueur=LONGUEUR_FENETRE_DEFAU
     Returns
     -------
     dict
-        "train", "test" (DataFrames), "capteurs", "colonnes_entree", "fenetres", "y", "groups",
-        "fenetres_test", "y_test_vraie", "moteurs_test", "X" (features des arbres, pour calculer_plis),
-        "nb_regimes", "longueur", "ecart_initial", "min_max_ecart_initial" (bornes apprises sur le train, ou
-        None), "duree_preparation_s".
+        "sous_jeu", "train" (DataFrame), "capteurs", "colonnes_entree", "fenetres", "y", "groups", "X"
+        (features des arbres, pour calculer_plis), "nb_regimes", "longueur", "ecart_initial",
+        "min_max_ecart_initial" (bornes apprises sur le train, ou None), "duree_preparation_s", et
+        "suite_test" (ce qu'`ajouter_test_aux_donnees` reutilise : le contexte du train, les colonnes brutes
+        de l'ecart initial et leurs bornes ; aucune donnee de test).
     """
     debut = time.perf_counter()
     if sous_jeu == "FD001":
-        from src.features import preparer_test, preparer_train
-        contexte_train = preparer_train(fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
-        contexte_test = preparer_test(contexte_train)  # meme calcul de l'ecart initial, moteur test par moteur test
-        train = contexte_train["train"]
-        test = contexte_test["test"]
-        capteurs = contexte_train["sensor_cols_restants"]
-        colonnes_ecart = contexte_train["colonnes_ecart_initial"]  # vide sans l'option
-        X = contexte_train["X"]
-        y_test_vraie = contexte_test["y_test_vraie"]
-        moteurs_test = contexte_test["moteurs_test"]
+        from src.features import preparer_train
+        contexte = preparer_train(fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
+        capteurs = contexte["sensor_cols_restants"]
         nb_regimes = 1
     else:
-        from src.sous_jeux import preparer_sous_jeu
-        contexte = preparer_sous_jeu(sous_jeu, fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
-        train = contexte["train"]
-        test = contexte["test"]
+        from src.sous_jeux import preparer_sous_jeu_train
+        contexte = preparer_sous_jeu_train(sous_jeu, fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
         capteurs = contexte["capteurs"]
-        colonnes_ecart = contexte["colonnes_ecart_initial"]  # vide sans l'option
-        X = contexte["X"]
-        y_test_vraie = contexte["y_test_vraie"]
-        moteurs_test = contexte["moteurs_test"]
         nb_regimes = contexte["nb_regimes"]
+    train = contexte["train"]
+    colonnes_ecart = contexte["colonnes_ecart_initial"]  # vide sans l'option
+    X = contexte["X"]
 
     train = ajouter_time_cycles_echelle(train)  # colonne ajoutee dans tous les cas, utilisee si demande
-    test = ajouter_time_cycles_echelle(test)
 
-    # ecart a l'etat initial : min-max appris sur le TRAIN seulement, les memes bornes appliquees au test
+    # ecart a l'etat initial : min-max appris sur le TRAIN seulement
     colonnes_ecart_echelle = []
     min_max_ecart = None
     if ecart_initial is not None:
         min_max_ecart = apprendre_min_max(train, colonnes_ecart)  # bornes vues sur le train uniquement
         train, colonnes_ecart_echelle = appliquer_min_max(train, colonnes_ecart, min_max_ecart)
-        test, _ = appliquer_min_max(test, colonnes_ecart, min_max_ecart)  # aucune borne apprise sur le test
     colonnes_entree = lister_colonnes_entree(capteurs, avec_time_cycles, colonnes_supplementaires=colonnes_ecart_echelle)
 
     fenetres, y, groups, _ = construire_fenetres(train, colonnes_entree, longueur=longueur, colonne_cible="RUL_cappee")
-    fenetres_test, _, _, _ = construire_fenetres(test, colonnes_entree, longueur=longueur)
+
+    suite_test = {}  # de quoi preparer le test plus tard : que des choses apprises sur le train
+    contexte_pour_le_test = dict(contexte)  # copie legere : on ecarte le DataFrame du train, inutile pour preparer le test (memoire)
+    contexte_pour_le_test.pop("train", None)
+    suite_test["contexte"] = contexte_pour_le_test
+    suite_test["colonnes_ecart"] = colonnes_ecart
+    suite_test["min_max_ecart"] = min_max_ecart
 
     donnees = {}
     donnees["sous_jeu"] = sous_jeu
     donnees["train"] = train
-    donnees["test"] = test
     donnees["capteurs"] = capteurs
     donnees["colonnes_entree"] = colonnes_entree
     donnees["fenetres"] = fenetres
     donnees["y"] = y.astype(float)
     donnees["groups"] = groups
-    donnees["fenetres_test"] = fenetres_test
-    donnees["y_test_vraie"] = y_test_vraie
-    donnees["moteurs_test"] = moteurs_test
     donnees["X"] = X
     donnees["nb_regimes"] = nb_regimes
     donnees["longueur"] = int(longueur)
     donnees["ecart_initial"] = ecart_initial
     donnees["min_max_ecart_initial"] = min_max_ecart
     donnees["duree_preparation_s"] = time.perf_counter() - debut
+    donnees["suite_test"] = suite_test
     return donnees
+
+
+def ajouter_test_aux_donnees(donnees):
+    """
+    Charge et prepare le TEST d'un sous-jeu et l'ajoute, sur place, aux donnees de `preparer_donnees_train`.
+
+    Seule l'evaluation finale (modeles finaux, predictions de test) doit l'appeler, jamais une etape de choix.
+    Le test recoit les transformations apprises sur le train (memes calculs, bornes min-max du train) ; rien
+    n'est reappris. Appeler deux fois ne change rien.
+
+    Parameters
+    ----------
+    donnees : dict
+        Le resultat de `preparer_donnees_train` (complete sur place).
+
+    Returns
+    -------
+    dict
+        Le meme dictionnaire, avec en plus "test" (DataFrame), "fenetres_test", "y_test_vraie" et
+        "moteurs_test" ; la cle "suite_test" est retiree et "duree_preparation_s" inclut le test.
+    """
+    if "test" in donnees:  # deja ajoute
+        return donnees
+    debut = time.perf_counter()
+    suite = donnees["suite_test"]
+    if donnees["sous_jeu"] == "FD001":
+        from src.features import preparer_test
+        contexte_test = preparer_test(suite["contexte"])  # meme calcul de l'ecart initial, moteur test par moteur test
+    else:
+        from src.sous_jeux import ajouter_test_au_contexte
+        contexte_test = ajouter_test_au_contexte(suite["contexte"])
+    test = ajouter_time_cycles_echelle(contexte_test["test"])
+    if donnees["ecart_initial"] is not None:
+        test, _ = appliquer_min_max(test, suite["colonnes_ecart"], suite["min_max_ecart"])  # aucune borne apprise sur le test
+    fenetres_test, _, _, _ = construire_fenetres(test, donnees["colonnes_entree"], longueur=donnees["longueur"])
+
+    donnees["test"] = test
+    donnees["fenetres_test"] = fenetres_test
+    donnees["y_test_vraie"] = contexte_test["y_test_vraie"]
+    donnees["moteurs_test"] = contexte_test["moteurs_test"]
+    donnees["duree_preparation_s"] = donnees["duree_preparation_s"] + (time.perf_counter() - debut)
+    del donnees["suite_test"]
+    return donnees
+
+
+def preparer_donnees(sous_jeu, avec_time_cycles, longueur=LONGUEUR_FENETRE_DEFAUT, ecart_initial=None):
+    """
+    Prepare le train ET le test d'un sous-jeu et construit les fenetres (une par ligne).
+
+    Meme parametres et meme resultat qu'avant la separation du train et du test : `preparer_donnees_train`
+    puis `ajouter_test_aux_donnees`. A n'appeler que pour evaluer, jamais pour choisir.
+
+    Parameters
+    ----------
+    sous_jeu, avec_time_cycles, longueur, ecart_initial
+        Voir `preparer_donnees_train`.
+
+    Returns
+    -------
+    dict
+        "train", "test" (DataFrames), "capteurs", "colonnes_entree", "fenetres", "y", "groups",
+        "fenetres_test", "y_test_vraie", "moteurs_test", "X" (features des arbres, pour calculer_plis),
+        "nb_regimes", "longueur", "ecart_initial", "min_max_ecart_initial" (bornes apprises sur le train, ou
+        None), "duree_preparation_s".
+    """
+    donnees = preparer_donnees_train(sous_jeu, avec_time_cycles, longueur=longueur, ecart_initial=ecart_initial)
+    return ajouter_test_aux_donnees(donnees)
 
 
 def tableau_predictions_test(donnees, predictions):
@@ -546,7 +613,7 @@ def tableau_predictions_test(donnees, predictions):
     Parameters
     ----------
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     predictions : numpy.ndarray
         Une prediction par ligne du test (meme ordre que donnees["test"]).
 
@@ -715,7 +782,7 @@ def etape_choix_entrees(arguments):
         Vrai si time_cycles est garde.
     """
     afficher("Etape choix_entrees : time_cycles ou pas (FD001, separation de validation unique)")
-    donnees_avec = preparer_donnees("FD001", True)
+    donnees_avec = preparer_donnees_train("FD001", True)  # train seul : le choix ne charge pas le test (EX-10)
     groups = donnees_avec["groups"]
     y = donnees_avec["y"]
     nb_capteurs = len(donnees_avec["capteurs"])
@@ -837,13 +904,13 @@ def donnees_configuration(cache, sous_jeu, nom_configuration, avec_time_cycles):
     Returns
     -------
     dict
-        Le resultat de `preparer_donnees`, avec en plus la cle "configuration".
+        Le resultat de `preparer_donnees_train` (train seul, pour les etapes de choix), avec en plus la cle "configuration".
     """
     cle = (sous_jeu, nom_configuration)
     if cle not in cache:
         configuration = CONFIGURATIONS[nom_configuration]
-        donnees = preparer_donnees(sous_jeu, avec_time_cycles, longueur=configuration["longueur"],
-                                   ecart_initial=configuration["ecart_initial"])
+        donnees = preparer_donnees_train(sous_jeu, avec_time_cycles, longueur=configuration["longueur"],
+                                         ecart_initial=configuration["ecart_initial"])
         donnees["configuration"] = nom_configuration
         cache[cle] = donnees
     return cache[cle]
@@ -1174,7 +1241,7 @@ def lancer_cv(donnees, plis, type_modele, arguments, alpha=1.0):
     Parameters
     ----------
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     plis : list
         Les plis de `calculer_plis`.
     type_modele : str
@@ -1211,7 +1278,7 @@ def ecrire_resultats_cv(sous_jeu, donnees, resultats_cv, alphas, arguments, ecri
     sous_jeu : str
         Le sous-jeu.
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     resultats_cv : dict
         Nom de la ligne -> resultat de la validation croisee.
     alphas : dict
@@ -1284,7 +1351,7 @@ def metadonnees_communes(sous_jeu, type_modele, donnees, nb_epoques, graine, nb_
     type_modele : str
         "lstm" ou "cnn1d".
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     nb_epoques : int
         Nombre d'epoques du modele final.
     graine : int
@@ -1329,7 +1396,7 @@ def entrainer_finaux(donnees, type_modele, nb_epoques, graines, arguments):
     Parameters
     ----------
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     type_modele : str
         "lstm" ou "cnn1d".
     nb_epoques : int
@@ -1362,7 +1429,7 @@ def publier_modele_final(donnees, type_modele, resultat, nb_epoques, graine, met
     Parameters
     ----------
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     type_modele : str
         "lstm" ou "cnn1d".
     resultat : dict
@@ -1436,7 +1503,7 @@ def phrase_entrees_fenetre(donnees):
     Parameters
     ----------
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
 
     Returns
     -------
@@ -1461,7 +1528,7 @@ def protocole_cv(sous_jeu, nb_epoques, donnees):
     nb_epoques : int
         Nombre d'epoques du modele final.
     donnees : dict
-        Le resultat de `preparer_donnees` (entrees et longueur de fenetre).
+        Le resultat de `preparer_donnees_train` (entrees et longueur de fenetre).
 
     Returns
     -------
@@ -1496,7 +1563,7 @@ def protocole_separation(sous_jeu, nb_epoques, nb_app, nb_val, donnees, avec_cv=
     nb_app, nb_val : int
         Nombre de moteurs d'apprentissage et de validation.
     donnees : dict
-        Le resultat de `preparer_donnees` (entrees et longueur de fenetre).
+        Le resultat de `preparer_donnees_train` (entrees et longueur de fenetre).
     avec_cv : bool, optionnel
         Vrai si la validation croisee 5 plis complementaire est faite (option --cv-sous-jeux).
 
@@ -1557,10 +1624,10 @@ def traiter_fd001(arguments, avec_time_cycles, cache, configurations_retenues, r
     resultats_cv = {}
     for type_modele in TYPES_MODELES:
         nom_configuration = configurations_retenues[type_modele]
-        donnees = donnees_configuration(cache, "FD001", nom_configuration, avec_time_cycles)
+        donnees = donnees_configuration(cache, "FD001", nom_configuration, avec_time_cycles)  # train seul : le choix ne charge pas le test (EX-10)
         donnees_par_modele[type_modele] = donnees
         afficher(f"FD001 {type_modele} (version {nom_configuration}) : {donnees['fenetres'].shape[0]} fenetres "
-                 f"d'entrainement {donnees['fenetres'].shape[1:]}, {donnees['fenetres_test'].shape[0]} fenetres de test")
+                 f"d'entrainement {donnees['fenetres'].shape[1:]}")
         resultats_cv[type_modele] = resultats_candidats[(type_modele, nom_configuration)]
         alphas = {type_modele: 1.0}
         un_resultat = {type_modele: resultats_cv[type_modele]}
@@ -1578,7 +1645,7 @@ def traiter_fd001(arguments, avec_time_cycles, cache, configurations_retenues, r
     taches = []
     nb_epoques_par_modele = {}
     for type_modele in TYPES_MODELES:
-        donnees = donnees_par_modele[type_modele]  # la version retenue de ce reseau
+        donnees = ajouter_test_aux_donnees(donnees_par_modele[type_modele])  # le test n'arrive qu'ici, pour l'evaluation finale
         ligne_cv = tableau_cv[tableau_cv["modele"] == type_modele].iloc[0]
         nb_epoques_par_modele[type_modele] = nb_epoques_depuis_validation(json.loads(ligne_cv["meilleures_epoques"]))
         for tache in entrainer_finaux(donnees, type_modele, nb_epoques_par_modele[type_modele], graines, arguments):
@@ -1708,7 +1775,7 @@ def ligne_agregee(sous_jeu, type_modele, protocole_court, rmse_val, mae_val, nas
     lignes_graines : pandas.DataFrame ou None
         Metriques de test de toutes les graines (robustesse), ou None.
     donnees : dict
-        Le resultat de `preparer_donnees`.
+        Le resultat de `preparer_donnees_train` (ou `preparer_donnees` quand le test est utilise).
     temps_validation : float
         Duree d'apprentissage de la validation (s).
     rmse_val_ecart_type : float
@@ -1791,7 +1858,7 @@ def traiter_autres_sous_jeux(sous_jeux, arguments, avec_time_cycles, cache, conf
     descriptions = []
     for sous_jeu in sous_jeux:
         for type_modele in TYPES_MODELES:
-            donnees = donnees_configuration(cache, sous_jeu, configurations_retenues[type_modele], avec_time_cycles)
+            donnees = donnees_configuration(cache, sous_jeu, configurations_retenues[type_modele], avec_time_cycles)  # train seul
             donnees_par_sous_jeu[(sous_jeu, type_modele)] = donnees
             # meme separation des moteurs pour les deux reseaux (memes moteurs, meme graine)
             groups = donnees["groups"]
@@ -1841,6 +1908,7 @@ def traiter_autres_sous_jeux(sous_jeux, arguments, avec_time_cycles, cache, conf
         validation["duree_entrainement_validation_s"] = resultat["historique"]["duree_s"]
         validation["moteurs_validation"] = convertir_en_types_python(separations[sous_jeu][1])
         validations[(sous_jeu, type_modele)] = (validation, nb_epoques)
+        donnees = ajouter_test_aux_donnees(donnees)  # le test n'arrive qu'ici, apres le choix du nombre d'epoques
         for tache in entrainer_finaux(donnees, type_modele, nb_epoques, [GRAINE], arguments):
             taches_finales.append(tache)
 

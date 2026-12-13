@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aero Predict : combien de vols reste-t-il à votre moteur ?</title>
+  <meta name="description" content="Estimez le nombre de vols restants d'un turboréacteur à partir de ses mesures. Essayez un moteur tiré au hasard ou déposez vos mesures : des modèles de deep learning et de machine learning donnent leur estimation.">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style-onglets.css">
+  <link rel="stylesheet" href="style-banc.css">
+  <link rel="stylesheet" href="style-historique.css">
+  <script type="module" src="js/principal.js"></script>
+</head>
+<body>
+  <a class="lien-evitement" href="#contenu">Aller au contenu</a>
+
+  <header class="entete">
+    <div class="entete-contenu">
+      <div class="entete-haut">
+        <h1 class="marque">Aero Predict</h1>
+        <div id="etat-service" class="etat-service" aria-live="polite"></div>
+      </div>
+      <div class="onglets" role="tablist" aria-label="Sections">
+        <button type="button" role="tab" id="onglet-suivi" class="onglet" aria-selected="true" aria-controls="panneau-suivi" tabindex="0">Diagnostic</button>
+        <button type="button" role="tab" id="onglet-banc" class="onglet" aria-selected="false" aria-controls="panneau-banc" tabindex="-1">Banc d'essai</button>
+        <button type="button" role="tab" id="onglet-comparaison" class="onglet" aria-selected="false" aria-controls="panneau-comparaison" tabindex="-1">Modèles</button>
+        <button type="button" role="tab" id="onglet-explication" class="onglet" aria-selected="false" aria-controls="panneau-explication" tabindex="-1">Explication</button>
+        <button type="button" role="tab" id="onglet-historique" class="onglet" aria-selected="false" aria-controls="panneau-historique" tabindex="-1">Historique</button>
+        <button type="button" role="tab" id="onglet-supervision" class="onglet" aria-selected="false" aria-controls="panneau-supervision" tabindex="-1">Supervision</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="contenu">
+
+    <!-- ===================== Onglet Diagnostic ===================== -->
+    <section id="panneau-suivi" class="panneau panneau-diagnostic" role="tabpanel" aria-labelledby="onglet-suivi">
+      <div id="zone-erreur" class="notice notice-erreur" role="alert"></div>
+      <p id="etat-chargement" class="chargement" role="status"></p>
+
+      <!-- Accueil : aucun moteur chargé -->
+      <div id="accueil" class="accueil">
+        <div class="accueil-presentation">
+          <h2 class="titre-accueil">Combien de vols <span class="insecable">reste-t-il</span> à ce moteur ?</h2>
+          <p class="texte-accueil">Aero Predict estime la durée de vie restante d'un turboréacteur à partir de ses mesures. Elle s'exprime en cycles : 1 cycle = 1 vol. Le moteur est rejoué vol après vol, comme si ses mesures arrivaient en direct. Des modèles de deep learning et de machine learning donnent chacun leur estimation.</p>
+          <div class="actions-accueil">
+            <button type="button" class="bouton bouton-principal bouton-grand" id="btn-hasard-global">Tester un moteur au hasard</button>
+            <button type="button" class="bouton bouton-secondaire bouton-grand" id="btn-depot">Déposer un fichier de mesures</button>
+            <input type="file" id="champ-fichier" accept=".txt,.csv,text/plain,text/csv" class="sr-seulement" tabindex="-1" aria-label="Fichier de mesures">
+          </div>
+          <p class="precision-accueil">Un moteur de test vient du jeu NASA C-MAPSS ; sa vraie durée de vie reste cachée jusqu'à ce que vous la révéliez. Un fichier contient les mesures d'un seul moteur (format C-MAPSS à espaces, ou CSV avec en-tête). Vous pouvez aussi le glisser n'importe où dans la page tant que cet onglet est affiché.</p>
+        </div>
+
+        <div class="choix-precis">
+          <h3>Ou choisir un moteur précis</h3>
+          <div id="segments-sous-jeu" class="segments" role="radiogroup" aria-label="Sous-jeu du moteur de test"></div>
+          <div class="ligne-moteur">
+            <label class="champ" for="numero-moteur">Moteur
+              <select id="numero-moteur"></select>
+            </label>
+            <button type="button" class="bouton bouton-secondaire" id="btn-lancer-moteur">Suivre ce moteur</button>
+            <button type="button" class="bouton" id="btn-hasard">Au hasard dans ce sous-jeu</button>
+          </div>
+          <p id="nb-moteurs" class="note"></p>
+        </div>
+      </div>
+
+      <!-- Un moteur est chargé : barre moteur, rejeu, verdict, courbe, tous les modèles -->
+      <div id="vue-moteur" class="vue-moteur" hidden>
+        <div class="barre-moteur">
+          <p id="resume-source" class="barre-moteur-texte"></p>
+          <button type="button" class="bouton bouton-discret" id="btn-changer">Changer de moteur</button>
+        </div>
+
+        <div id="commandes" class="barre-rejeu" role="group" aria-label="Commandes du rejeu" hidden>
+          <button type="button" class="bouton bouton-principal" id="btn-lecture">Lecture</button>
+          <button type="button" class="bouton" id="btn-suivant">Cycle suivant</button>
+          <button type="button" class="bouton" id="btn-dernier">Aller au dernier cycle</button>
+          <label class="champ-cycle" for="curseur-cycle"><span class="champ-cycle-nom">Cycle reçu</span>
+            <input type="range" id="curseur-cycle" min="0" max="1" value="0" step="1">
+          </label>
+          <output id="sortie-cycle" class="sortie" for="curseur-cycle"></output>
+          <p id="etat-calcul" class="sortie" role="status" hidden></p>
+          <button type="button" class="bouton" id="btn-reveler">Révéler la vraie RUL</button>
+          <button type="button" class="bouton" id="btn-expliquer">Expliquer ce cycle</button>
+          <span id="verite-inconnue" class="note" hidden>Vérité inconnue : un fichier déposé n'a pas de vraie RUL.</span>
+        </div>
+
+        <p id="zone-vide" class="vide"></p>
+
+        <div id="resultat-complet" class="resultat-complet" hidden>
+          <div class="grille-diagnostic">
+            <article id="hero" class="fiche fiche-verdict fiche-neutre">
+              <div class="verdict-entete">
+                <h2 id="hero-nom" class="fiche-titre"></h2>
+                <span id="hero-retenu" class="badge badge-retenu" hidden>modèle retenu</span>
+              </div>
+              <p class="verdict-rul"><span id="hero-rul" class="rul-valeur"></span><span class="rul-unite">cycles restants</span></p>
+              <p class="verdict-cycle">RUL prédite au cycle <span id="hero-cycle"></span> (1 cycle = 1 vol).</p>
+              <div id="hero-jauge"></div>
+              <p id="hero-intervalle" class="verdict-intervalle"></p>
+              <p id="hero-source" class="note"></p>
+              <p id="hero-alerte" class="etat-verdict"></p>
+              <p id="hero-detail-alerte" class="note"></p>
+              <div id="hero-verite" class="verite" hidden>
+                <dl class="verite-liste">
+                  <dt>Vraie RUL</dt><dd id="hero-vraie"></dd>
+                  <dt>Écart (prédite − vraie)</dt><dd id="hero-ecart"></dd>
+                </dl>
+                <span id="hero-statut"></span>
+                <p id="hero-explication" class="note"></p>
+              </div>
+              <section id="fiabilite" class="fiabilite" hidden>
+                <h3 id="fiabilite-titre" class="fiabilite-titre"></h3>
+                <p id="fiabilite-texte"></p>
+                <div class="jauge-vols" id="fiabilite-jauge" role="img"><div id="fiabilite-remplissage" class="jauge-remplissage"></div></div>
+                <p id="fiabilite-raison" class="note"></p>
+              </section>
+            </article>
+
+            <figure id="figure-courbes" class="fiche figure-graphique">
+              <h3 class="fiche-titre">RUL prédite selon le cycle</h3>
+              <div id="legende-courbes"></div>
+              <div id="conteneur-svg" class="conteneur-svg"></div>
+              <details class="details" id="details-donnees">
+                <summary>Voir les données du graphique (tableau)</summary>
+                <div id="tableau-donnees"></div>
+              </details>
+            </figure>
+          </div>
+
+          <section id="bloc-tableau-modeles" class="fiche" aria-labelledby="titre-autres">
+            <h3 id="titre-autres" class="fiche-titre">Tous les modèles</h3>
+            <div id="conteneur-tableau"></div>
+            <p id="note-ecart" class="note" hidden></p>
+          </section>
+          <section id="bloc-avertissements" class="notice notice-avertissement" hidden>
+            <p class="notice-titre">Avertissements de l'API</p>
+            <ul id="liste-avertissements" class="avertissements"></ul>
+          </section>
+          <p id="note-calcul" class="note"></p>
+        </div>
+
+        <p id="ligne-base" class="ligne-base" hidden>
+          <span id="texte-base"></span>
+          <button type="button" class="bouton bouton-discret" id="btn-voir-historique" hidden>Voir dans l'historique</button>
+        </p>
+        <p id="garantie" class="garantie"></p>
+      </div>
+
+      <details id="reglages-avances" class="reglages-avances">
+        <summary>Réglages</summary>
+        <form class="reglages-grille" id="reglages" onsubmit="return false" autocomplete="off">
+          <fieldset>
+            <legend>Mode</legend>
+            <div class="choix">
+              <label class="radio"><input type="radio" name="mode" id="mode-origine" value="origine" checked> Premier vol connu</label>
+              <label class="radio"><input type="radio" name="mode" id="mode-sans" value="sans"> Sans origine</label>
+            </div>
+            <p class="aide" id="aide-mode"></p>
+            <div id="bloc-debut" class="bloc" hidden>
+              <label class="champ" for="debut-suivi">Début du suivi
+                <input type="range" id="debut-suivi" min="1" max="200" value="1" step="1" aria-describedby="sortie-debut">
+              </label>
+              <output id="sortie-debut" class="sortie" for="debut-suivi"></output>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Alerte et rejeu</legend>
+            <label class="champ" for="seuil-alerte">Alerte si la RUL prédite est inférieure ou égale au seuil
+              <input type="range" id="seuil-alerte" min="5" max="100" value="30" step="1" aria-describedby="sortie-seuil">
+            </label>
+            <output id="sortie-seuil" class="sortie" for="seuil-alerte"></output>
+            <label class="champ" for="choix-pas">Pas du rejeu
+              <select id="choix-pas">
+                <option value="1">1 cycle</option>
+                <option value="5" selected>5 cycles</option>
+                <option value="10">10 cycles</option>
+              </select>
+            </label>
+            <label class="champ" for="sous-jeu-fichier">Sous-jeu d'un fichier déposé
+              <select id="sous-jeu-fichier"><option value="auto">Détecter automatiquement</option></select>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Base de données</legend>
+            <label class="case" for="case-base"><input type="checkbox" id="case-base" checked> Enregistrer ce suivi dans la base</label>
+            <p class="aide" id="aide-base"></p>
+          </fieldset>
+        </form>
+      </details>
+
+      <section id="statuts-suivi" class="statuts" aria-label="Statut des éléments montrés"></section>
+      <p id="annonce-suivi" class="sr-seulement" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ===================== Onglet Banc d'essai (rempli par js/banc.js) ===================== -->
+    <section id="panneau-banc" class="panneau" role="tabpanel" aria-labelledby="onglet-banc" hidden></section>
+
+    <!-- ===================== Onglet Modèles (comparaison) ===================== -->
+    <section id="panneau-comparaison" class="panneau" role="tabpanel" aria-labelledby="onglet-comparaison" hidden>
+      <div class="panneau-entete">
+        <h2 class="titre-panneau">De combien ces modèles se trompent-ils, sur les quatre sous-jeux ?</h2>
+        <p class="intro">Chaque modèle a été testé sur les moteurs du jeu de test officiel de la NASA, dont la vraie durée de vie restante est connue. Le tableau donne l'erreur typique de chaque modèle, en cycles (1 cycle = 1 vol).</p>
+      </div>
+      <p id="comp-chargement" class="chargement" role="status"></p>
+      <div id="comp-erreur" class="notice notice-erreur" role="alert"></div>
+      <section class="fiche fiche-neutre" aria-labelledby="comp-vue-titre">
+        <h3 id="comp-vue-titre" class="fiche-titre">Vue d'ensemble : erreur de test par modèle et par sous-jeu</h3>
+        <p class="note">Le RMSE est l'erreur typique, en cycles : un RMSE de 15 veut dire que la prédiction se trompe en général d'environ 15 vols. Plus il est petit, mieux c'est. Ces chiffres sont préenregistrés : ils ont été mesurés avant la démonstration sur le jeu de test officiel NASA, et ne sont pas recalculés ici.</p>
+        <div id="comp-vue"></div>
+      </section>
+      <section aria-labelledby="comp-detail-titre" class="comp-detail">
+        <div class="panneau-entete">
+          <h3 id="comp-detail-titre" class="fiche-titre">Détail d'un sous-jeu</h3>
+          <p class="note">Choisissez un sous-jeu pour voir ses modèles, l'effet d'un suivi qui commence tard et la source des chiffres.</p>
+        </div>
+        <div class="barre-comparaison">
+          <label class="champ-ligne" for="comp-sous-jeu">Sous-jeu
+            <select id="comp-sous-jeu"></select>
+          </label>
+        </div>
+        <div id="comp-contenu"></div>
+      </section>
+      <section id="statuts-comparaison" class="statuts" aria-label="Statut des éléments montrés"></section>
+    </section>
+
+    <!-- ===================== Onglet Explication ===================== -->
+    <section id="panneau-explication" class="panneau" role="tabpanel" aria-labelledby="onglet-explication" hidden>
+      <div class="panneau-entete">
+        <h2 class="titre-panneau">Pourquoi cette prédiction ?</h2>
+        <p class="intro">Cet onglet montre quels capteurs ont allongé ou raccourci la durée de vie restante prédite pour le moteur de l'onglet Diagnostic, au cycle où vous vous êtes arrêté.</p>
+      </div>
+      <div id="exp-erreur" class="notice notice-erreur" role="alert"></div>
+      <div class="exp-barre">
+        <p id="exp-contexte" class="exp-contexte"></p>
+        <label class="champ-ligne" for="exp-modele">Modèle à expliquer
+          <select id="exp-modele"></select>
+        </label>
+        <button type="button" class="bouton bouton-principal" id="exp-calculer">Expliquer ce cycle</button>
+      </div>
+      <p id="exp-chargement" class="chargement" role="status"></p>
+      <div id="exp-vide-bloc" class="etat-vide">
+        <h3 id="exp-vide-titre">Aucune explication à montrer</h3>
+        <p id="exp-vide" class="intro"></p>
+        <button type="button" class="bouton bouton-principal" id="exp-aller-diagnostic">Aller au diagnostic</button>
+      </div>
+
+      <div id="exp-resultat" hidden>
+        <div class="exp-grille">
+          <div class="exp-principal">
+            <h3 id="exp-titre" class="exp-titre"></h3>
+            <p class="note">Lecture du graphique : on part d'une valeur de référence, puis chaque capteur ajoute ou retire des cycles. Une barre vers la droite allonge la durée de vie prédite, une barre vers la gauche la raccourcit. La dernière barre donne la prédiction du modèle.</p>
+            <p id="exp-fiabilite" class="notice notice-avertissement" hidden></p>
+            <section id="exp-avertissements" class="notice notice-avertissement" hidden>
+              <h4 class="notice-titre">Avertissements de l'API</h4>
+              <ul id="exp-liste-avertissements" class="avertissements"></ul>
+            </section>
+            <p id="exp-brut" class="note" hidden></p>
+            <figure class="figure-graphique">
+              <div id="exp-cascade" class="conteneur-svg"></div>
+              <details class="details" id="exp-details">
+                <summary>Voir les données de la cascade (tableau)</summary>
+                <div id="exp-tableau"></div>
+              </details>
+            </figure>
+            <figure id="exp-fenetre-bloc" class="figure-graphique" hidden>
+              <figcaption class="legende-barres">Quels vols récents pèsent le plus (contribution de chaque cycle récent, en cycles)</figcaption>
+              <div id="exp-fenetre" class="conteneur-svg"></div>
+              <details class="details">
+                <summary>Voir les données de la bande (tableau)</summary>
+                <div id="exp-fenetre-tableau"></div>
+              </details>
+            </figure>
+          </div>
+          <aside class="exp-cote">
+            <section id="exp-methode" class="encadre-methode" aria-labelledby="exp-methode-titre">
+              <h3 id="exp-methode-titre">Méthode et limites</h3>
+              <p id="exp-methode-texte"></p>
+              <p id="exp-controle"></p>
+              <ul id="exp-limites" class="avertissements"></ul>
+              <p id="exp-duree" class="note"></p>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+      <section id="exp-global" class="exp-global" aria-labelledby="exp-global-titre" hidden>
+        <h3 id="exp-global-titre" class="fiche-titre">Quels capteurs comptent le plus, en général (préenregistré)</h3>
+        <p id="exp-global-intro" class="note"></p>
+        <div id="exp-global-graphique" class="conteneur-svg"></div>
+        <details class="details">
+          <summary>Voir le classement complet (tableau)</summary>
+          <div id="exp-global-tableau"></div>
+        </details>
+      </section>
+
+      <section id="statuts-explication" class="statuts" aria-label="Statut des éléments montrés"></section>
+      <p id="annonce-explication" class="sr-seulement" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ===================== Onglet Historique (rempli par js/historique.js) ===================== -->
+    <section id="panneau-historique" class="panneau" role="tabpanel" aria-labelledby="onglet-historique" hidden></section>
+
+    <!-- ===================== Onglet Supervision ===================== -->
+    <section id="panneau-supervision" class="panneau" role="tabpanel" aria-labelledby="onglet-supervision" hidden>
+      <div class="panneau-entete">
+        <h2 class="titre-panneau">Espace de l'exploitant</h2>
+        <p class="intro">Cet espace est réservé à la personne qui fait tourner le serveur. Il montre comment le serveur est protégé, les alertes envoyées à la GMAO simulée et le journal des appels.</p>
+      </div>
+      <div id="sup-erreur" class="notice notice-erreur" role="alert"></div>
+      <section class="fiche fiche-neutre" aria-labelledby="sup-acces-titre">
+        <h3 id="sup-acces-titre" class="fiche-titre">Accès</h3>
+        <div class="exp-barre">
+          <label class="champ-ligne" for="sup-cle">Clé de supervision
+            <input type="password" id="sup-cle" class="champ-texte" autocomplete="new-password" spellcheck="false" aria-describedby="sup-aide-cle">
+          </label>
+          <label class="champ-ligne" id="sup-bloc-consultation" for="sup-cle-consultation" hidden>Clé de consultation (déploiement privé)
+            <input type="password" id="sup-cle-consultation" class="champ-texte" autocomplete="new-password" spellcheck="false" aria-describedby="sup-aide-cle">
+          </label>
+          <label class="champ-ligne" for="sup-nb">Lignes affichées
+            <select id="sup-nb">
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+            </select>
+          </label>
+          <button type="button" class="bouton bouton-principal" id="sup-actualiser">Actualiser</button>
+          <button type="button" class="bouton bouton-discret" id="sup-oublier">Oublier les clés</button>
+        </div>
+        <details class="details">
+          <summary>Où sont gardées les clés ?</summary>
+          <p id="sup-aide-cle" class="note">Les clés restent dans cet onglet du navigateur (sessionStorage) : elles ne sont écrites dans aucun fichier. La clé de supervision n'est envoyée qu'aux routes /supervision/... ; la clé de consultation, qui n'apparaît que si le serveur l'exige, qu'aux routes de lecture et de prédiction, jamais à /sante. La supervision n'est ouverte sans clé que si le serveur est en environnement « local » ET qu'aucune clé de supervision n'y est configurée.</p>
+        </details>
+      </section>
+      <p id="sup-chargement" class="chargement" role="status"></p>
+
+      <section class="sup-bloc" aria-labelledby="sup-securite-titre">
+        <h3 id="sup-securite-titre" class="fiche-titre">Protection de ce serveur</h3>
+        <ul id="sup-securite" class="avertissements"></ul>
+      </section>
+
+      <div class="sup-grille">
+        <section class="sup-bloc" aria-labelledby="sup-alertes-titre">
+          <h3 id="sup-alertes-titre" class="fiche-titre">Boîte de la GMAO simulée <span id="sup-badge-alertes"></span></h3>
+          <div id="sup-table-alertes"></div>
+        </section>
+        <section class="sup-bloc" aria-labelledby="sup-journal-titre">
+          <h3 id="sup-journal-titre" class="fiche-titre">Journal du serveur <span id="sup-badge-journal"></span></h3>
+          <div id="sup-table-journal"></div>
+        </section>
+      </div>
+      <section id="statuts-supervision" class="statuts" aria-label="Statut des éléments montrés"></section>
+    </section>
+
+  </main>
+
+  <footer class="pied">
+    Aero Predict. Données NASA C-MAPSS. Interface servie par l'API, elle fonctionne hors ligne.
+  </footer>
+</body>
+</html>

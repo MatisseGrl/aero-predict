@@ -290,7 +290,8 @@ def example():
 
 @app.post("/api/demo/{key}/predict")
 def public_demo(key: str):
-    if key not in ("4-103", "4-55", "1-82", "1-57"):
+    # 1-100 : moteur de test n° 100 du Dataset 1, démo « Alerte maintenance ».
+    if key not in ("4-103", "4-55", "1-82", "2-232", "1-100"):
         raise HTTPException(404, "Exemple inconnu.")
     rows = ml.seed(key)
     report = fleet.analyze(int(key[0]), rows)
@@ -299,6 +300,16 @@ def public_demo(key: str):
         "members": report["members"],
         "n": len(rows),
         "length": 30 if key.startswith("4") else 20,
+        # Courbe de la démo « Alerte maintenance » : durée de vie restante prédite (moyenne des
+        # cinq LSTM) après chaque vol, du premier au dernier relevé.
+        "curve": report["pred"],
+        # Contributions SHAP de XGBoost au dernier vol, regroupées par capteur
+        # (clé "0" : nombre de vols effectués ; autres clés : numéro du capteur).
+        "shap": report["series"][str(len(rows))],
+        # Ticket SHAP : point de départ du modèle XGBoost (moyenne apprise) et
+        # total (point de départ + toutes les contributions = estimation XGBoost).
+        "base": report["base"],
+        "xgb": report["xgb"],
     }
 
 

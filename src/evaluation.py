@@ -39,6 +39,9 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import GroupKFold
 
+# seuil d'alerte par defaut : defini une seule fois dans src/alertes.py (module sans import, donc pas de cycle)
+from src.alertes import SEUIL_ALERTE_DEFAUT
+
 
 # ---------------------------------------------------------------------------------------------------
 # Metriques
@@ -159,7 +162,7 @@ def nb_surestimes(y_true, y_pred, seuil=20):
     return int(np.sum(ecarts > seuil))  # Vrai compte 1, Faux compte 0
 
 
-def alertes_manquees(y_true, y_pred, seuil_alerte=30):
+def alertes_manquees(y_true, y_pred, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Compte les alertes manquees : la vraie RUL est <= seuil_alerte, mais la prediction est > seuil_alerte.
 
@@ -176,7 +179,7 @@ def alertes_manquees(y_true, y_pred, seuil_alerte=30):
     y_pred : array-like
         Les valeurs predites par le modele.
     seuil_alerte : float, optionnel
-        Seuil d'intervention en cycles (30 par defaut, hypothese de travail).
+        Seuil d'intervention en cycles (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------
@@ -191,7 +194,7 @@ def alertes_manquees(y_true, y_pred, seuil_alerte=30):
     return int(np.sum(cas_manques))
 
 
-def fausses_alertes(y_true, y_pred, seuil_alerte=30):
+def fausses_alertes(y_true, y_pred, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Compte les fausses alertes : la vraie RUL est > seuil_alerte, mais la prediction est <= seuil_alerte.
 
@@ -206,7 +209,7 @@ def fausses_alertes(y_true, y_pred, seuil_alerte=30):
     y_pred : array-like
         Les valeurs predites par le modele.
     seuil_alerte : float, optionnel
-        Seuil d'intervention en cycles (30 par defaut, hypothese de travail).
+        Seuil d'intervention en cycles (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------
@@ -305,7 +308,7 @@ def calculer_plis(X, y, groups, n_splits=5, random_state=42):
     return plis
 
 
-def evaluer_en_validation_croisee(fabrique_modele, X, y, groups, plis, seuil_surestimation=20, seuil_alerte=30):
+def evaluer_en_validation_croisee(fabrique_modele, X, y, groups, plis, seuil_surestimation=20, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Evalue un type de modele en validation croisee par moteur, avec un modele NEUF a chaque pli.
 
@@ -333,7 +336,7 @@ def evaluer_en_validation_croisee(fabrique_modele, X, y, groups, plis, seuil_sur
     seuil_surestimation : float, optionnel
         Seuil (en cycles) pour compter les surestimations dangereuses (20 par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention pour les alertes manquees / fausses alertes (30 par defaut, hypothese).
+        Seuil d'intervention pour les alertes manquees / fausses alertes (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese).
 
     Returns
     -------
@@ -544,7 +547,7 @@ def comparer_apparie(valeurs_a, valeurs_b):
 # Jeu de test officiel
 # ---------------------------------------------------------------------------------------------------
 
-def evaluer_sur_test(modele, X_test_dernier, y_test_vraie, plafond=125, seuil_surestimation=20, seuil_alerte=30):
+def evaluer_sur_test(modele, X_test_dernier, y_test_vraie, plafond=125, seuil_surestimation=20, seuil_alerte=SEUIL_ALERTE_DEFAUT):
     """
     Evalue un modele DEJA entraine sur le jeu de test officiel (dernier cycle de chaque moteur test).
 
@@ -566,7 +569,7 @@ def evaluer_sur_test(modele, X_test_dernier, y_test_vraie, plafond=125, seuil_su
     seuil_surestimation : float, optionnel
         Seuil pour compter les surestimations dangereuses (20 par defaut).
     seuil_alerte : float, optionnel
-        Seuil d'intervention pour les alertes (30 par defaut, hypothese de travail).
+        Seuil d'intervention pour les alertes (SEUIL_ALERTE_DEFAUT par defaut, cf. src/alertes.py, hypothese de travail).
 
     Returns
     -------

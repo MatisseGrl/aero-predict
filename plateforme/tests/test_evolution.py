@@ -199,9 +199,9 @@ def test_legacy_engine_reset_replays_identically(tmp_path, monkeypatch):
                 meta.pop("donor"), meta.pop("donor0")
                 db.execute("UPDATE engines SET metadata=? WHERE key=?",
                            (json.dumps(meta), key))
-        first = post(c, "engines/1-57/simulate", count=2)["engines"]["1-57"]["pred"][-2:]
-        post(c, "engines/1-57/reset")
-        again = post(c, "engines/1-57/simulate", count=2)["engines"]["1-57"]["pred"][-2:]
+        first = post(c, "engines/2-232/simulate", count=2)["engines"]["2-232"]["pred"][-2:]
+        post(c, "engines/2-232/reset")
+        again = post(c, "engines/2-232/simulate", count=2)["engines"]["2-232"]["pred"][-2:]
         assert first == again
 
 

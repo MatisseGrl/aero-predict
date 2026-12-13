@@ -23,7 +23,7 @@ const entries = obj => Object.entries(obj).map(([label,v])=>spread('<span class=
 const airports = {CDG:['Paris',2.55,49.01],LYS:['Lyon',5.09,45.73],BCN:['Barcelone',2.08,41.30],NCE:['Nice',7.21,43.66],TLS:['Toulouse',1.36,43.63],MAD:['Madrid',-3.57,40.5],LHR:['Londres',-.46,51.47],FCO:['Rome',12.25,41.80],MRS:['Marseille',5.22,43.44],AMS:['Amsterdam',4.76,52.31],BER:['Berlin',13.5,52.36],LIS:['Lisbonne',-9.14,38.77],VIE:['Vienne',16.57,48.11],ATH:['Athènes',23.94,37.94],ARN:['Stockholm',17.92,59.65],DUB:['Dublin',-6.27,53.42],OPO:['Porto',-8.68,41.24],OSL:['Oslo',11.1,60.2],BUD:['Budapest',19.26,47.43],WAW:['Varsovie',20.97,52.17],AGP:['Malaga',-4.5,36.67],HEL:['Helsinki',24.96,60.32]};
 airports.ATL=['Atlanta',-84.43,33.64];
 const master = '4-103';
-const initial = [[master,'4-55','4-2','4-3','4-4','4-10'],['1-82','1-57']];
+const initial = [[master,'4-55','4-2','4-3','4-4','4-10'],['1-82','2-232']];
 const longDay = d => new Date(d+'T00:00:00Z').toLocaleDateString('fr-FR',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long',year:'numeric'});
 const shortDay = d => new Date(d+'T00:00:00Z').toLocaleDateString('fr-FR',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'});
 // Ligne de provenance affichée dans l'interface : on ne prétend jamais que ce sont des capteurs d'avions réels.
@@ -415,7 +415,7 @@ function archive(){
 let importFilter=null;
 function catalogue(){
  const list=fleet();
- const banner=company&&get('1-82').price!=null&&get('1-57').price!=null?card(spread('<div><p>Écart de valeur entre '+get('1-82').ref+' et '+get('1-57').ref+'</p><h1>'+euro(Math.abs(get('1-82').price-get('1-57').price))+'</h1></div>',nav('Comparer les moteurs','comparateur','columns-2','')),'dark'):'';
+ const banner=company&&get('1-82').price!=null&&get('2-232').price!=null?card(spread('<div><p>Écart de valeur entre '+get('1-82').ref+' et '+get('2-232').ref+'</p><h1>'+euro(Math.abs(get('1-82').price-get('2-232').price))+'</h1></div>',nav('Comparer les moteurs','comparateur','columns-2','')),'dark'):'';
  return heading(company?'Catalogue AeroLease':'Mes moteurs',list.length+' moteurs · '+jets.length+' avions',(list.length?download('catalogue','Exporter en CSV'):'')+addButton())+banner+
  (list.length?spread(searchBox(search,'fleet','Modèle, référence ou série'),'<div class="tabs">'+['Tous','Alerte','Sous suivi','Sains','Neufs'].map((s,i)=>btn(s+' '+list.filter(e=>i===0||e.state===i-1).length,'filter:'+(i-1),'',filter===i-1?'selected':'')).join('')+'</div>')+
  (importFilter!=null?callout('Fichier · '+esc(S.imports[importFilter].filename),btn('Tout afficher','clear','x','link')):'')+
