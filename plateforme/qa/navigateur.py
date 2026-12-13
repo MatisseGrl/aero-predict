@@ -5,10 +5,10 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from recette import DATA, PAYLOAD, REG, check, options, run, stage
 
-PUBLIC = ("mission equipe recherche capteurs marche cas demo demo/valeur demo/entretien technique "
+PUBLIC = ("mission equipe recherche capteurs marche demo demo/valeur demo/entretien technique "
           "technique/signaux technique/modeles technique/resultats technique/limites technique/shap guide sources").split()
 PRIVATE = "flotte moteurs ajouter avions vols maintenance budget finances comparateur historique alertes reglages".split()
-EXAMPLES = {"entretien": ["4-103", "4-55"], "valeur": ["1-82", "1-57"]}
+EXAMPLES = {"entretien": ["1-100"], "valeur": ["1-82", "2-232"]}
 
 
 def visit(browser, a, mobile):
@@ -119,12 +119,24 @@ def visit(browser, a, mobile):
                 expect(panel).to_have_class(re.compile("revealed"), timeout=80000)
                 check(all(k in predictions for k in EXAMPLES[scene]), "Deux calculs API attendus")
                 if scene == "entretien":
-                    expect(panel.locator(".revealHdr")).to_contain_text("Paris – Atlanta, départ suspendu")
-                    expect(panel.locator("[data-forecast]")).to_contain_text("9,3")
+                    # Dashboard en temps réel : au dernier vol, 18,3 vols prédits et alerte rouge.
+                    expect(panel.locator(".revealHdr")).to_contain_text("Suivi en temps réel")
+                    press(panel.locator('[data-live="end"]'))
+                    expect(panel.locator("[data-out=live-pred]")).to_have_text("18,3")
+                    expect(panel.locator("[data-out=live-banner]")).to_have_class(re.compile("on"))
+                    # Page suivante : graphique SHAP en cascade, estimation XGBoost de 19,2 vols.
+                    press(panel.locator("[data-detail]"))
+                    expect(panel.locator("[data-out=shap-svg]")).to_contain_text("19,2 vols")
                 else:
+                    # Écart de prix, durée de vie restante prédite et prix des deux moteurs.
                     expect(panel.locator(".revealHdr em")).to_contain_text("M€ de plus")
-                    prices = panel.locator(".anchorValue strong").all_inner_texts()
-                    check(len(set(prices)) == 2 and all("€" in x for x in prices), "Comparaison AeroLease")
+                    expect(panel.locator("[data-out=A-pct]")).to_have_text("6 %")
+                    expect(panel.locator("[data-out=B-pct]")).to_have_text("38 %")
+                    prices = [panel.locator("[data-out=A-price]").inner_text(), panel.locator("[data-out=B-price]").inner_text()]
+                    check(prices[0] != prices[1] and all("M€" in x for x in prices), "Comparaison AeroLease")
+                    # Clic suivant : détail en vols (prédit, réel, écart).
+                    press(panel.locator("[data-detail]"))
+                    expect(panel.locator("[data-out=A-real]")).to_have_text("9 vols")
                 layout(path)
         navigate("mission")
     log("Lien espace client et authentification")
