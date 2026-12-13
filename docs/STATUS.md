@@ -12,6 +12,16 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-13 — Plateforme web V4
+
+Benjamin a regroupé les sources de la [plateforme](../plateforme/README.md) dans un dossier autonome pour que l’équipe puisse modifier le site publié, l’API FastAPI, les modèles 3D et les tests. Les notebooks, les scripts d’entraînement et le prototype Streamlit restent en place. Cette livraison ne clôture pas à elle seule une phase du projet.
+
+La prévision utilise les cinq LSTM du jeu sélectionné. Les contributions SHAP décrivent XGBoost. La version Azure enregistre les données des comptes dans SQLite et synchronise les écritures avec un blob privé. Les comptes et les fichiers importés sont absents du dépôt.
+
+Les 54 tests de la plateforme passent en local. Pendant la recette du déploiement, les données, une session privée et le fichier de 574 relevés ont été retrouvés après arrêt et redémarrage du service Azure. Les [instructions de recette](../plateforme/deploiement/README.md) permettent à l’équipe de reproduire ces contrôles.
+
+### 2026-12-10 — Refonte de l'interface, base SQLite, mise en ligne
+
 - **Qui** : Benjamin (avec Claude Code ; code écrit par des agents Sonnet, relu par des agents Opus, plan et vérifications par la session principale)
 - **Date** : 2026-12-10
 - **Quoi** : refonte de l'interface web, base SQLite utilisée par la page, mise en ligne ([PR 30](https://github.com/MatisseGrl/aero-predict/pull/30), commit `206e2c8` puis documents).

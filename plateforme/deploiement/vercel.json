@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": ".",
+  "buildCommand": "test -s index.html",
+  "rewrites": [
+    {"source": "/api/:path*", "destination": "https://aero-predict-v4.wonderfulrock-8c7e92c5.spaincentral.azurecontainerapps.io/api/:path*"}
+  ],
+  "headers": [
+    {"source": "/(.*)", "headers": [
+      {"key":"X-Content-Type-Options","value":"nosniff"},
+      {"key":"Referrer-Policy","value":"same-origin"},
+      {"key":"X-Frame-Options","value":"DENY"}
+    ]},
+    {"source": "/api/:path*", "headers": [
+      {"key":"Cache-Control","value":"private, no-store, max-age=0"},
+      {"key":"CDN-Cache-Control","value":"no-store"}
+    ]}
+  ]
+}

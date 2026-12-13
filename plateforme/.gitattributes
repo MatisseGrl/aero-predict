@@ -1,0 +1,11 @@
+# Rendus et données volumineuses exclus des diffs texte.
+web/index.html -diff linguist-generated=true
+web/engine/engine.bundle.js -diff linguist-generated=true
+web/engine/posters.js -diff linguist-generated=true
+web/engine/occlusion.js -diff linguist-generated=true
+web/assets.json -diff
+web/land.json -diff
+examples/*.csv -text whitespace=cr-at-eol
+*.npz binary
+*.pt binary
+*.ubj binary

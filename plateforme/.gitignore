@@ -1,0 +1,28 @@
+# Dépendances locales, comptes, données d'essai et fichiers privés
+node_modules/
+.venv*/
+.vercel/
+.env*
+.qa/
+.local/
+private/
+var/
+*.sqlite*
+*.db
+*.db-*
+*.cookie
+*.pem
+*.key
+*secret*.json
+*.log
+*.webm
+artifacts/
+dist/
+
+# Les 20 poids livrés sont les mêmes objets Git que models/04h à la racine.
+!server/apmodel/FD00[1-4]__lstm_g4[2-6].pt
+
+# Les scripts de calcul 3D peuvent engendrer ces fichiers de travail.
+/web/engine/*.bin
+/web/engine/bake
+/web/engine/*.png

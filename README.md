@@ -1,5 +1,9 @@
 # Aero Predict
 
+**[Open the live application](https://aero-predict-blush.vercel.app/) · [Run and edit the platform](plateforme/README.md) · [API and deployment](plateforme/deploiement/README.md)**
+
+The deployed application lives in [`plateforme/`](plateforme/). It includes the editable web interface, the 3D engine, the FastAPI service, the trained models and a sample CSV. Use its own setup instructions to run it. The original research workflow remains at the repository root.
+
 Predictive maintenance for turbofan engines: estimating the RUL (Remaining Useful Life) of each engine on the NASA C-MAPSS dataset, from data preparation to a live demonstration dashboard and an HTTP API. **The API and the web interface are online since 2026-12-10**: <https://aero-predict-blush.vercel.app> (interface, Vercel) calls the API on Azure Container Apps (see « Using the API » below).
 
 ## Context
@@ -136,13 +140,14 @@ Delivered with a declared limit: the interval (coverage below its target), senso
 | 3 | Modeling (classical ML + deep learning) | Done: [docs/03_modelisation.md](docs/03_modelisation.md) |
 | 4 | Evaluation (metrics, baselines, Optuna, ablation, significance tests) | Done (validated by Matisse, 2026-11-07): [docs/04_evaluation.md](docs/04_evaluation.md) (written on 2026-12-09, not reviewed by the team; says per model family what is done, partial or not done), [notebooks/02_choix_du_modele.ipynb](notebooks/02_choix_du_modele.ipynb), [docs/protocole_evaluation.md](docs/protocole_evaluation.md); learning curve and alert threshold of the retained LSTM, added on 2026-12-09: [docs/resultats/protocole_reseaux/](docs/resultats/protocole_reseaux/README.md) |
 | 5 | Explainability + dashboard | Streamlit dashboard since 2026-11-05; sensor influence (tree models) and RUL interval delivered on 2026-12-08; five pages since 2026-12-09; with the limits above; not yet validated by the team. [docs/05_explicabilite_dashboard.md](docs/05_explicabilite_dashboard.md): first version written by Claude Code with Matisse and at his request, 2026-12-09 (commit `93dccd6`), phase in progress, not validated (written before the end of the phase by an exception to rule 4 of `AGENTS.md`); section 4 lists what is missing, first of all explainability for the retained 5-LSTM ensemble |
-| 6 | MLOps platform (bonus) | Partly built on 2026-12-09: API, « sans origine » models, Docker image, continuous-integration job. Added since: SQLite database ([ADR-0014](docs/decisions/0014-base-sqlite-modele-entite-relation.md)), web interface served by the API, hosting (online since 2026-12-10, Azure and Vercel). Not built: user authentication, MLflow, Transformer |
+| 6 | MLOps platform (bonus) | Partly built on 2026-12-09: API, « sans origine » models, Docker image, continuous-integration job. Added since: SQLite database ([ADR-0014](docs/decisions/0014-base-sqlite-modele-entite-relation.md)), web interface served by the API, hosting (online since 2026-12-10, Azure and Vercel); V4 platform sources gathered in [`plateforme/`](plateforme/README.md) on 2026-12-13. Not built: user authentication, MLflow, Transformer |
 
 The dated log of every change, with its reasons and its open points, is [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Repository layout
 
 ```
+plateforme/   deployed web platform: editable interface, 3D engine, FastAPI service, models, tests (see plateforme/README.md)
 app/          Streamlit dashboard (five pages in app/vues/: prediction_en_direct, comparaison, exploration, influence, estimer)
 api/          FastAPI service (api/principal.py)
 src/          reusable code: preparation, features, models, inference, alerts, evaluation, journal
