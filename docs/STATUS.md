@@ -12,6 +12,27 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-13 — Plateforme : pages publiques refaites pour la soutenance (Matisse)
+
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-13
+- **Quoi** : pages publiques de la [plateforme](../plateforme/README.md) (`plateforme/web/public.html`, `public.css`, `actions.js`, `index.html` reconstruit par `node build.cjs`), sur la branche `phase-06/plateforme-aero-predict`.
+  - Accueil : titre « Prédire l’usure. », accroche « Ni trop tôt, ni trop tard. ». Page « Cas d’usage » supprimée (doublon de « Démo »).
+  - Prix fondés sur l’étude R&D de Cédric Morciano (13/12/2026, p. 9) : CFM56-5B d’occasion entre 3 M$ (bas) et 8 M$ (haut), 5 M$ au centre, convertis au cours BCE du 11/12/2026 (1 € = 1,0820 $) : 2,77 / 4,62 / 7,39 M€. Prix = prix bas + durée de vie restante prédite × (prix haut − prix bas). Remplace la règle précédente (5 M€ × part de vie restante), qui ne reposait sur aucune source. Pages R&D › Marché, Solution technique › Résultats et Sources mises à jour.
+  - Use case 1, « Estimation de la valeur moteur » : moteur A = test n° 82 de FD001 (162 vols), moteur B = test n° 232 de FD002 (159 vols), pour montrer deux régimes de fonctionnement. Écart de prix 1,48 M€ (3,05 contre 4,53 M€), prix d’un vol restant 293 400 € contre 46 300 €. Détail : vols restants prédits 10 et 98 contre 9 et 101 réels (`data/RUL_FD00X.txt`, que le serveur ne lit pas). Le moteur B remplace aussi le test n° 57 de FD001 dans le portefeuille AeroLease de l’espace client.
+  - Use case 2, « Alerte maintenance » : test n° 100 de FD001 rejoué vol par vol (198 vols) ; alerte sous 30 vols au vol 188 ; au dernier vol, 18,3 vols prédits (5 LSTM) contre 20 réels. Page suivante : SHAP en cascade (XGBoost, 86,8 → 19,2 vols) ; plus de 10 vols retirés = « à remplacer tout de suite » (S09, S11, S14), de 5 à 10 = « à contrôler » (S15, S04, S20).
+  - Solution technique › Données : régimes exprimés en % des relevés (fichiers d’entraînement NASA) et encadré sur les moteurs A et B.
+  - API : `/api/demo/{clé}/predict` renvoie aussi la courbe vol par vol, les contributions SHAP du dernier vol, le point de départ et l’estimation XGBoost ; clés acceptées : 4-103, 4-55, 1-82, 2-232, 1-100.
+  - Le mot « RUL » ne figure plus dans les pages ni les scripts de la plateforme (« durée de vie restante »).
+- **Pourquoi** : préparation de la soutenance finale du 2026-12-17 ; prix et marché alignés sur la recherche de Cédric.
+- **Vérification** : les 54 tests de `plateforme/tests` passent ; démos vérifiées dans un navigateur sur le serveur local. `plateforme/qa/navigateur.py` est mis à jour mais n’a pas été lancé.
+- **Limites** :
+  - Le seuil de 10 vols et le libellé « à remplacer tout de suite » sont une convention d’équipe, sans justification écrite ; SHAP indique ce qui pèse sur l’estimation, pas la panne d’un capteur, ce que dit la note de la même page.
+  - Les trois prix de l’étude sont des hypothèses, pas des cotations ; le cours de change est figé au 11/12/2026.
+  - L’espace client garde l’ancienne règle de prix (en euros, proportionnelle à la part de vie) et affecte toujours le test n° 103 de FD004 au F-SKYA : il ne montre pas les mêmes chiffres que les démos.
+  - Le moteur B a 159 vols, pas 160 : aucun moteur de FD002 ou FD004 à 160 vols ne donnait une erreur aussi faible (−0,7 point).
+  - Aucun membre de l’équipe n’a relu ces pages.
+
 ### 2026-12-13 — Plateforme web V4
 
 Benjamin a regroupé les sources de la [plateforme](../plateforme/README.md) dans un dossier autonome pour que l’équipe puisse modifier le site publié, l’API FastAPI, les modèles 3D et les tests. Les notebooks, les scripts d’entraînement et le prototype Streamlit restent en place. Cette livraison ne clôture pas à elle seule une phase du projet.

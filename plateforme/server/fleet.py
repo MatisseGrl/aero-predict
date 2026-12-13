@@ -18,7 +18,7 @@ PRODUCTS = {
 }
 DEMOS = {
     "skyway": ("SkyWay Airlines", ("4-103", "4-55", "4-2", "4-3", "4-4", "4-10")),
-    "aerolease": ("AeroLease", ("1-82", "1-57")),
+    "aerolease": ("AeroLease", ("1-82", "2-232")),
 }
 
 
@@ -109,7 +109,8 @@ DEMO_METADATA = {
     "4-4": ("LEAP-1A", "744004"),
     "4-10": ("LEAP-1A", "744010"),
     "1-82": ("CFM56-5B", "741082"),
-    "1-57": ("CFM56-5B", "741057"),
+    # Moteur B de la démo : Dataset 2 (six régimes de vol), moteur de test n° 232.
+    "2-232": ("CFM56-5B", "742232"),
 }
 
 

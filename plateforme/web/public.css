@@ -140,6 +140,7 @@
 #site .opening h1{font-size:clamp(68px,min(7.85vw,13.3vh),140px);line-height:.98;letter-spacing:-.073em;margin:0 0 .25em;font-weight:620}
 #site.home .opening h1 em{color:var(--sky)}
 #site .openingBody p{color:#bababe;max-width:22em;font-size:clamp(18px,1.52vw,25px);width:100%;font-weight:430;letter-spacing:-.025em;line-height:1.4;text-wrap:pretty}
+#site .openingBody p.tagline{color:#fff;font-size:clamp(22px,2vw,32px);font-weight:560;letter-spacing:-.035em;line-height:1.2;margin:0 0 .7em}
 #site .ctaLine{margin-top:clamp(22px,4vh,44px);display:flex;gap:10px;align-items:center}
 #site .ctaLine a{font-size:clamp(15px,1.17vw,19px);min-height:clamp(48px,5.9vh,60px);padding:0 1.4em;gap:.62em}
 #site .ctaLine .action{background:white;color:var(--navy)}
@@ -316,3 +317,59 @@
  #site .theEstimate{padding-block:14px}
  #site .flightCount b{font-size:clamp(56px,8.5vh,72px);margin-top:12px}
 }
+/* Use case 1 · Estimation de la valeur moteur : écart de prix, chiffres de durée de vie, deux prix animés, qualité-prix. */
+#site .lifeStrip{display:grid;grid-template-columns:1fr 1fr;gap:clamp(14px,2vw,26px)}
+.lifeStrip>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:10px 18px;border-radius:12px;background:var(--fog)}
+.lifeStrip>div>b{font-size:16px;margin-right:4px}.lifeStrip strong{font:800 clamp(30px,2.6vw,42px)/1 var(--display);letter-spacing:-.05em;color:var(--blue);font-variant-numeric:tabular-nums}
+.lifeStrip span{font-size:15px;color:#37373a;font-weight:560}.lifeStrip span em{font-style:normal;color:var(--blue);font-weight:700}.lifeStrip small{margin-left:auto;font-size:15px;color:var(--muted)}.lifeStrip small b{color:#1d1d1f}
+#site .priceArea{display:flex;flex-direction:column;gap:clamp(10px,1.6vh,16px);flex:1}
+#site .priceDuo{display:grid;grid-template-columns:1fr 1fr;gap:clamp(14px,2vw,26px);flex:1}
+#site .priceCard{display:flex;flex-direction:column;justify-content:space-evenly;gap:8px;border:1px solid #dedee1;border-radius:17px;background:linear-gradient(180deg,#f8f8fb,#fff 95%);padding:clamp(14px,2.2vh,26px) clamp(20px,2.6vw,40px)}
+#site .priceCard .spectrum{margin:0;padding-top:clamp(78px,10vh,108px)}
+#site .priceCard .anchorValue{left:50%}#site .priceCard .anchorValue strong{font-size:clamp(34px,3.6vw,58px)}
+#site .priceCard .runway{margin:10px 0 14px}#site .priceCard .limits b{font-size:clamp(17px,1.4vw,22px)}#site .priceCard .limits span{font-size:13px}
+.valueRow{display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;gap:6px clamp(14px,2vw,26px);padding:12px 18px;border:1px solid var(--line);border-radius:12px}
+.valueRow>b{display:grid;gap:2px;font-size:16px}.valueRow>b small{font-size:13px;color:var(--muted);font-weight:500}
+.valueRow>div{display:flex;align-items:baseline;justify-content:center;gap:10px}.valueRow>div span{font-size:15px;color:var(--muted)}
+.valueRow strong{font-size:clamp(22px,1.9vw,30px);letter-spacing:-.04em;font-variant-numeric:tabular-nums}.valueRow>div.best strong{color:#1b7f3b}
+#site .valueRow p{grid-column:1/-1;font-size:15px;color:#37373a;text-align:center}
+#site .stage .lifeDetail{display:none}#site .stage.detailed :is(.lifeStrip,.priceArea){display:none}
+#site .stage.detailed .lifeDetail{display:flex;flex-direction:column;justify-content:center;gap:clamp(18px,3.4vh,34px);flex:1;animation:rise .45s both}
+/* Détail du use case 1 : tableau simple, 3 colonnes. */
+.simpleTable{display:grid}.simpleTable>div{display:grid;grid-template-columns:18% 1fr 1fr 1fr;align-items:center;text-align:center;padding:clamp(14px,2.6vh,26px) 0;border-bottom:1px solid var(--line)}
+.simpleTable>div>b{text-align:left;font-size:clamp(18px,1.5vw,23px)}.simpleTable>div>span{font-size:clamp(24px,2.3vw,36px);font-weight:700;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.simpleTable>div>span.pred{color:var(--blue)}#site .simpleTable>div>span small{display:block;margin-top:4px;font-size:13px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:#a44a00}#site .simpleTable .head{padding-block:0 12px}#site .simpleTable .head span{font-size:15px;font-weight:500;color:var(--muted);letter-spacing:0}
+/* Use case 2 · Alerte maintenance : dashboard en temps réel, puis ticket de caisse SHAP. */
+.liveCtl{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.liveCtl input{width:clamp(140px,18vw,260px);accent-color:var(--blue)}.liveCtl b{font-size:15px;font-variant-numeric:tabular-nums;min-width:108px}
+.liveCtl .liveBtn{color:#1d1d1f;display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:white;font-weight:600;cursor:pointer}
+.alertBanner{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:12px 20px;border-radius:12px;background:#e8f6ec;color:#1b7f3b;font-weight:700;transition:background .3s,color .3s}
+.alertBanner span{font-size:clamp(18px,1.6vw,24px);letter-spacing:-.02em;text-transform:uppercase}.alertBanner small{font-size:15px;font-weight:550}
+#site .alertBanner.on small{color:white}.alertBanner.on{background:#c62828;color:white;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #c6282855}50%{box-shadow:0 0 0 8px #c6282800}}
+#site .dashGrid{display:grid;grid-template-columns:.85fr 1.4fr;gap:clamp(14px,2vw,24px);flex:1;min-height:0}
+.dashGrid>article{border:1px solid #dedee1;border-radius:17px;background:#fff;padding:clamp(16px,2.4vh,26px) clamp(18px,2vw,28px);display:flex;flex-direction:column;gap:clamp(10px,1.8vh,18px);min-height:0}
+.liveTop{display:flex;justify-content:space-between;align-items:center;gap:10px}.liveTop b{font-size:17px}.liveTop span{font-size:13px;font-weight:650;color:white;background:var(--blue);padding:4px 10px;border-radius:999px}
+.liveBig{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap}.liveBig strong{font:800 clamp(56px,6vw,96px)/1 var(--display);letter-spacing:-.06em;color:var(--blue);font-variant-numeric:tabular-nums;transition:color .3s}.liveBig span{font-size:17px;color:#37373a;font-weight:560}
+.alerting .liveBig strong{color:#c62828}
+.gauge{position:relative;height:16px;border-radius:8px;background:#ececef;margin:6px 0 26px}.gZone{position:absolute;left:0;top:0;bottom:0;width:24%;border-radius:8px 0 0 8px;background:repeating-linear-gradient(135deg,#f6c9c9 0 6px,#fbe6e6 6px 12px);border-right:2px solid #c62828}
+.gMark{position:absolute;top:-7px;width:6px;height:30px;margin-left:-3px;border-radius:3px;background:var(--blue);left:var(--x,0%);transition:left .05s linear}.alerting .gMark{background:#c62828}
+.gAxis{position:absolute;top:24px;left:0;right:0;display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}.gAxis span:nth-child(2){position:absolute;left:24%;transform:translateX(-50%);color:#c62828;font-weight:650}
+.gapBox{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding-top:12px;border-top:1px solid var(--line)}.gapBox>div{display:grid;gap:3px}.gapBox span{font-size:13px;color:var(--muted)}.gapBox b{font-size:clamp(20px,1.8vw,28px);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.chartHead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}#site .chartHead h3{font-size:clamp(17px,1.4vw,21px)}
+.chartKey{display:flex;gap:14px;font-size:13px;color:var(--muted)}.chartKey span{display:inline-flex;align-items:center;gap:6px}.chartKey i{display:inline-block;width:18px;height:0;border-top:3px solid var(--blue)}.chartKey i.kR{border-top:3px dashed #1d1d1f}.chartKey i.kS{border-top:2px dashed #c62828}
+.courbeLive{width:100%;flex:1;min-height:200px}.courbeLive text{font-size:13px;fill:#6e6e73;font-family:inherit}
+#site .stage .ticketView{display:none}#site .stage.detailed :is(.alertBanner,.dashGrid){display:none}#site .stage.detailed .revealHdr .liveCtl{visibility:hidden}
+#site .stage.detailed .ticketView{display:flex;flex:1;min-height:0;animation:rise .45s both}
+.ticketDuo{display:grid;grid-template-columns:1.7fr 1fr;gap:clamp(18px,3vw,44px);align-items:center;width:100%}
+.shapChart{background:#fff;border:1px solid #dedee1;border-radius:17px;padding:clamp(10px,1.6vh,18px) 14px}
+.shapChart svg{width:100%;height:auto;max-height:calc(100svh - var(--nav) - var(--bot) - 190px);display:block;margin:auto}#site .stage.detailed{max-height:none}#site [data-scene=entretien].detailed .revealHdr{display:none}.shapChart text{font-size:13px;fill:#37373a;font-family:inherit}.shapChart .code{font-weight:700}.shapChart .urgent{fill:#c62828;font-weight:700}.shapChart .bad{fill:#c2570c;font-weight:700}.lCheck{background:#ef8a3c}
+.badList{display:flex;flex-wrap:wrap;gap:8px}.badList span{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;font-weight:650;font-size:14px}.badList .urgent{background:#c62828;color:white}.badList .check{background:#fff1e6;color:#a44a00}
+.rLegend{display:grid;gap:8px;font-size:15px;color:#37373a}.rLegend span{display:inline-flex;align-items:center;gap:10px}.rLegend i{display:inline-block;width:14px;height:14px;border-radius:3px}.lBad{background:#c62828}.lMid{background:#b0b0b5}.lGood{background:#1b7f3b}
+#site .ticketRead small{color:var(--muted);font-size:13px;line-height:1.5}
+@media(max-width:1010px){#site :is(.lifeStrip,.priceDuo,.dashGrid,.ticketDuo){grid-template-columns:1fr}.valueRow{grid-template-columns:1fr 1fr}.valueRow>b{grid-column:1/-1}.simpleTable>div{grid-template-columns:22% 1fr 1fr 1fr}}
+/* Solution technique · Données : pourquoi les moteurs A et B ne s'usent pas pareil. */
+#site .abWhy{display:grid;grid-template-columns:auto 1fr 1fr;gap:10px 26px;align-items:center;padding:16px 20px;border:1px solid var(--line);border-radius:12px}
+.abWhy>b{display:grid;gap:2px;font-size:17px}.abWhy>b small{font-size:13px;color:var(--muted);font-weight:500}
+.abWhy>div{display:grid;gap:2px}.abWhy>div span,.abWhy>div small{font-size:14px;color:var(--muted)}.abWhy strong{font-size:clamp(18px,1.5vw,22px);letter-spacing:-.03em;color:var(--blue)}
+#site .abWhy p{grid-column:1/-1;font-size:15px;color:#37373a;line-height:1.5}
+@media(max-width:1010px){#site .abWhy{grid-template-columns:1fr}}
