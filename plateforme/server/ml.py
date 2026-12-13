@@ -1,4 +1,7 @@
-"""Inférence Aero Predict à origine connue, sans cible ni apprentissage au service.
+"""Inférence Aero Predict à origine connue, sans apprentissage au service.
+
+La vraie RUL du jeu de test ne sert qu'à placer un moteur de démonstration sur sa
+trajectoire donneuse ; elle n'est jamais fournie aux modèles.
 
 Adaptation de src/{inference,sous_jeux,features,deep_learning,explicabilite}.py
 aux 4 jeux et aux deux estimateurs retenus. Les tableaux ne contiennent que
@@ -96,43 +99,124 @@ def _regimes(ds, settings):
     return distances.argmin(axis=1)
 
 
-@lru_cache(maxsize=4)
-def _observations(ds):
-    """Banque de relevés par régime et âge observé, sans étiquette de panne."""
-    with np.load(_ROOT / f"FD00{ds}.npz", allow_pickle=False) as archive:
-        engines = [archive[k] for k in archive.files]
-    ages = np.concatenate([np.arange(len(a)) for a in engines])
-    data = np.vstack(engines)
-    regimes = _regimes(ds, data[:, :3])
-    groups = {}
+def _smoothed(ds, rows):
+    """Capteurs retenus, normalisés par régime puis lissés (moyenne mobile causale)."""
+    cfg = _config(ds)
+    names = cfg["capteurs"]
+    selected = rows[:, [int(n.split("_")[1]) + 2 for n in names]]
+    regimes = _regimes(ds, rows[:, :3])
     for regime in np.unique(regimes):
-        idx = np.flatnonzero(regimes == regime)
-        idx = idx[np.argsort(ages[idx], kind="stable")]
-        groups[regime] = ages[idx], data[idx, 3:]
-    return groups
+        lo = np.array(cfg["minimums"][str(regime)])
+        span = np.array(cfg["maximums"][str(regime)]) - lo
+        scale = 1 / np.where(span == 0, 1, span)
+        mask = regimes == regime
+        selected[mask] = selected[mask] * scale - lo * scale
+    return pd.DataFrame(selected).rolling(cfg["fenetre"], min_periods=1).mean().to_numpy()
 
 
-def generate(ds, count, profile, seed, start=0):
-    """Échantillonnage de vecteurs complets au régime le plus proche.
+# Fenêtre (en vols) sur laquelle on compare un moteur à un donneur au raccord.
+_RACCORD = 30
 
-    Seuls les donneurs ayant au plus l'âge demandé sont éligibles. En dehors
-    des âges disponibles, on rééchantillonne les dernières observations du
-    régime. Cette simulation illustrative n'est pas un modèle physique.
+
+@lru_cache(maxsize=4)
+def _bank(ds):
+    """Moteurs d'entraînement NASA du sous-jeu : trajectoires complètes jusqu'à la panne.
+
+    Retourne trois listes parallèles : numéros de moteur, relevés (3 réglages
+    + 21 capteurs par vol) et signatures lissées servant à l'appariement.
     """
-    if not isinstance(start, int) or not isinstance(count, int) or min(start, count) < 0:
-        raise ValueError("Nombre de vols invalide.")
-    p = validate_profile(profile, ds)
-    settings = [p["altitude"] / 1000, p["mach"], p["power"]]
-    regime = _regimes(ds, np.array([settings]))[0]
-    ages, values = _observations(ds)[regime]
-    result = []
-    for t in range(start, start + count):
-        last = ages.searchsorted(t, side="right")
-        first = ages.searchsorted(max(0, ages[last - 1] - 4))
-        digest = hashlib.blake2b(f"{ds}/{seed}/{settings}/{t}".encode(), digest_size=8).digest()
-        idx = first + int.from_bytes(digest, "big") % int(last - first)
-        result.append(settings + values[idx].tolist())
-    return result
+    with np.load(_ROOT / f"FD00{ds}_donneurs.npz", allow_pickle=False) as archive:
+        units = sorted(archive.files, key=int)
+        data = [archive[u] for u in units]
+    return [int(u) for u in units], data, [_smoothed(ds, d) for d in data]
+
+
+@lru_cache(maxsize=1)
+def _true_rul():
+    """Durées de vie restantes publiées avec le jeu de test NASA, par sous-jeu."""
+    return json.loads((_ROOT / "rul_test.json").read_text())
+
+
+def true_rul(key):
+    """Vraie RUL d'un moteur du jeu de test (référence « 4-103 »), sinon None."""
+    ds, unit = key.split("-")
+    values = _true_rul().get(ds, [])
+    return values[int(unit) - 1] if 0 < int(unit) <= len(values) else None
+
+
+def _donor(ds, index, pos):
+    """Descripteur persistable d'un donneur : numéro, longueur et position courante."""
+    units, data, _ = _bank(ds)
+    return {"unit": units[index], "len": len(data[index]), "pos": int(pos)}
+
+
+def _pick(ds, salt, candidates):
+    """Choix déterministe et reproductible d'un indice parmi des candidats."""
+    digest = hashlib.blake2b(f"{ds}/{salt}".encode(), digest_size=8).digest()
+    return candidates[int.from_bytes(digest, "big") % len(candidates)]
+
+
+def _unused(units, candidates, exclude):
+    """Écarte les donneurs déjà pris par d'autres moteurs, sauf s'il n'en reste aucun."""
+    free = [i for i in candidates if units[i] not in exclude]
+    return free or candidates
+
+
+def healthy_donor(ds, salt, count=0, exclude=()):
+    """Donneur choisi au hasard déterministe, au tout début de sa vie.
+
+    `count` relevés sont déjà consommés (historique d'un moteur créé à la main) :
+    seuls les donneurs plus longs que `count` sont éligibles. `exclude` liste les
+    donneurs déjà utilisés par le compte (évités tant qu'il en reste d'autres).
+    """
+    units, data, _ = _bank(ds)
+    candidates = [i for i, d in enumerate(data) if len(d) > count]
+    if candidates:
+        candidates = _unused(units, candidates, exclude)
+    if not candidates:
+        longest = max(len(d) for d in data)
+        raise ValueError(f"Historique trop long : ce modèle admet au plus {longest - 1} vols.")
+    return _donor(ds, _pick(ds, salt, candidates), count)
+
+
+def max_flights(ds):
+    """Plus grand nombre de vols déjà effectués qu'un moteur créé à la main peut avoir."""
+    return max(len(d) for d in _bank(ds)[1]) - 1
+
+
+def match_donor(ds, rows, remaining, exclude=()):
+    """Donneur dont la fin de trajectoire raccorde le mieux les relevés du moteur.
+
+    Pour chaque donneur, la position de départ est « longueur - vols restants » :
+    le moteur et le donneur ont alors la même durée de vie restante. On retient
+    celui dont les derniers relevés lissés (30 vols) sont les plus proches de
+    ceux du moteur, ce qui évite un saut de capteurs au raccord. Seuls les donneurs
+    assez longs pour offrir toute la fenêtre de comparaison (et la même durée de
+    vie restante) sont candidats ; à défaut, le plus long. `exclude` écarte les
+    donneurs déjà utilisés par d'autres moteurs du compte.
+    """
+    units, data, signatures = _bank(ds)
+    mine = _smoothed(ds, np.asarray(rows, dtype=float))
+    needed = min(_RACCORD, len(mine))
+    candidates = [i for i, d in enumerate(data) if len(d) - round(remaining) >= needed]
+    if not candidates:
+        candidates = [max(range(len(data)), key=lambda i: len(data[i]))]
+    candidates = _unused(units, candidates, exclude)
+    best, best_distance = candidates[0], math.inf
+    for i in candidates:
+        d, sig = data[i], signatures[i]
+        pos = int(min(max(len(d) - round(remaining), 1), len(d)))
+        width = min(_RACCORD, pos, len(mine))
+        distance = float(np.mean((sig[pos - width:pos] - mine[-width:]) ** 2))
+        if distance < best_distance:
+            best, best_distance = i, distance
+    return _donor(ds, best, min(max(len(data[best]) - round(remaining), 1), len(data[best])))
+
+
+def next_rows(ds, donor, count):
+    """Prochains relevés du donneur (moins de `count` si sa trajectoire s'achève)."""
+    units, data, _ = _bank(ds)
+    return data[units.index(donor["unit"])][donor["pos"]:donor["pos"] + count].tolist()
 
 
 class _LSTM(torch.nn.Module):
@@ -174,15 +258,7 @@ def _delta(values, k):
 def _prepare(ds, rows, info):
     cfg = _config(ds)
     names = cfg["capteurs"]
-    selected = rows[:, [int(n.split("_")[1]) + 2 for n in names]]
-    regimes = _regimes(ds, rows[:, :3])
-    for regime in np.unique(regimes):
-        lo = np.array(cfg["minimums"][str(regime)])
-        span = np.array(cfg["maximums"][str(regime)]) - lo
-        scale = 1 / np.where(span == 0, 1, span)
-        mask = regimes == regime
-        selected[mask] = selected[mask] * scale - lo * scale
-    smooth = pd.DataFrame(selected).rolling(cfg["fenetre"], min_periods=1).mean().to_numpy()
+    smooth = _smoothed(ds, rows)
     age = np.arange(1, len(rows) + 1)
     tree = np.column_stack((smooth, age, _delta(smooth, 20)))
     k = info["ecart_initial"]
@@ -256,14 +332,113 @@ def _csv_row(record):
     values = [_number(v, key) for key, v in zip(CSV_FIELDS[5:], fields)]
     # Le CSV utilise des pieds. C-MAPSS utilise des milliers de pieds.
     values[0] /= 1000
+    _check_measures(ds, values, CSV_FIELDS[5:])
+    return dict(ref=ref, model=model, sn=sn, price=price, ds=ds), int(flight), values
+
+
+# Colonnes de la saisie manuelle : 3 conditions de vol puis les 21 capteurs C-MAPSS.
+# Chaque entrée : (code, libellé, unité). L'altitude est saisie en pieds comme dans le CSV.
+MEASURE_COLUMNS = [
+    ("Alt", "altitude", "ft"), ("Mach", "vitesse", "Mach"), ("TRA", "position de la manette", "%"),
+    ("T2", "température entrée soufflante", "°R"),
+    ("T24", "température sortie compresseur BP", "°R"),
+    ("T30", "température sortie compresseur HP", "°R"),
+    ("T50", "température sortie turbine BP", "°R"),
+    ("P2", "pression entrée soufflante", "psia"),
+    ("P15", "pression flux secondaire", "psia"),
+    ("P30", "pression sortie compresseur HP", "psia"),
+    ("Nf", "vitesse soufflante", "tr/min"),
+    ("Nc", "vitesse cœur", "tr/min"),
+    ("epr", "rapport de pressions moteur", ""),
+    ("Ps30", "pression statique sortie compresseur HP", "psia"),
+    ("phi", "débit carburant / pression statique", "pps/psi"),
+    ("NRf", "vitesse corrigée soufflante", "tr/min"),
+    ("NRc", "vitesse corrigée cœur", "tr/min"),
+    ("BPR", "taux de dilution", ""),
+    ("farB", "rapport carburant / air", ""),
+    ("htBleed", "enthalpie air prélevé", ""),
+    ("Nf_dmd", "consigne vitesse soufflante", "tr/min"),
+    ("PCNfR_dmd", "consigne vitesse corrigée", "tr/min"),
+    ("W31", "débit refroidissement turbine HP", "lbm/s"),
+    ("W32", "débit refroidissement turbine BP", "lbm/s"),
+]
+MAX_MANUAL_FLIGHTS = 200
+
+
+def _column(i):
+    """Libellé lisible d'une colonne de mesure, avec son unité."""
+    code, label, unit = MEASURE_COLUMNS[i]
+    return f"{code} · {label}" + (f" ({unit})" if unit else "")
+
+
+def _check_measures(ds, values, names):
+    """Bornes d'un vol (altitude déjà en milliers de pieds) ; `names` libelle les colonnes."""
     lo, hi = _config(ds)["bounds"]
-    for name, val, low, high in zip(CSV_FIELDS[5:], values, lo, hi):
+    for i, (name, val, low, high) in enumerate(zip(names, values, lo, hi)):
         margin = .5 * (high - low)
         if not low - margin <= val <= high + margin:
-            raise ValueError(f"{name} hors de la plage de mesures admise pour ce modèle.")
-    if ds in (2, 4) and not (0 <= values[0] <= 42.01 and 0 <= values[1] <= .843 and 60 <= values[2] <= 100):
-        raise ValueError("Réglages de vol hors des plages C-MAPSS.")
-    return dict(ref=ref, model=model, sn=sn, price=price, ds=ds), int(flight), values
+            k = 1000 if i == 0 else 1  # l'altitude se saisit en pieds, les bornes sont en milliers de pieds
+            raise ValueError(f"{name} hors de la plage de mesures admise pour ce modèle "
+                             f"(entre {round((low - margin) * k, 3):g} et {round((high + margin) * k, 3):g}).")
+    if ds in (2, 4):
+        for name, val, low, high in zip(names, values, (0, 0, 60), (42.01, .843, 100)):
+            if not low <= val <= high:
+                raise ValueError(f"{name} hors de la plage de vol admise (C-MAPSS).")
+
+
+def parse_measures(model, rows):
+    """Valide les mesures saisies à la main : une liste de vols de 24 valeurs.
+
+    Chaque ligne est (altitude en pieds, Mach, TRA, 21 capteurs). Les cellules
+    peuvent être du texte (virgule décimale acceptée). Les messages citent le vol
+    et la colonne en cause. Retourne les relevés au format interne (altitude en
+    milliers de pieds) avec le jeu de données du modèle.
+    """
+    if model not in _MODELS:
+        raise ValueError("Modèle absent du catalogue.")
+    ds = _MODELS[model]
+    if not rows:
+        raise ValueError("Saisissez au moins un vol.")
+    if len(rows) > MAX_MANUAL_FLIGHTS:
+        raise ValueError(f"Limite de {MAX_MANUAL_FLIGHTS} vols par saisie. Utilisez un fichier CSV pour plus.")
+    out = []
+    for n, row in enumerate(rows, 1):
+        if len(row) != len(MEASURE_COLUMNS):
+            raise ValueError(f"Vol {n} : {len(MEASURE_COLUMNS)} valeurs attendues "
+                             f"(3 conditions de vol et 21 capteurs), {len(row)} reçues.")
+        values = []
+        for i, cell in enumerate(row):
+            text = "" if cell is None else str(cell).strip()
+            try:
+                if not text:
+                    raise ValueError
+                values.append(_number(text, ""))
+            except ValueError:
+                raise ValueError(f"Vol {n} · {_column(i)} : saisissez un nombre.") from None
+        values[0] /= 1000
+        try:
+            _check_measures(ds, values, [_column(i) for i in range(len(values))])
+        except ValueError as exc:
+            raise ValueError(f"Vol {n} · {exc}") from None
+        out.append(values)
+    return ds, out
+
+
+def example_rows(model, count=12):
+    """Vols réalistes pour « Remplir avec un exemple » : tranche d'un moteur NASA du modèle.
+
+    Le donneur est tiré de façon déterministe ; la tranche, prise vers 80 % de sa vie,
+    sert de vols 1 à `count` du moteur créé : l'état affiché dépend donc du modèle
+    (souvent un moteur sain). Altitude rendue en pieds.
+    """
+    _, data, _ = _bank(_MODELS[model])
+    candidates = [i for i, d in enumerate(data) if len(d) >= count + 20]
+    d = data[_pick(_MODELS[model], f"exemple/{model}", candidates)]
+    end = max(count, int(len(d) * .8))
+    rows = d[end - count:end].tolist()
+    for row in rows:
+        row[0] *= 1000
+    return rows
 
 
 def parse_csv(data):

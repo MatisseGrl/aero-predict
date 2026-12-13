@@ -1,6 +1,7 @@
 """Règles de flotte et d'historique. Une action métier utilise une seule transaction."""
 
 import json
+from datetime import date, timedelta
 from functools import lru_cache
 
 from fastapi import HTTPException
@@ -8,14 +9,22 @@ from fastapi import HTTPException
 from . import ml
 from .storage import encode
 
+# Valeurs centrales de l'étude R&D de l'équipe (13/12/2026), en euros. Hypothèses :
+# LEAP-1B de la même famille que le LEAP-1A ; CFM56-5B (valeur « occasion » faute
+# de prix neuf) et CFM56-7B (sans référence dans l'étude) alignés l'un sur l'autre.
 PRODUCTS = {
-    # Famille, type d'avion du scénario, prix du neuf et jeu de mesures.
-    "GEnx-1B": ("Boeing 787-9", 14_000_000, 4),
-    "LEAP-1A": ("Airbus A320neo", 9_000_000, 4),
-    "LEAP-1B": ("Boeing 737 MAX 8", 9_000_000, 3),
+    # Famille, type d'avion du scénario, prix de référence et jeu de mesures.
+    "GEnx-1B": ("Boeing 787-9", 35_000_000, 4),
+    "LEAP-1A": ("Airbus A320neo", 14_000_000, 4),
+    "LEAP-1B": ("Boeing 737 MAX 8", 14_000_000, 3),
     "CFM56-7B": ("Boeing 737-800", 5_000_000, 2),
     "CFM56-5B": ("Airbus A320", 5_000_000, 1),
 }
+# Jour courant de la flotte à la création d'un compte, et vols par jour et par avion.
+CLOCK = "2026-12-13"
+PER_DAY = 2
+# Plafond de vols ajoutés après l'historique d'origine, pour borner la base.
+MAX_FLIGHTS = 730
 DEMOS = {
     "skyway": ("SkyWay Airlines", ("4-103", "4-55", "4-2", "4-3", "4-4", "4-10")),
     "aerolease": ("AeroLease", ("1-82", "1-57")),
@@ -100,6 +109,133 @@ def prepared(key):
     return rows, analyze(ds, rows)
 
 
+def revisions(db, owner, key):
+    """Révisions d'un moteur, par numéro de vol croissant."""
+    rows = db.execute(
+        "SELECT cycle,day FROM revisions WHERE owner=? AND key=? ORDER BY cycle",
+        (owner, key),
+    )
+    return [{"cycle": c, "kind": "revision", "day": d} for c, d in rows]
+
+
+def analyze_history(ds, rows, cuts, reuse=None):
+    """Estimations de tout l'historique, en repartant à zéro après chaque révision.
+
+    `cuts` liste les vols effectués avant chaque révision (croissants). Chaque
+    tronçon est analysé seul, comme un moteur neuf, et les résultats sont mis
+    bout à bout ; les clés de `series` restent les numéros de vol globaux.
+    `reuse` (dernier rapport enregistré) évite de recalculer les tronçons clos.
+    """
+    bounds = [0] + sorted({c for c in cuts if 0 < c < len(rows)}) + [len(rows)]
+    segments = list(zip(bounds, bounds[1:]))
+    if len(segments) == 1:
+        return analyze(ds, rows)
+    pred, series = [], {}
+    if reuse and len(reuse["pred"]) >= segments[-1][0]:
+        first = segments[-1][0]
+        pred = list(reuse["pred"][:first])
+        series = {k: v for k, v in reuse["series"].items() if int(k) <= first}
+        segments = segments[-1:]
+    for start, stop in segments:
+        part = analyze(ds, rows[start:stop])
+        pred += part["pred"]
+        series.update({str(start + int(t)): g for t, g in part["series"].items()})
+    return dict(part, pred=pred, series=series)
+
+
+def latest_report(db, owner, key, original_only=False):
+    """Dernier rapport enregistré du moteur (reçu de préférence), ou None.
+
+    `original_only` ne regarde que le rapport de l'historique d'origine.
+    """
+    row = db.execute(
+        """SELECT result FROM predictions WHERE owner=? AND key=?
+           AND (simulated=0 OR ?) ORDER BY simulated DESC,cycle DESC LIMIT 1""",
+        (owner, key, not original_only),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def is_grounded(meta, n, since, pred):
+    """Fin de vie sans révision : trajectoire donneuse épuisée ou RUL estimée nulle."""
+    donor = meta.get("donor")
+    if donor and donor["pos"] >= donor["len"]:
+        return True
+    return n > since and bool(pred) and pred[-1] <= 0
+
+
+def used_donors(db, owner, key):
+    """Numéros des donneurs déjà attribués aux autres moteurs du compte."""
+    units = set()
+    for (data,) in db.execute(
+        "SELECT metadata FROM engines WHERE owner=? AND key<>?", (owner, key)
+    ):
+        donor = json.loads(data).get("donor")
+        if donor:
+            units.add(donor["unit"])
+    return units
+
+
+def begin_donor(ds, key, source, rows, last, exclude=()):
+    """Donneur et position de départ d'un moteur à partir de son historique d'origine.
+
+    Moteur sans relevé : début de vie d'un donneur tiré de la clé. Sinon la vie
+    restante est la vraie RUL (moteur du jeu de test NASA) ou l'estimation `last`.
+    """
+    if not rows:
+        return ml.healthy_donor(ds, key, exclude=exclude)
+    remaining = ml.true_rul(key) if source == "seed" else None
+    return ml.match_donor(
+        ds, rows, last if remaining is None else remaining, exclude
+    )
+
+
+def initial_donor(db, owner, key, meta):
+    """Donneur de l'état initial, calculé sur les seuls relevés d'origine."""
+    original = readings(db, owner, key, True)
+    report = latest_report(db, owner, key, True)
+    last = report["pred"][-1] if report and report["pred"] else 0
+    donor = begin_donor(
+        meta["ds"], key, meta["source"], original, last, used_donors(db, owner, key)
+    )
+    return donor, len(original)
+
+
+def ensure_donor(db, owner, key, meta, rows, report):
+    """Rattache à un donneur un moteur créé avant l'arrivée des trajectoires cohérentes."""
+    if "donor" not in meta:
+        donor0, origin = initial_donor(db, owner, key, meta)
+        # `donor` est une copie distincte, avancée des vols déjà reçus depuis l'origine.
+        meta["donor0"] = donor0
+        meta["donor"] = dict(donor0, pos=min(donor0["pos"] + len(rows) - origin, donor0["len"]))
+        db.execute(
+            "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
+            (encode(meta), owner, key),
+        )
+
+
+def clock(db, owner):
+    """Réglages du compte, avec l'horloge de flotte et le rythme par défaut."""
+    account = db.execute("SELECT settings FROM accounts WHERE id=?", (owner,)).fetchone()
+    return {"clock": CLOCK, "clockStart": CLOCK, "perDay": PER_DAY, **json.loads(account[0])}
+
+
+def mark_created(db, owner, name):
+    """Date au jour de la flotte une création (moteur, avion, paire, intervention) pour le retour dans le temps."""
+    params = clock(db, owner)
+    params.setdefault("created", {})[name] = params["clock"]
+    db.execute("UPDATE accounts SET settings=? WHERE id=?", (encode(params), owner))
+
+
+def reset_operations(db, owner):
+    """Après un changement des relevés du 4-103, la décision de contrôle est reprise."""
+    ops = json.loads(
+        db.execute("SELECT operations FROM accounts WHERE id=?", (owner,)).fetchone()[0]
+    )
+    ops["ops"].update(step=0, inspection="", part="")
+    db.execute("UPDATE accounts SET operations=? WHERE id=?", (encode(ops), owner))
+
+
 # Correspondance fictive V3, sans fichier de référence ni durée de vie cible.
 DEMO_METADATA = {
     "4-103": ("GEnx-1B", "744103"),
@@ -114,8 +250,16 @@ DEMO_METADATA = {
 
 
 def settings():
-    """Valeurs initiales de la simulation budgétaire."""
-    return {"price": 5_000_000, "budget": 25_000, "perLeg": 1800, "compact": False}
+    """Valeurs initiales du compte : budget, horloge de flotte et vols par jour."""
+    return {
+        "price": 5_000_000,
+        "budget": 25_000,
+        "perLeg": 1800,
+        "compact": False,
+        "clock": CLOCK,
+        "clockStart": CLOCK,
+        "perDay": PER_DAY,
+    }
 
 
 def operations():
@@ -142,7 +286,13 @@ def user(row):
 def state(db, owner, created=None):
     """Assemble un instantané cohérent dans la transaction de lecture ou d'écriture."""
     account = db.execute("SELECT * FROM accounts WHERE id=?", (owner,)).fetchone()
-    params = json.loads(account["settings"])
+    # Les comptes antérieurs à l'horloge de flotte reçoivent les valeurs par défaut.
+    params = {
+        "clock": CLOCK,
+        "clockStart": CLOCK,
+        "perDay": PER_DAY,
+        **json.loads(account["settings"]),
+    }
     engines = {}
     engine_query = """SELECT e.*,o.digest,p.result,p.cycle
                       FROM engines e LEFT JOIN originals o USING(owner,key)
@@ -150,17 +300,32 @@ def state(db, owner, created=None):
                           SELECT rowid FROM predictions
                           WHERE owner=e.owner AND key=e.key ORDER BY simulated DESC,cycle DESC LIMIT 1)
                       WHERE e.owner=? ORDER BY e.rowid"""
+    revised = {}
+    for row in db.execute(
+        "SELECT key,cycle,day FROM revisions WHERE owner=? ORDER BY cycle", (owner,)
+    ):
+        revised.setdefault(row["key"], []).append(
+            {"cycle": row["cycle"], "kind": "revision", "day": row["day"]}
+        )
     for row in db.execute(engine_query, (owner,)):
+        # Le donneur est un détail interne : il n'est jamais exposé au client.
         data = json.loads(row["metadata"])
-        price = row["price"]
-        use_reference = data["source"] == "seed" and not data.get("customPrice")
+        meta = {k: v for k, v in data.items() if k not in ("donor", "donor0", "revdonors")}
+        reference = PRODUCTS[row["model"]][1]
+        # Le prix saisi (achat) reste affiché ; la valeur se calcule toujours sur le
+        # prix de référence du modèle, quelle que soit l'origine du moteur.
+        price = reference if data["source"] == "seed" and not data.get("customPrice") else row["price"]
         report = (
             json.loads(row["result"])
             if row["result"]
             else {"pred": [], "members": [], "series": {}, "base": None, "xgb": None}
         )
+        n = row["cycle"] or 0
+        history = revised.get(row["key"], [])
+        since = history[-1]["cycle"] - 1 if history else 0
+        grounded = is_grounded(data, n, since, report["pred"])
         engines[row["key"]] = dict(
-            **data,
+            **meta,
             **report,
             key=row["key"],
             ref=row["ref"],
@@ -168,9 +333,16 @@ def state(db, owner, created=None):
             model=row["model"],
             maker=maker(row["model"]),
             price=price,
-            valuationPrice=params["price"] if use_reference else price,
-            n=row["cycle"] or 0,
+            valuationPrice=reference,
+            n=n,
             import_id=row["digest"],
+            events=history,
+            since=since,
+            grounded=grounded,
+            # Plafond de vols reçus atteint : l'avion cesse d'avancer sans être en fin de vie.
+            capped=n - data.get("n0", 0) >= MAX_FLIGHTS,
+            # Vols restants pour l'interface : 0 en fin de vie (jamais l'estimation brute).
+            remaining=0 if grounded else (report["pred"][-1] if report["pred"] else None),
         )
     aircraft = []
     flights = {}
@@ -206,6 +378,10 @@ def state(db, owner, created=None):
     result = {
         "user": user(account),
         "settings": params,
+        "clock": params["clock"],
+        # Premier jour de la flotte : le retour dans le temps ne va pas plus loin.
+        "clockStart": params["clockStart"],
+        "perDay": params["perDay"],
         "operations": json.loads(account["operations"]),
         "engines": engines,
         "aircraft": aircraft,
@@ -220,23 +396,42 @@ def state(db, owner, created=None):
 
 
 def add_engine(
-    db, owner, key, source, model, ref, sn, price, ds, profile, rows, report=None
+    db, owner, key, source, model, ref, sn, price, ds, profile, rows, report=None,
+    donor=None,
 ):
-    """Conserve le point de départ même pour un achat sans mesure ni prédiction."""
+    """Conserve le point de départ même pour un achat sans mesure ni prédiction.
+
+    Le moteur est rattaché dès la création à un donneur NASA : `donor` s'il est
+    fourni (historique tiré de ce donneur), sinon celui qui prolonge au mieux
+    l'historique, ou le début de vie d'un donneur pour un moteur sans relevé.
+    """
     if model not in PRODUCTS:
         raise HTTPException(422, "Modèle inconnu.")
+    if rows and report is None:
+        report = analyze(ds, rows)
+    if donor is None:
+        donor = begin_donor(
+            ds, key, source, rows, report["pred"][-1] if rows else 0,
+            used_donors(db, owner, key),
+        )
+    if db.execute("SELECT count(*) FROM engines WHERE owner=?", (owner,)).fetchone()[0] >= 60:
+        raise HTTPException(422, "Limite atteinte : 60 moteurs par compte.")
     metadata = {
         "source": source,
         "n0": len(rows),
         "ds": ds,
         "profile": profile_for(ds, profile),
+        # `donor0` est l'état initial restauré par la remise à zéro.
+        "donor": donor,
+        "donor0": dict(donor),
     }
     db.execute(
         "INSERT INTO engines(owner,key,ref,serial,model,price,metadata) VALUES (?,?,?,?,?,?,?)",
         (owner, key, ref, sn, model, price, encode(metadata)),
     )
     if rows:
-        record(db, owner, key, rows, report or analyze(ds, rows))
+        record(db, owner, key, rows, report)
+    mark_created(db, owner, f"le moteur {ref}")
     event(db, owner, f"Moteur {ref} ajouté à la flotte.")
 
 
@@ -282,7 +477,81 @@ def assign(db, owner, registration, kind, left, right, replace=False):
             "INSERT INTO planes(owner,reg,type,model,lhs,rhs) VALUES (?,?,?,?,?,?)",
             (owner, registration, kind, model, left, right),
         )
+    mark_created(db, owner, f"l’avion {registration}")
     event(db, owner, f"{registration} · gauche {first['ref']}, droit {second['ref']}.")
+
+
+def fly(db, owner, keys, wanted, strict, when, profile=None, initiator=None):
+    """Fait voler ensemble les moteurs `keys` : chacun reçoit les relevés suivants de son donneur.
+
+    Les moteurs d'un même avion avancent du même nombre de vols, borné par la
+    trajectoire la plus courte. Un moteur en fin de vie (`grounded`) immobilise
+    son avion : refus 409 si `strict`, sinon aucun vol. Retourne le nombre de
+    vols effectués. Chaque relevé passe par les cinq LSTM (inférence réelle).
+    `when(i)` donne le jour de flotte (AAAA-MM-JJ) du i-ème vol effectué, conservé
+    pour pouvoir ramener la flotte à une date antérieure.
+    """
+    engines = []
+    for motor in keys:
+        row = fetch_engine(db, owner, motor)
+        meta = json.loads(row["metadata"])
+        previous = readings(db, owner, motor)
+        report = latest_report(db, owner, motor)
+        ensure_donor(db, owner, motor, meta, previous, report)
+        cuts = [r["cycle"] - 1 for r in revisions(db, owner, motor)]
+        since = cuts[-1] if cuts else 0
+        pred = report["pred"] if report else []
+        if is_grounded(meta, len(previous), since, pred):
+            if strict:
+                raise HTTPException(
+                    409,
+                    f"Le moteur {row['ref']} est en fin de vie : envoyez-le en révision "
+                    "avant de poursuivre les vols.",
+                )
+            return 0
+        engines.append((motor, row, meta, previous, report, cuts))
+    flights = min(
+        [wanted] + [meta["donor"]["len"] - meta["donor"]["pos"] for _, _, meta, *_ in engines]
+    )
+    # Plafond de vols reçus par moteur : refus net pour un vol demandé à la main,
+    # simple immobilisation de l'avion (l'horloge continue) pour l'avance du temps.
+    for motor, row, meta, previous, report, cuts in engines:
+        room = meta["n0"] + MAX_FLIGHTS - len(previous)
+        if flights > room:
+            if strict:
+                raise HTTPException(
+                    422,
+                    f"Limite de {MAX_FLIGHTS} vols reçus pour {row['ref']}. "
+                    "Revenez au point de départ pour rejouer.",
+                )
+            flights = max(room, 0)
+    if not flights:
+        return 0
+    for motor, row, meta, previous, report, cuts in engines:
+        ds = meta["ds"]
+        if profile and motor == initiator:
+            # Mémorisé comme réglage nominal : les régimes réels viennent du donneur.
+            meta["profile"] = profile_for(ds, profile)
+        generated = ml.next_rows(ds, meta["donor"], flights)
+        if len(generated) != flights:
+            raise HTTPException(503, "Relevés incomplets. Aucun vol ajouté.")
+        result = analyze_history(ds, previous + generated, cuts, report)
+        record(db, owner, motor, generated, result, len(previous), True)
+        db.executemany(
+            "INSERT INTO flight_days(owner,key,cycle,day) VALUES (?,?,?,?)",
+            (
+                (owner, motor, len(previous) + i, when(i))
+                for i in range(1, flights + 1)
+            ),
+        )
+        meta["donor"]["pos"] += flights
+        db.execute(
+            "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
+            (encode(meta), owner, motor),
+        )
+    if "4-103" in keys and flights:
+        reset_operations(db, owner)
+    return flights
 
 
 def movement(db, owner, key, count, profile=None):
@@ -291,50 +560,246 @@ def movement(db, owner, key, count, profile=None):
         "SELECT lhs,rhs FROM planes WHERE owner=? AND ? IN (lhs,rhs)", (owner, key)
     ).fetchone()
     keys = list(plane) if plane else [key]
-    initiator = json.loads(fetch_engine(db, owner, key)["metadata"])
-    shared = profile_for(initiator["ds"], profile or initiator["profile"])
+    fetch_engine(db, owner, key)
+    if count:
+        today = clock(db, owner)["clock"]
+        flights = fly(db, owner, keys, count, True, lambda i: today, profile, key)
+        for motor in keys:
+            ref = fetch_engine(db, owner, motor)["ref"]
+            event(db, owner, f"{ref} · {flights} vol(s) reçu(s).")
+        return
     for motor in keys:
         row = fetch_engine(db, owner, motor)
         meta = json.loads(row["metadata"])
-        if not count:
-            # La suppression en cascade ne concerne que les résultats simulés.
-            db.execute(
-                "DELETE FROM readings WHERE owner=? AND key=? AND simulated=1",
-                (owner, motor),
-            )
-            event(db, owner, f"{row['ref']} · retour à l’historique d’origine.")
-            continue
-        previous = readings(db, owner, motor)
-        if len(previous) + count > meta["n0"] + 730:
-            raise HTTPException(
-                422,
-                "Limite de 730 vols simulés. Revenez au point de départ pour rejouer.",
-            )
-        ds = meta["ds"]
-        if profile and motor == key:
-            meta["profile"] = profile_for(ds, profile)
-            db.execute(
-                "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
-                (encode(meta), owner, motor),
-            )
-        # Les conditions du vol sont celles du moteur à l'origine de l'action.
-        # L'autre moteur conserve son réglage individuel pour un usage ultérieur.
-        current = shared if ds == initiator["ds"] else dict(shared, id="custom")
-        generated = ml.generate(ds, count, current, motor, start=len(previous))
-        if len(generated) != count:
-            raise HTTPException(503, "Simulation incomplète. Aucun vol ajouté.")
-        report = analyze(ds, previous + generated)
-        record(db, owner, motor, generated, report, len(previous), True)
-        event(db, owner, f"{row['ref']} · {count} vol(s) simulé(s).")
-    # Après un changement des relevés, toute décision de contrôle doit être reprise.
-    if "4-103" in keys:
-        ops = json.loads(
-            db.execute(
-                "SELECT operations FROM accounts WHERE id=?", (owner,)
-            ).fetchone()[0]
+        # La suppression en cascade ne concerne que les résultats simulés.
+        db.execute(
+            "DELETE FROM readings WHERE owner=? AND key=? AND simulated=1",
+            (owner, motor),
         )
-        ops["ops"].update(step=0, inspection="", part="")
-        db.execute("UPDATE accounts SET operations=? WHERE id=?", (encode(ops), owner))
+        db.execute(
+            "DELETE FROM flight_days WHERE owner=? AND key=?", (owner, motor)
+        )
+        meta.pop("revdonors", None)
+        # Les révisions postérieures à l'historique d'origine disparaissent aussi.
+        db.execute(
+            "DELETE FROM revisions WHERE owner=? AND key=? AND cycle>?",
+            (owner, motor, meta["n0"]),
+        )
+        if "donor0" not in meta:
+            # Moteur antérieur aux trajectoires : état initial recalculé depuis l'origine.
+            meta["donor0"] = initial_donor(db, owner, motor, meta)[0]
+        meta["donor"] = dict(meta["donor0"])
+        db.execute(
+            "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
+            (encode(meta), owner, motor),
+        )
+        event(db, owner, f"{row['ref']} · retour à l’historique d’origine.")
+    if "4-103" in keys:
+        reset_operations(db, owner)
+
+
+def repair(db, owner, key):
+    """Révision manuelle : le moteur repart en bonne santé au vol suivant.
+
+    La révision est enregistrée au vol n+1 (jour courant de la flotte) et le
+    moteur bascule sur le début de vie d'un autre donneur. Les estimations
+    seront recalculées à partir des seuls relevés postérieurs.
+    """
+    row = fetch_engine(db, owner, key)
+    meta = json.loads(row["metadata"])
+    flown = len(readings(db, owner, key))
+    if not flown:
+        raise HTTPException(400, "Ce moteur n’a encore effectué aucun vol : rien à réviser.")
+    if db.execute(
+        "SELECT 1 FROM revisions WHERE owner=? AND key=? AND cycle=?",
+        (owner, key, flown + 1),
+    ).fetchone():
+        raise HTTPException(409, "Ce moteur vient d’être révisé : aucun vol depuis.")
+    today = clock(db, owner)["clock"]
+    db.execute(
+        "INSERT INTO revisions(owner,key,cycle,day) VALUES (?,?,?,?)",
+        (owner, key, flown + 1, today),
+    )
+    meta["donor"] = ml.healthy_donor(
+        meta["ds"], f"{key}/{flown + 1}", exclude=used_donors(db, owner, key)
+    )
+    # Donneur du tronçon, gardé pour retrouver le même rejeu après un retour dans le temps.
+    meta.setdefault("revdonors", {})[str(flown + 1)] = dict(meta["donor"])
+    db.execute(
+        "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
+        (encode(meta), owner, key),
+    )
+    event(db, owner, f"{row['ref']} · révision effectuée le {today}, moteur remis en état.")
+    if key == "4-103":
+        reset_operations(db, owner)
+
+
+def advance(db, owner, days=None, until=None):
+    """Fait avancer le temps : chaque avion libre vole `perDay` vols par jour.
+
+    Les deux moteurs d'un avion avancent ensemble ; un avion dont un moteur est
+    en fin de vie reste au sol, comme tout moteur non monté. Une seule transaction.
+    """
+    params = clock(db, owner)
+    today = date.fromisoformat(params["clock"])
+    if until is not None:
+        try:
+            days = (date.fromisoformat(until) - today).days
+        except ValueError:
+            raise HTTPException(422, "Date invalide (AAAA-MM-JJ).") from None
+        if not 1 <= days <= 31:
+            raise HTTPException(
+                422, "La date doit être postérieure au jour courant, à 31 jours au plus."
+            )
+    per_day = max(params["perDay"], 1)
+    wanted = days * params["perDay"]
+    planes = db.execute(
+        "SELECT reg,lhs,rhs FROM planes WHERE owner=? ORDER BY rowid", (owner,)
+    ).fetchall()
+    flown, grounded = 0, []
+    for plane in planes:
+        count = fly(
+            db, owner, [plane["lhs"], plane["rhs"]], wanted, False,
+            lambda i: (today + timedelta(days=-(-i // per_day))).isoformat(),
+        )
+        flown += count
+        if not count:
+            grounded.append(plane["reg"])
+    today += timedelta(days=days)
+    params["clock"] = today.isoformat()
+    db.execute(
+        "UPDATE accounts SET settings=? WHERE id=?", (encode(params), owner)
+    )
+    note = f" Au sol : {', '.join(grounded)}." if grounded else ""
+    event(db, owner, f"Flotte au {params['clock']} · {flown} vol(s) effectué(s).{note}")
+
+
+def rewind(db, owner, until):
+    """Ramène la flotte au jour `until` (de clockStart à la veille du jour courant).
+
+    Les vols reçus après cette date sont retirés avec leurs estimations, les
+    révisions datées après elle sont annulées, chaque donneur retrouve sa position
+    et l'horloge revient à `until` : « Jour suivant » rejoue les mêmes relevés.
+    Les vols sans jour enregistré (anciens comptes) datent d'avant l'horloge : ils sont
+    conservés. Une seule transaction.
+    """
+    params = clock(db, owner)
+    today = date.fromisoformat(params["clock"])
+    first = date.fromisoformat(params["clockStart"])
+    try:
+        target = date.fromisoformat(until)
+    except ValueError:
+        raise HTTPException(422, "Date invalide (AAAA-MM-JJ).") from None
+    if not first <= target < today:
+        raise HTTPException(
+            422,
+            f"Choisissez une date entre le {first.isoformat()} et la veille du "
+            f"jour courant ({today.isoformat()}).",
+        )
+    later = [n for n, d in params.get("created", {}).items() if d > until]
+    if later:
+        raise HTTPException(
+            422,
+            f"Retour impossible au {until} : {', '.join(sorted(later))} "
+            "ajouté ou modifié après cette date.",
+        )
+    per_day = max(params["perDay"], 1)
+    changed = []
+    for row in db.execute(
+        "SELECT * FROM engines WHERE owner=? ORDER BY rowid", (owner,)
+    ).fetchall():
+        key, meta = row["key"], json.loads(row["metadata"])
+        n0 = meta["n0"]
+        cycles = [
+            r[0]
+            for r in db.execute(
+                "SELECT cycle FROM readings WHERE owner=? AND key=? AND simulated=1 ORDER BY cycle",
+                (owner, key),
+            )
+        ]
+        dated = dict(
+            db.execute(
+                "SELECT cycle,day FROM flight_days WHERE owner=? AND key=?", (owner, key)
+            ).fetchall()
+        )
+        kept = n0
+        for cycle in cycles:
+            # Un vol sans jour enregistré date d'avant l'horloge : il reste au premier jour.
+            day = dated.get(cycle) or params["clockStart"]
+            if day > until:
+                break
+            kept = cycle
+        total = n0 + len(cycles)
+        revs = revisions(db, owner, key)
+        # Une révision postérieure à la date, ou posée après un vol retiré, est annulée.
+        gone = {r["cycle"] for r in revs if r["day"] > until or r["cycle"] > kept + 1}
+        if kept == total and not gone:
+            continue
+        changed.append(key)
+        db.execute(
+            "DELETE FROM readings WHERE owner=? AND key=? AND simulated=1 AND cycle>?",
+            (owner, key, kept),
+        )
+        db.execute(
+            "DELETE FROM flight_days WHERE owner=? AND key=? AND cycle>?", (owner, key, kept)
+        )
+        for cycle in gone:
+            db.execute(
+                "DELETE FROM revisions WHERE owner=? AND key=? AND cycle=?",
+                (owner, key, cycle),
+            )
+        left = [r["cycle"] for r in revs if r["cycle"] not in gone]
+        saved = meta.get("revdonors", {})
+        if "donor0" not in meta:
+            meta["donor0"] = initial_donor(db, owner, key, meta)[0]
+        if not left:
+            donor = dict(meta["donor0"])
+            donor["pos"] += kept - n0
+        elif not gone:
+            donor = dict(meta["donor"])
+            donor["pos"] -= total - kept
+        else:
+            start = left[-1]
+            donor = dict(
+                saved.get(str(start))
+                # shortcut: révision d'avant le suivi des donneurs, donneur refait sans exclusion.
+                or ml.healthy_donor(meta["ds"], f"{key}/{start}")
+            )
+            donor["pos"] += kept - (start - 1)
+        donor["pos"] = max(0, min(donor["pos"], donor["len"]))
+        meta["donor"] = donor
+        meta["revdonors"] = {k: v for k, v in saved.items() if int(k) in left}
+        db.execute(
+            "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
+            (encode(meta), owner, key),
+        )
+        if kept > n0:
+            # Estimation refaite sur les relevés conservés : même résultat qu'au jour visé.
+            report = analyze_history(
+                meta["ds"], readings(db, owner, key), [c - 1 for c in left]
+            )
+            record(db, owner, key, [], report, kept, True)
+        event(db, owner, f"{row['ref']} · retour au {until}.")
+    params["clock"] = until
+    db.execute("UPDATE accounts SET settings=? WHERE id=?", (encode(params), owner))
+    if "4-103" in changed:
+        reset_operations(db, owner)
+    event(db, owner, f"Flotte ramenée au {until}.")
+
+
+def next_identity(db, owner):
+    """Référence et numéro de série lisibles, libres dans le compte (AP-001, SN-100001)."""
+    taken = {
+        v.upper()
+        for row in db.execute("SELECT ref,serial FROM engines WHERE owner=?", (owner,))
+        for v in row
+    }
+    n = db.execute("SELECT count(*) FROM engines WHERE owner=?", (owner,)).fetchone()[0]
+    while True:
+        n += 1
+        ref, sn = f"AP-{n:03d}", f"SN-{100_000 + n}"
+        if ref not in taken and sn not in taken:
+            return ref, sn
 
 
 def recalculate(db, owner, key):
@@ -344,7 +809,8 @@ def recalculate(db, owner, key):
     if not rows:
         raise HTTPException(422, "Ajoutez un premier vol avant de lancer un calcul.")
     meta = json.loads(engine["metadata"])
-    report = analyze(meta["ds"], rows)
+    cuts = [r["cycle"] - 1 for r in revisions(db, owner, key)]
+    report = analyze_history(meta["ds"], rows, cuts)
     db.execute(
         """UPDATE predictions SET result=? WHERE owner=? AND key=? AND simulated=? AND cycle=?""",
         (encode(report), owner, key, len(rows) > meta["n0"], len(rows)),
@@ -433,7 +899,7 @@ def seed_demo(db, owner, kind):
             model,
             ref,
             sn,
-            5_000_000,
+            PRODUCTS[model][1],
             int(key[0]),
             None,
             rows,

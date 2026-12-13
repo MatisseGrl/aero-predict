@@ -299,3 +299,32 @@ def test_foreign_key_corruption_is_never_repaired_by_deleting_data(azure):
     with pytest.raises(blob.Unavailable):
         blob.Store().initialize()
     assert azure.puts == 0
+
+
+def test_older_snapshot_is_migrated_additively(azure):
+    """Une base publiée avant l'ajout d'une table reçoit celle-ci sans perdre de données."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(blob.SCHEMA)
+        db.execute("DROP TABLE revisions")
+        db.execute(
+            "INSERT INTO accounts(email,company,name,operations,demo,settings)"
+            " VALUES ('a@demo.invalid','A','A','{}','skyway','{}')"
+        )
+        db.commit()
+        azure.data = db.serialize()
+    store = blob.Store()
+    store.initialize()
+    assert azure.puts == 1
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(azure.data)
+        assert db.execute("SELECT count(*) FROM revisions").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM accounts").fetchone() == (1,)
+
+
+def test_empty_sqlite_blob_is_not_initialized(azure):
+    """Un blob SQLite sans table n'est pas migré : la garde AP_ALLOW_INIT reste effective."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        azure.data = db.serialize()
+    with pytest.raises(blob.Unavailable):
+        blob.Store().initialize()
+    assert azure.puts == 0

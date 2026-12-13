@@ -7,10 +7,10 @@ Ouvrez l’application depuis le serveur du projet. Le fichier `index.html` cont
 - Utilisez les flèches pour naviguer, **G** pour le sommaire et **Entrée** pour déclencher une démo publique.
 - Dans **Espace client**, choisissez **SkyWay Airlines** ou **AeroLease** pour les exemples préparés. Ces comptes partagés conservent leurs changements. Pour restaurer le scénario d’origine, ouvrez **Mon compte** puis **Réinitialiser la démo**. La confirmation supprime les modifications de cette démo pour tous ses utilisateurs.
 - Créez un compte personnel pour conserver une flotte distincte. Après déconnexion, revenez avec la même adresse et le même mot de passe.
-- Dans **Moteurs**, ouvrez **Ajouter un moteur**. Le catalogue neuf se filtre par constructeur, modèle ou avion. Le parcours en service propose quatre jeux de données. Le parcours CSV fournit un exemple multi-moteur et permet de récupérer le fichier original.
+- Dans **Moteurs**, ouvrez **Ajouter un moteur**. Le catalogue neuf se filtre par constructeur, modèle ou avion. Le parcours en service propose **Neuf** ou **Déjà en service** avec un nombre de vols, le jeu de données découle du modèle. L’onglet **Saisir les mesures à la main** (avec **Remplir avec un exemple**) crée un moteur à partir de ses relevés. Le parcours CSV fournit un exemple multi-moteur et permet de récupérer le fichier original.
 - Pour affecter deux moteurs, ouvrez **Avions**. Choisissez deux moteurs libres du même modèle et de même catégorie de régime. Le Boeing du scénario Paris–Atlanta garde sa paire d’origine.
 - Dans une fiche, faites pivoter le moteur et utilisez les boutons de zoom. Les illustrations 3D varient par famille et numéro de série. Un aperçu fixe s’affiche sans WebGL 2.
-- **Relire** parcourt les relevés déjà acquis. Le curseur et la courbe sélectionnent un vol précis. **Lecture continue**, **+1 vol** et **+1 jour** ajoutent des mesures virtuelles. Une journée représente deux vols. Les deux moteurs affectés avancent ensemble. **Réinitialiser** retrouve l’historique d’entrée de la paire.
+- **Relire** parcourt les relevés déjà acquis. Le curseur et la courbe sélectionnent un vol précis. Le temps passe depuis la barre de **Vue d’ensemble** : **Jour précédent**, **Jour suivant**, **Aller à** (31 jours au plus), **Lecture** et **Revenir au** premier jour. Un jour est un aller-retour, soit deux vols ; les deux moteurs d’un avion avancent ensemble et un moteur seul n’avance pas. Le retour en arrière retire les vols reçus après la date choisie (et annule les révisions postérieures, après confirmation). **Réinitialiser** retire les vols reçus depuis l’ajout du moteur.
 - Le diagnostic SHAP explique la sortie de XGBoost. L’estimation de suivi est celle des cinq réseaux LSTM. Les indications et les interventions restent fictives.
 
 ## Reconstruction
@@ -24,7 +24,7 @@ npm run 3d
 npm run build
 ```
 
-Le serveur lit `index.html` directement. Le modèle Three.js est assemblé à partir de `engine/main.js`, `engine/model.js` et `engine/metal.js`. Les scripts de prévisualisation et de précalcul de l’éclairage ne sont utiles que pour retravailler cette géométrie.
+Le serveur lit `index.html` directement. Le modèle Three.js est assemblé à partir de `engine/main.js`, `engine/model.js`, `engine/metal.js` et `engine/globe.js`. Les scripts de prévisualisation et de précalcul de l’éclairage ne sont utiles que pour retravailler cette géométrie.
 
 ## Vérification dans Chrome
 

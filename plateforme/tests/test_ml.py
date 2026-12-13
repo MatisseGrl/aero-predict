@@ -44,25 +44,37 @@ def test_causality_and_real_measurement_effect():
     assert complete["xgb"] != altered["xgb"]
 
 
-@pytest.mark.parametrize("p", ml.profiles())
-def test_simulation_is_incremental(p):
-    ds = p["ds"]
-    observed = ml.generate(ds, 35, p, "test")
-    assert observed == ml.generate(ds, 34, p, "test") + ml.generate(ds, 1, p, "test", 34)
-    assert observed[0][:3] == [p["altitude"] / 1000, p["mach"], p["power"]]
-    assert all(len(row) == 24 for row in observed)
-    assert ml.generate(ds, 0, p, "test") == []
+@pytest.mark.parametrize("ds", [1, 2, 3, 4])
+def test_donor_trajectory_is_coherent_and_incremental(ds):
+    """Un moteur neuf suit une seule trajectoire NASA, relevé après relevé."""
+    donor = ml.healthy_donor(ds, "test", 0)
+    assert donor == ml.healthy_donor(ds, "test", 0) and donor["pos"] == 0
+    whole = ml.next_rows(ds, donor, 35)
+    first = ml.next_rows(ds, donor, 34)
+    rest = ml.next_rows(ds, dict(donor, pos=34), 1)
+    assert whole == first + rest
+    assert all(len(row) == 24 for row in whole)
+    assert ml.next_rows(ds, dict(donor, pos=donor["len"]), 3) == []
+    assert len(ml.analyze(ds, whole)["pred"]) == 35
     with pytest.raises(ValueError):
         ml.analyze(ds, [])
+    with pytest.raises(ValueError, match="trop long"):
+        ml.healthy_donor(ds, "test", 10_000)
 
 
-def test_personalized_conditions():
+def test_match_donor_aligns_remaining_life():
+    """Le donneur d'un moteur du jeu de test est positionné sur sa vraie RUL."""
+    rows = ml.seed("4-103")
+    assert ml.true_rul("4-103") == 9
+    donor = ml.match_donor(4, rows, ml.true_rul("4-103"))
+    assert donor["len"] - donor["pos"] == 9
+    assert donor == ml.match_donor(4, rows, 9)
+    assert ml.true_rul("1-82") == 9 and ml.true_rul("9-1") is None
+
+
+def test_profile_validation():
     custom = dict(id="custom", altitude=32100, mach=.79, power=99)
-    base = ml.generate(4, 20, custom, "test")
-    for change in (dict(altitude=25000), dict(mach=.55), dict(power=70)):
-        modified = ml.generate(4, 20, custom | change, "test")
-        assert modified[0][:3] != base[0][:3]
-        assert ml.analyze(4, modified)["pred"] != ml.analyze(4, base)["pred"]
+    assert ml.validate_profile(custom, 4)["power"] == 99
     with pytest.raises(ValueError):
         ml.validate_profile(custom, 1)
     for change in (dict(altitude=43000), dict(mach=-1), dict(power=59), dict(power=float("inf"))):

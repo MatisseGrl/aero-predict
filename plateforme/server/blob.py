@@ -117,20 +117,37 @@ class Store:
             raise Unavailable() from exc
 
     def _validate(self, data):
+        """Contrôle l'instantané ; renvoie sa version migrée si des objets manquent.
+
+        Migration douce : seuls des objets absents peuvent être créés (le schéma
+        est additif). Tout objet présent doit être identique à celui attendu.
+        """
         if not data.startswith(b"SQLite format 3\x00"):
             raise Unavailable()
+        migrated = None
         try:
             with closing(sqlite3.connect(":memory:")) as db:
                 db.deserialize(data)
                 db.execute("PRAGMA trusted_schema=OFF")
+                present = _schema(db)
+                if present != self.expected:
+                    # Une base sans table accounts n'est pas à migrer (garde AP_ALLOW_INIT).
+                    if any(item not in self.expected for item in present) or not any(
+                        item[1] == "accounts" for item in present
+                    ):
+                        raise Unavailable()
+                    db.executescript(SCHEMA)
+                    if _schema(db) != self.expected:
+                        raise Unavailable()
+                    migrated = db.serialize()
                 if (
-                    _schema(db) != self.expected
-                    or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                    db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
                     or db.execute("PRAGMA foreign_key_check").fetchone()
                 ):
                     raise Unavailable()
         except sqlite3.Error as exc:
             raise Unavailable() from exc
+        return migrated
 
     def _refresh(self, bootstrap=False):
         headers = {"If-None-Match": self.etag} if self.etag else {}
@@ -156,8 +173,11 @@ class Store:
         if response.status_code != 200:
             raise Unavailable()
         tag = _etag(response)
-        self._validate(response.content)
+        migrated = self._validate(response.content)
         self.snapshot, self.etag = response.content, tag
+        if migrated:
+            # Publie la base migrée (objets additifs) avant toute transaction.
+            self._publish(migrated)
 
     def _publish(self, data):
         condition = {"If-Match": self.etag} if self.etag else {"If-None-Match": "*"}
@@ -181,7 +201,11 @@ class Store:
 
     def initialize(self):
         with self.lock:
-            self._refresh(bootstrap=True)
+            try:
+                self._refresh(bootstrap=True)
+            except Conflict:
+                # Un autre processus a migré le blob entre la lecture et l'écriture.
+                self._refresh(bootstrap=True)
 
     @contextmanager
     def transaction(self, write):

@@ -45,8 +45,8 @@ py -3.13 -m venv .venv
 |---|---|
 | Mission, équipe, R&D, cas et démos | [public.html](web/public.html), [public.css](web/public.css), [actions.js](web/actions.js) |
 | Navigation et accès à l’API | [common.js](web/common.js) |
-| Flotte, comptes, vols, alertes et finances | [enterprise.js](web/enterprise.js), [enterprise.css](web/enterprise.css), [operations.css](web/operations.css) |
-| Modèle 3D, matériaux, commandes et rendu de secours | [web/engine](web/engine/) |
+| Vue d’ensemble (globe), flotte, comptes, alertes et finances | [enterprise.js](web/enterprise.js), [enterprise.css](web/enterprise.css), [operations.css](web/operations.css) |
+| Modèle 3D, globe de la Vue d’ensemble, matériaux, commandes et rendu de secours | [web/engine](web/engine/) |
 | Routes FastAPI, formulaires, sessions | [main.py](server/main.py), [forms.py](server/forms.py), [storage.py](server/storage.py) |
 | Moteurs, simulations, appareils et planning | [fleet.py](server/fleet.py) |
 | Préparation, cinq LSTM, SHAP et lecture du CSV | [ml.py](server/ml.py), [provenance des modèles](server/apmodel/README.md) |
@@ -67,12 +67,12 @@ npm run build
 
 Dans **Espace client**, SkyWay Airlines et AeroLease ouvrent les comptes partagés de démonstration. La version locale initialise les exemples à la première connexion et stocke les changements dans `var/aero.sqlite3`. Créez un compte personnel pour travailler sur une flotte privée. Une copie locale n’écrit pas dans la base de production.
 
-1. Dans **Moteurs → Ajouter un moteur**, achetez un moteur neuf à zéro vol, créez un moteur en service ou importez le CSV d’exemple.
+1. Dans **Moteurs → Ajouter un moteur**, achetez un moteur neuf à zéro vol, créez un moteur en service, saisissez ses mesures à la main (**Remplir avec un exemple** pré-remplit la grille) ou importez le CSV d’exemple.
 2. Le fichier contient 574 relevés et trois moteurs. Affectez AP-301 et AP-302 à un A320neo. AP-303 est un CFM56-7B qui doit rester libre pour un autre appareil compatible.
-3. Depuis la fiche AP-301, avancez d’un vol. Les deux compteurs passent de 281 et 94 à 282 et 95. Les deux séries sont calculées et enregistrées dans la même transaction.
-4. Le parcours SkyWay illustre le contrôle Paris–Atlanta. Le signal S11 explique une contribution à XGBoost. Un mécanicien doit confirmer l’anomalie simulée. La plateforme n’agit sur aucun avion et ne transmet aucune commande réelle.
+3. Dans **Vue d’ensemble**, cliquez sur **Jour suivant**. Un jour vaut un aller-retour, soit deux vols : les deux compteurs passent de 281 et 94 à 283 et 96, et les deux séries sont calculées et enregistrées dans la même transaction. **Jour précédent** et **Revenir au** retirent ces vols.
+4. Le parcours SkyWay illustre le contrôle Paris–Atlanta. Le signal S11 explique une contribution à XGBoost. La plateforme n’agit sur aucun avion et ne transmet aucune commande réelle.
 
-Les types de moteurs commerciaux illustrent les simulations de la NASA. Les affectations et les prix sont fictifs. L’application recalcule les prévisions sans donner au modèle la durée réelle avant panne.
+Les types de moteurs commerciaux illustrent les simulations de la NASA. Les affectations et les prix sont fictifs. L’application recalcule les prévisions sans donner au modèle la durée réelle avant panne. Les vols simulés rejouent la trajectoire d’un moteur d’entraînement NASA : un moteur de démonstration s’immobilise quand cette trajectoire se termine, ce qui correspond à la fin de vie réelle du jeu et rend les estimations plutôt optimistes.
 
 ## Vérifier sa contribution
 

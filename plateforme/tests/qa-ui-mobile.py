@@ -33,9 +33,9 @@ with sync_playwright() as pw:
  p.locator('[data-engine3d=fiche] canvas').wait_for()
  p.wait_for_timeout(700)
  p.screenshot(path=str(TMP/'mobile-lease.png'))
- click('menu');p.locator('.rail [data-ae="to:moteurs"]').tap();click('to:ajouter');check('Catalogue neuf')
- p.locator('[data-find=stock]').fill('CFM');assert p.locator('.product:visible').count()==4
- click('mode:manual');check('Régime de vol');click('mode:csv');check('Télécharger l’exemple')
+ click('menu');p.locator('.rail [data-ae="to:moteurs"]').tap();click('to:ajouter');check('Catalogue des moteurs')
+ p.locator('[data-find=stock]').fill('CFM');assert p.locator('.prodcard:visible').count()==4
+ click('pick:LEAP-1A');check('Attribuée automatiquement');click('dismiss');click('mode:csv');check('Télécharger l’exemple');click('mode:manual');check('Remplir avec un exemple');click('mexample');check('12 vols');click('mode:csv');check('Télécharger l’exemple')
  with p.expect_download() as downloaded:click('example')
  assert len(downloaded.value.path().read_bytes())>100
  p.evaluate('go("guide")')
