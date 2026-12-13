@@ -9,7 +9,7 @@ qu'en resume dans les metadonnees des fichiers de predictions (sorties/predictio
 sans le detail par moteur ni les predictions hors-pli. Ce script la recalcule avec le code existant, sans rien
 inventer :
 
-- preparation : `preparer_sous_jeu` (src/sous_jeux.py), memes options que scripts/generer_predictions_arbres.py ;
+- preparation : `preparer_sous_jeu_train` (src/sous_jeux.py, train seul), memes options que scripts/generer_predictions_arbres.py ;
 - plis : `calculer_plis` (GroupKFold, 5 plis melanges, graine 42), calcules une seule fois par sous-jeu sur le
   jeu de base, exactement comme le script des arbres (donc les memes plis que les reseaux) ;
 - modele : `configuration_version_retenue` du script des arbres (reglages finaux si le jeu ecart_initial_20 est
@@ -70,7 +70,7 @@ from src.config_modele import (  # noqa: E402
 )
 from src.contrat_predictions import MODELES_CONNUS, lire_metadonnees  # noqa: E402
 from src.evaluation import calculer_plis, metriques_regression  # noqa: E402
-from src.sous_jeux import SOUS_JEUX, preparer_sous_jeu  # noqa: E402
+from src.sous_jeux import SOUS_JEUX, preparer_sous_jeu_train  # noqa: E402
 
 # le script des arbres, dont on reutilise les fonctions (charge comme un module, sans lancer son main)
 CHEMIN_SCRIPT_ARBRES = os.path.join(DOSSIER_SCRIPTS, "generer_predictions_arbres.py")
@@ -178,7 +178,7 @@ def erreur_entrainement_par_pli(contexte, config, plis):
     Parameters
     ----------
     contexte : dict
-        Le contexte renvoye par `preparer_sous_jeu` (X, y).
+        Le contexte renvoye par `preparer_sous_jeu_train` (X, y).
     config : dict
         La configuration du modele (celle de `configuration_version_retenue`).
     plis : list de (numpy.ndarray, numpy.ndarray)
@@ -278,8 +278,8 @@ def complements():
         # meme preparation que main() : un contexte par jeu de features
         contextes = {}
         for jeu in script.JEUX_FEATURES:
-            contextes[jeu] = preparer_sous_jeu(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL,
-                                               ecart_initial=script.JEUX_FEATURES[jeu])
+            contextes[jeu] = preparer_sous_jeu_train(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL,
+                                                     ecart_initial=script.JEUX_FEATURES[jeu])
         base = contextes[script.JEU_BASE]
 
         # controle : les plis de la graine 42 sont ceux ecrits par main()
@@ -296,7 +296,7 @@ def complements():
                 plis_graine = calculer_plis(base["X"], base["y"], base["groups"], n_splits=script.N_PLIS,
                                             random_state=graine)
                 plis_04h = opt.plis_sous_jeu(graine, sous_jeu=sous_jeu)
-                tableaux_04h = opt.preparer_tableaux(20, sous_jeu=sous_jeu)
+                tableaux_04h = opt.preparer_tableaux_train(20, sous_jeu=sous_jeu)
                 identiques = (moteurs_de_validation(plis_graine, base["groups"])
                               == moteurs_de_validation(plis_04h, tableaux_04h["groups"]))
                 assert identiques, f"{sous_jeu} : decoupage {graine} different de celui du 04h"
@@ -392,8 +392,8 @@ def main():
         # 1. preparation des deux jeux de features (memes options que le script des arbres)
         contextes = {}
         for jeu in script.JEUX_FEATURES:
-            contextes[jeu] = preparer_sous_jeu(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL,
-                                               ecart_initial=script.JEUX_FEATURES[jeu])
+            contextes[jeu] = preparer_sous_jeu_train(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL,
+                                                     ecart_initial=script.JEUX_FEATURES[jeu])
         base = contextes[script.JEU_BASE]
 
         # 2. les plis : calcules une seule fois, sur le jeu de base, comme dans le script des arbres

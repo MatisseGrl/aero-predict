@@ -1,0 +1,950 @@
+{
+  "date": "2026-12-08 21:56",
+  "commit": "df06701",
+  "plateforme": "Darwin arm64",
+  "version_numpy": "2.5.3",
+  "version_xgboost": "3.4.1",
+  "graine": 42,
+  "nb_tirages": 2000,
+  "methode": "Bootstrap sur les MOTEURS (pas sur les cycles) : a chaque tirage, autant de moteurs que dans le jeu de test sont tires avec remise, les metriques sont recalculees avec les fonctions de src/evaluation.py, et l'intervalle a 95 % est la methode des percentiles (2,5 % et 97,5 %). La comparaison de deux modeles est APPARIEE : memes moteurs tires pour les deux, intervalle de la difference (A moins B) ; une difference negative veut dire que A fait mieux.",
+  "resultats": {
+    "FD001": {
+      "reference_naive": {
+        "nom_affiche": "Référence naïve (moyenne)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 43.06703554245684,
+            "bas": 38.715228597834546,
+            "haut": 47.513971666428255
+          },
+          "score_nasa": {
+            "valeur": 33629.230598368384,
+            "bas": 21060.76690309797,
+            "haut": 48272.768269567496
+          },
+          "nb_surestimes": {
+            "valeur": 41.0,
+            "bas": 32.0,
+            "haut": 51.0
+          },
+          "alertes_manquees": {
+            "valeur": 25.0,
+            "bas": 17.0,
+            "haut": 34.0
+          }
+        }
+      },
+      "random_forest": {
+        "nom_affiche": "Random Forest",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 13.135136700556506,
+            "bas": 10.89586892838162,
+            "haut": 15.26770006037438
+          },
+          "score_nasa": {
+            "valeur": 243.3048750481679,
+            "bas": 154.9958469830683,
+            "haut": 365.3701670161511
+          },
+          "nb_surestimes": {
+            "valeur": 3.0,
+            "bas": 0.0,
+            "haut": 7.0
+          },
+          "alertes_manquees": {
+            "valeur": 4.0,
+            "bas": 1.0,
+            "haut": 8.0
+          }
+        }
+      },
+      "xgboost_phase3": {
+        "nom_affiche": "XGBoost",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 12.779848667747835,
+            "bas": 10.605392974192398,
+            "haut": 14.969102268623347
+          },
+          "score_nasa": {
+            "valeur": 232.52407398543247,
+            "bas": 148.83823965146271,
+            "haut": 348.5012566253259
+          },
+          "nb_surestimes": {
+            "valeur": 2.0,
+            "bas": 0.0,
+            "haut": 5.0
+          },
+          "alertes_manquees": {
+            "valeur": 5.0,
+            "bas": 1.0,
+            "haut": 10.0
+          }
+        }
+      },
+      "lightgbm": {
+        "nom_affiche": "LightGBM",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 12.761303514546174,
+            "bas": 10.617695167142154,
+            "haut": 14.909092285936177
+          },
+          "score_nasa": {
+            "valeur": 234.63180514798017,
+            "bas": 150.0976875575868,
+            "haut": 359.3818238047099
+          },
+          "nb_surestimes": {
+            "valeur": 3.0,
+            "bas": 0.0,
+            "haut": 7.0
+          },
+          "alertes_manquees": {
+            "valeur": 4.0,
+            "bas": 1.0,
+            "haut": 8.0
+          }
+        }
+      },
+      "lstm": {
+        "nom_affiche": "LSTM (5 réseaux)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 11.155772992426877,
+            "bas": 9.064584554791828,
+            "haut": 13.466514588053608
+          },
+          "score_nasa": {
+            "valeur": 227.16611984194637,
+            "bas": 114.37820963947193,
+            "haut": 421.2743585863287
+          },
+          "nb_surestimes": {
+            "valeur": 4.0,
+            "bas": 1.0,
+            "haut": 8.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      },
+      "lstm_1_reseau": {
+        "nom_affiche": "LSTM (1 réseau)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 11.457182160366644,
+            "bas": 9.298434857483514,
+            "haut": 13.713750901960328
+          },
+          "score_nasa": {
+            "valeur": 212.91582491036203,
+            "bas": 118.70526296749092,
+            "haut": 376.1125837402643
+          },
+          "nb_surestimes": {
+            "valeur": 1.0,
+            "bas": 0.0,
+            "haut": 3.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      },
+      "cnn1d": {
+        "nom_affiche": "CNN 1D",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 11.679203460353566,
+            "bas": 9.772811060444944,
+            "haut": 13.640912059512662
+          },
+          "score_nasa": {
+            "valeur": 189.30867401200692,
+            "bas": 133.6331785719806,
+            "haut": 258.7152726716824
+          },
+          "nb_surestimes": {
+            "valeur": 4.0,
+            "bas": 1.0,
+            "haut": 8.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      }
+    },
+    "FD002": {
+      "reference_naive": {
+        "nom_affiche": "Référence naïve (moyenne)",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 54.0829823871006,
+            "bas": 50.71975690661881,
+            "haut": 57.24027427237075
+          },
+          "score_nasa": {
+            "valeur": 153229.25940403572,
+            "bas": 124422.08532611644,
+            "haut": 183521.06838995454
+          },
+          "nb_surestimes": {
+            "valeur": 106.0,
+            "bas": 91.0,
+            "haut": 122.0
+          },
+          "alertes_manquees": {
+            "valeur": 61.0,
+            "bas": 49.0,
+            "haut": 74.0
+          }
+        }
+      },
+      "random_forest": {
+        "nom_affiche": "Random Forest",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.899898537040126,
+            "bas": 20.701886815707187,
+            "haut": 26.88921823244847
+          },
+          "score_nasa": {
+            "valeur": 4326.259883850628,
+            "bas": 2736.884590764882,
+            "haut": 6112.084449486046
+          },
+          "nb_surestimes": {
+            "valeur": 13.0,
+            "bas": 7.0,
+            "haut": 20.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      },
+      "xgboost_phase3": {
+        "nom_affiche": "XGBoost",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.596419817315056,
+            "bas": 20.446381878391755,
+            "haut": 26.587319279339884
+          },
+          "score_nasa": {
+            "valeur": 4394.653808345186,
+            "bas": 2672.713599787601,
+            "haut": 6402.7428203406225
+          },
+          "nb_surestimes": {
+            "valeur": 15.0,
+            "bas": 8.0,
+            "haut": 23.0
+          },
+          "alertes_manquees": {
+            "valeur": 1.0,
+            "bas": 0.0,
+            "haut": 3.0
+          }
+        }
+      },
+      "lightgbm": {
+        "nom_affiche": "LightGBM",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.73474958468244,
+            "bas": 20.55078770217191,
+            "haut": 26.792182329953032
+          },
+          "score_nasa": {
+            "valeur": 4600.279195317944,
+            "bas": 2800.5118203448783,
+            "haut": 6748.985297417346
+          },
+          "nb_surestimes": {
+            "valeur": 15.0,
+            "bas": 8.0,
+            "haut": 23.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      },
+      "lstm": {
+        "nom_affiche": "LSTM (5 réseaux)",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 22.37678735691353,
+            "bas": 19.36399141210145,
+            "haut": 25.194588136064997
+          },
+          "score_nasa": {
+            "valeur": 3432.5425690717607,
+            "bas": 2228.3106760601718,
+            "haut": 4801.785376697586
+          },
+          "nb_surestimes": {
+            "valeur": 17.0,
+            "bas": 10.0,
+            "haut": 25.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      },
+      "lstm_1_reseau": {
+        "nom_affiche": "LSTM (1 réseau)",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.86024664889693,
+            "bas": 20.649530790766878,
+            "haut": 26.871535893260837
+          },
+          "score_nasa": {
+            "valeur": 4660.651500669189,
+            "bas": 2842.8848581910506,
+            "haut": 6715.012840206784
+          },
+          "nb_surestimes": {
+            "valeur": 11.0,
+            "bas": 5.0,
+            "haut": 18.0
+          },
+          "alertes_manquees": {
+            "valeur": 2.0,
+            "bas": 0.0,
+            "haut": 5.0
+          }
+        }
+      },
+      "cnn1d": {
+        "nom_affiche": "CNN 1D",
+        "nb_moteurs": 259,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.894209584045544,
+            "bas": 20.73910820320637,
+            "haut": 26.845823992144126
+          },
+          "score_nasa": {
+            "valeur": 4436.518552322829,
+            "bas": 2796.5190413644864,
+            "haut": 6310.847789209665
+          },
+          "nb_surestimes": {
+            "valeur": 12.0,
+            "bas": 6.0,
+            "haut": 19.0
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      }
+    },
+    "FD003": {
+      "reference_naive": {
+        "nom_affiche": "Référence naïve (moyenne)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 45.06954844096663,
+            "bas": 40.19463390954903,
+            "haut": 49.459020824262524
+          },
+          "score_nasa": {
+            "valeur": 57949.637158654274,
+            "bas": 33800.25556569778,
+            "haut": 84250.87423697683
+          },
+          "nb_surestimes": {
+            "valeur": 49.0,
+            "bas": 39.0,
+            "haut": 58.024999999999864
+          },
+          "alertes_manquees": {
+            "valeur": 20.0,
+            "bas": 13.0,
+            "haut": 28.0
+          }
+        }
+      },
+      "random_forest": {
+        "nom_affiche": "Random Forest",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 12.34145385410238,
+            "bas": 10.163995526086387,
+            "haut": 14.555726943814411
+          },
+          "score_nasa": {
+            "valeur": 256.06054154178094,
+            "bas": 142.97403136473187,
+            "haut": 415.5840024324084
+          },
+          "nb_surestimes": {
+            "valeur": 6.0,
+            "bas": 2.0,
+            "haut": 11.0
+          },
+          "alertes_manquees": {
+            "valeur": 2.0,
+            "bas": 0.0,
+            "haut": 5.0
+          }
+        }
+      },
+      "xgboost_phase3": {
+        "nom_affiche": "XGBoost",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 11.78446517987215,
+            "bas": 9.571514197008876,
+            "haut": 13.921634686492084
+          },
+          "score_nasa": {
+            "valeur": 246.03912681218458,
+            "bas": 124.82267280866824,
+            "haut": 419.7706511570928
+          },
+          "nb_surestimes": {
+            "valeur": 6.0,
+            "bas": 2.0,
+            "haut": 11.0
+          },
+          "alertes_manquees": {
+            "valeur": 3.0,
+            "bas": 0.0,
+            "haut": 7.0
+          }
+        }
+      },
+      "lightgbm": {
+        "nom_affiche": "LightGBM",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 12.137806490016162,
+            "bas": 10.000771354096862,
+            "haut": 14.300171866318406
+          },
+          "score_nasa": {
+            "valeur": 256.49882168651635,
+            "bas": 138.59761176761032,
+            "haut": 426.30143439884074
+          },
+          "nb_surestimes": {
+            "valeur": 4.0,
+            "bas": 1.0,
+            "haut": 8.0
+          },
+          "alertes_manquees": {
+            "valeur": 3.0,
+            "bas": 0.0,
+            "haut": 7.0
+          }
+        }
+      },
+      "lstm": {
+        "nom_affiche": "LSTM (5 réseaux)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 13.29744916032205,
+            "bas": 10.90576246442955,
+            "haut": 15.719430714685634
+          },
+          "score_nasa": {
+            "valeur": 353.94888104935563,
+            "bas": 201.38705307125798,
+            "haut": 547.8917223548758
+          },
+          "nb_surestimes": {
+            "valeur": 12.0,
+            "bas": 6.0,
+            "haut": 19.0
+          },
+          "alertes_manquees": {
+            "valeur": 1.0,
+            "bas": 0.0,
+            "haut": 3.0
+          }
+        }
+      },
+      "lstm_1_reseau": {
+        "nom_affiche": "LSTM (1 réseau)",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 13.368521001704446,
+            "bas": 10.959412508863496,
+            "haut": 15.798520438162003
+          },
+          "score_nasa": {
+            "valeur": 360.48533322221715,
+            "bas": 201.17620537692207,
+            "haut": 562.8088024474141
+          },
+          "nb_surestimes": {
+            "valeur": 11.0,
+            "bas": 5.0,
+            "haut": 18.0
+          },
+          "alertes_manquees": {
+            "valeur": 1.0,
+            "bas": 0.0,
+            "haut": 3.0
+          }
+        }
+      },
+      "cnn1d": {
+        "nom_affiche": "CNN 1D",
+        "nb_moteurs": 100,
+        "metriques": {
+          "rmse": {
+            "valeur": 11.920626784277667,
+            "bas": 9.606355407782145,
+            "haut": 14.321043337082859
+          },
+          "score_nasa": {
+            "valeur": 265.78840461626834,
+            "bas": 133.54218217411764,
+            "haut": 447.64785933882274
+          },
+          "nb_surestimes": {
+            "valeur": 7.0,
+            "bas": 2.0,
+            "haut": 12.024999999999864
+          },
+          "alertes_manquees": {
+            "valeur": 0.0,
+            "bas": 0.0,
+            "haut": 0.0
+          }
+        }
+      }
+    },
+    "FD004": {
+      "reference_naive": {
+        "nom_affiche": "Référence naïve (moyenne)",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 54.90195429215725,
+            "bas": 51.81186414342791,
+            "haut": 58.011647626106466
+          },
+          "score_nasa": {
+            "valeur": 189682.8175373134,
+            "bas": 148790.63728645255,
+            "haut": 233491.17960409995
+          },
+          "nb_surestimes": {
+            "valeur": 101.0,
+            "bas": 85.0,
+            "haut": 116.0
+          },
+          "alertes_manquees": {
+            "valeur": 53.0,
+            "bas": 40.0,
+            "haut": 66.0
+          }
+        }
+      },
+      "random_forest": {
+        "nom_affiche": "Random Forest",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 25.179995998941187,
+            "bas": 22.46802855781842,
+            "haut": 27.875041004108745
+          },
+          "score_nasa": {
+            "valeur": 3856.8992781508305,
+            "bas": 2772.8498335143227,
+            "haut": 5084.262358251776
+          },
+          "nb_surestimes": {
+            "valeur": 18.0,
+            "bas": 10.0,
+            "haut": 26.0
+          },
+          "alertes_manquees": {
+            "valeur": 6.0,
+            "bas": 2.0,
+            "haut": 11.0
+          }
+        }
+      },
+      "xgboost_phase3": {
+        "nom_affiche": "XGBoost",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 24.673160481922448,
+            "bas": 21.95438388901279,
+            "haut": 27.364392579760832
+          },
+          "score_nasa": {
+            "valeur": 3715.1999750315076,
+            "bas": 2643.079361199606,
+            "haut": 4917.805439560215
+          },
+          "nb_surestimes": {
+            "valeur": 21.0,
+            "bas": 13.0,
+            "haut": 30.0
+          },
+          "alertes_manquees": {
+            "valeur": 3.0,
+            "bas": 0.0,
+            "haut": 7.0
+          }
+        }
+      },
+      "lightgbm": {
+        "nom_affiche": "LightGBM",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 24.81855825182708,
+            "bas": 22.078358146331066,
+            "haut": 27.49668664979361
+          },
+          "score_nasa": {
+            "valeur": 3762.945490430007,
+            "bas": 2697.233475186027,
+            "haut": 5008.266263522827
+          },
+          "nb_surestimes": {
+            "valeur": 18.0,
+            "bas": 10.0,
+            "haut": 26.0
+          },
+          "alertes_manquees": {
+            "valeur": 6.0,
+            "bas": 2.0,
+            "haut": 11.0
+          }
+        }
+      },
+      "lstm": {
+        "nom_affiche": "LSTM (5 réseaux)",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.748981033095113,
+            "bas": 20.96382476672817,
+            "haut": 26.534665593090338
+          },
+          "score_nasa": {
+            "valeur": 3529.226984784839,
+            "bas": 2419.6146194729668,
+            "haut": 4824.150729803462
+          },
+          "nb_surestimes": {
+            "valeur": 10.0,
+            "bas": 4.0,
+            "haut": 17.0
+          },
+          "alertes_manquees": {
+            "valeur": 5.0,
+            "bas": 1.0,
+            "haut": 9.0
+          }
+        }
+      },
+      "lstm_1_reseau": {
+        "nom_affiche": "LSTM (1 réseau)",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 23.028172620297028,
+            "bas": 20.429335778634886,
+            "haut": 25.530225449981675
+          },
+          "score_nasa": {
+            "valeur": 2990.895980378148,
+            "bas": 2136.352593095934,
+            "haut": 4001.271970188869
+          },
+          "nb_surestimes": {
+            "valeur": 20.0,
+            "bas": 12.0,
+            "haut": 29.0
+          },
+          "alertes_manquees": {
+            "valeur": 7.0,
+            "bas": 2.0,
+            "haut": 13.0
+          }
+        }
+      },
+      "cnn1d": {
+        "nom_affiche": "CNN 1D",
+        "nb_moteurs": 248,
+        "metriques": {
+          "rmse": {
+            "valeur": 26.82657791336844,
+            "bas": 23.88983340413378,
+            "haut": 29.80229573259145
+          },
+          "score_nasa": {
+            "valeur": 5288.324014560189,
+            "bas": 3465.128698377074,
+            "haut": 7403.731753361668
+          },
+          "nb_surestimes": {
+            "valeur": 11.0,
+            "bas": 5.0,
+            "haut": 17.024999999999864
+          },
+          "alertes_manquees": {
+            "valeur": 2.0,
+            "bas": 0.0,
+            "haut": 5.0
+          }
+        }
+      }
+    }
+  },
+  "comparaisons": {
+    "FD001": [
+      {
+        "modele_a": "lstm",
+        "modele_b": "xgboost_phase3",
+        "rmse": {
+          "difference": -1.6240756753209578,
+          "bas": -3.4689040158550184,
+          "haut": 0.15081924746327305,
+          "part_a_meilleur": 0.966
+        },
+        "score_nasa": {
+          "difference": -5.357954143486097,
+          "bas": -80.86894439542513,
+          "haut": 104.60028967117583,
+          "part_a_meilleur": 0.5535
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lightgbm",
+        "rmse": {
+          "difference": -1.605530522119297,
+          "bas": -3.5270523286015742,
+          "haut": 0.250345680764671,
+          "part_a_meilleur": 0.958
+        },
+        "score_nasa": {
+          "difference": -7.465685306033805,
+          "bas": -83.78946993004611,
+          "haut": 94.37911307778299,
+          "part_a_meilleur": 0.5765
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lstm_1_reseau",
+        "rmse": {
+          "difference": -0.3014091679397666,
+          "bas": -1.0090197125247105,
+          "haut": 0.3590390401934292,
+          "part_a_meilleur": 0.8075
+        },
+        "score_nasa": {
+          "difference": 14.250294931584335,
+          "bas": -17.901961555610853,
+          "haut": 58.52612623830873,
+          "part_a_meilleur": 0.252
+        }
+      }
+    ],
+    "FD002": [
+      {
+        "modele_a": "lstm",
+        "modele_b": "xgboost_phase3",
+        "rmse": {
+          "difference": -1.2196324604015274,
+          "bas": -2.016940026536005,
+          "haut": -0.4355219423317566,
+          "part_a_meilleur": 0.9985
+        },
+        "score_nasa": {
+          "difference": -962.1112392734253,
+          "bas": -1972.8440962628995,
+          "haut": -110.60884206801826,
+          "part_a_meilleur": 0.9885
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lightgbm",
+        "rmse": {
+          "difference": -1.3579622277689118,
+          "bas": -2.1829317540796076,
+          "haut": -0.5134067292913685,
+          "part_a_meilleur": 0.9995
+        },
+        "score_nasa": {
+          "difference": -1167.7366262461833,
+          "bas": -2359.209847183498,
+          "haut": -217.5455762630401,
+          "part_a_meilleur": 0.996
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lstm_1_reseau",
+        "rmse": {
+          "difference": -1.4834592919834009,
+          "bas": -1.9134875637281143,
+          "haut": -0.999304981372464,
+          "part_a_meilleur": 1.0
+        },
+        "score_nasa": {
+          "difference": -1228.1089315974282,
+          "bas": -2046.847728376257,
+          "haut": -546.2654448908079,
+          "part_a_meilleur": 1.0
+        }
+      }
+    ],
+    "FD003": [
+      {
+        "modele_a": "lstm",
+        "modele_b": "xgboost_phase3",
+        "rmse": {
+          "difference": 1.5129839804498992,
+          "bas": -0.5538536770326193,
+          "haut": 3.766183468321983,
+          "part_a_meilleur": 0.076
+        },
+        "score_nasa": {
+          "difference": 107.90975423717106,
+          "bas": -40.246477985697,
+          "haut": 283.20991730360646,
+          "part_a_meilleur": 0.072
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lightgbm",
+        "rmse": {
+          "difference": 1.159642670305887,
+          "bas": -0.8380783181570778,
+          "haut": 3.2927735154363504,
+          "part_a_meilleur": 0.135
+        },
+        "score_nasa": {
+          "difference": 97.45005936283928,
+          "bas": -39.08851466393985,
+          "haut": 267.4983575766988,
+          "part_a_meilleur": 0.0825
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lstm_1_reseau",
+        "rmse": {
+          "difference": -0.07107184138239653,
+          "bas": -0.331664998600206,
+          "haut": 0.2039368677396314,
+          "part_a_meilleur": 0.728
+        },
+        "score_nasa": {
+          "difference": -6.536452172861516,
+          "bas": -23.28622290368091,
+          "haut": 8.587901580586534,
+          "part_a_meilleur": 0.805
+        }
+      }
+    ],
+    "FD004": [
+      {
+        "modele_a": "lstm",
+        "modele_b": "xgboost_phase3",
+        "rmse": {
+          "difference": -0.9241794488273349,
+          "bas": -1.7162177387013098,
+          "haut": -0.20808915219448199,
+          "part_a_meilleur": 0.9935
+        },
+        "score_nasa": {
+          "difference": -185.97299024666881,
+          "bas": -604.1007171092346,
+          "haut": 241.36508633992284,
+          "part_a_meilleur": 0.8035
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lightgbm",
+        "rmse": {
+          "difference": -1.0695772187319683,
+          "bas": -1.8756246076549457,
+          "haut": -0.32486926261871024,
+          "part_a_meilleur": 0.9985
+        },
+        "score_nasa": {
+          "difference": -233.71850564516808,
+          "bas": -617.6828350910918,
+          "haut": 185.32918530531467,
+          "part_a_meilleur": 0.8675
+        }
+      },
+      {
+        "modele_a": "lstm",
+        "modele_b": "lstm_1_reseau",
+        "rmse": {
+          "difference": 0.7208084127980854,
+          "bas": 0.05470223699747273,
+          "haut": 1.3675913076915147,
+          "part_a_meilleur": 0.0165
+        },
+        "score_nasa": {
+          "difference": 538.3310044066907,
+          "bas": 130.69165996805268,
+          "haut": 1003.9571277119467,
+          "part_a_meilleur": 0.003
+        }
+      }
+    ]
+  }
+}
