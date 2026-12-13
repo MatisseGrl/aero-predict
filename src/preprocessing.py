@@ -167,6 +167,13 @@ def lisser_capteurs(df, sensor_cols, fenetre=5):
     """
     df_lisse = df.copy()  # copie independante, pour ne pas modifier df sur place
 
+    # une moyenne glissante est un flottant : sur une colonne entiere brute (ex. sensor_17 de FD001), pandas 3
+    # refuse d'ecrire des flottants dans la colonne (TypeError). On convertit donc d'abord les capteurs en float.
+    # Sans effet sur les colonnes float64 (cas apres normalisation, seul chemin utilise jusqu'ici) ; une colonne
+    # float32 passerait en float64.
+    for sensor_name in sensor_cols:
+        df_lisse[sensor_name] = df_lisse[sensor_name].astype(float)
+
     for sensor_name in sensor_cols:  # on lisse chaque capteur, un par un
         for moteur_id in df_lisse["unit_number"].unique():  # on parcourt chaque moteur separement
             masque = df_lisse["unit_number"] == moteur_id  # Vrai sur les lignes de ce moteur, Faux sinon

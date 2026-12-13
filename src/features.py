@@ -1,7 +1,7 @@
 """
 Construction des features (Phase 3) et preparation complete des jeux train / test FD001.
 
-Ce module reprend, sans en changer la logique, le pipeline de notebooks/03_modelisation.ipynb :
+Ce module reprend, sans en changer la logique, le pipeline de notebooks/03_modelisation.ipynb (notebook supprime, consultable au tag v1-avant-reorganisation) :
 
 1. capteurs constants retires (identifies sur le train uniquement) ;
 2. normalisation min-max apprise sur le train (le test ne fait que `transform`) ;
@@ -14,7 +14,7 @@ Il existe pour que le notebook de la Phase 4 et la demo n'aient pas a recopier c
 nouvelle fois : un seul endroit a corriger si une etape change, et un seul endroit a tester.
 
 Option (Phase 4, notebook 04e) : `preparer_train(..., ecart_initial=20)` ajoute la variable
-"ecart a l'etat initial" (famille `ecartinit_k` de notebooks/04e_feature_engineering.ipynb, voir
+"ecart a l'etat initial" (famille `ecartinit_k` de notebooks/04e_feature_engineering.ipynb (notebook supprime, consultable au tag v1-avant-reorganisation), voir
 `calculer_ecart_etat_initial`) et remplace les 46 features par le jeu retenu en 04e : 31 features =
 15 capteurs lisses + time_cycles + 15 ecarts a l'etat initial. Sans cette option (defaut), rien ne change.
 """
@@ -216,7 +216,7 @@ def calculer_ecart_etat_initial(valeurs, k):
     """
     Ecart a l'etat initial d'UN capteur lisse sur UN moteur : valeur actuelle - moyenne de ses debuts.
 
-    Definition reprise a l'identique de notebooks/04e_feature_engineering.ipynb (cellule 6, fonction
+    Definition reprise a l'identique de notebooks/04e_feature_engineering.ipynb (notebook supprime, consultable au tag v1-avant-reorganisation) (cellule 6, fonction
     `statistique_fenetre`, branche "ecartinit"), memes operations numpy dans le meme ordre :
 
         ecartinit_k(t) = x(t) - moyenne(x(1), ..., x(min(t, k)))

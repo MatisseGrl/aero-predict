@@ -15,15 +15,28 @@ Interface publique (utilisee par l'application et par le notebook 05) :
   exactement comme les modeles finaux de scripts/generer_predictions_arbres.py) et les deux reseaux du
   notebook 04h (models/04h/<SOUS_JEU>__<lstm|cnn1d>_g<graine>.pt, reglages Optuna confirmes ; le LSTM est la
   moyenne de 5 reseaux, graines 42 a 46, le modele retenu ; jamais reentraines ici : un fichier absent rend
-  seulement le modele indisponible, avec un message clair) ;
+  seulement le modele indisponible, avec un message clair). Sur demande (`modeles=MODELES_DEMO`, ce que fait
+  la demo Streamlit), aussi le LSTM seul "lstm_1_reseau" (graine 42, meme fichier de poids que la graine 42 de
+  l'ensemble ; correspondance cle -> type de reseau et graines : RESEAUX_DEMO) ;
 - `mesures_moteur_test(sous_jeu, moteur)` et `tirer_moteur_test(sous_jeu, graine)` : les mesures brutes d'un
   moteur du jeu de test, et sa RUL vraie au dernier cycle (RUL_FD00X.txt) ;
-- `lire_fichier_mesures(contenu)` : lit et valide un fichier de mesures importe (format C-MAPSS brut ou CSV) ;
-- `predire_au_cycle(inference, mesures, cycle)` : la RUL predite par chaque modele au cycle t, et le temps
-  de calcul en millisecondes ;
+- `lire_fichier_mesures(contenu, sous_jeu=None)` : lit et valide un fichier de mesures importe (format C-MAPSS
+  brut ou CSV) ; avec `sous_jeu`, refuse toute mesure hors de la plage du train elargie de
+  MARGE_PLAGE_ENTRAINEMENT ;
+- `predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None)` : la RUL predite par chaque modele au
+  cycle t, et le temps de calcul en millisecondes ; avec `moteur`, un evenement "prediction" par modele est ecrit
+  dans le journal (src/journal.py ; `charger_modeles` y ecrit aussi un evenement "chargement_modeles") ;
+  Le resultat porte aussi "intervalles" : pour chaque modele qui en a un, l'intervalle autour de sa prediction
+  (arbres : demi-largeurs calibrees en validation croisee, lues dans docs/resultats/intervalles/ par
+  `lire_calibration_intervalles` ; ensemble de 5 LSTM : meme methode, calibree sur ses predictions hors pli ; voir
+  src/intervalle.py). Sans fichier de calibration, pas d'intervalle calibre : les arbres n'en ont aucun, le LSTM garde
+  l'enveloppe de ses 5 reseaux, non calibree ; un message clair ("message_intervalle"), jamais d'erreur ;
 - `predire_trajectoire(inference, mesures)` : `predire_au_cycle` repete a chaque cycle (une troncature par cycle) ;
 - `verite_moteur(mesures, rul_finale)` : la RUL vraie a chaque cycle (connue apres coup seulement) ;
-- `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules.
+- `ecarts_aux_predictions_precalculees(...)` : compare l'inference en direct aux fichiers precalcules ;
+- `preuve_anti_triche(inference, mesures, cycle, moteur)` : au cycle t, la prediction avec les vraies mesures,
+  avec les vols futurs multiplies par 1000, avec les vols futurs effaces, et la valeur du fichier precalcule
+  (bouton "Saboter les vols futurs" de la demo ET test `test_cycles_futurs_sans_effet` : la meme fonction).
 
 Calcul sur un seul coeur. Charger PyTorch et XGBoost / LightGBM dans le meme processus a deja bloque la suite
 de tests (deux bibliotheques OpenMP de calcul parallele, attente infinie dans __kmp_join_barrier, voir
@@ -35,7 +48,9 @@ l'inference en direct. L'application fixe en plus OMP_NUM_THREADS=1 au demarrage
 """
 
 import datetime
+import hashlib
 import importlib.util
+import json
 import os
 import pickle
 import platform
@@ -55,6 +70,8 @@ import xgboost
 # meme processus peut planter (constate le 2026-11-04, voir src/deep_learning.py).
 from src.config_modele import RACINE_DEPOT, construire_fabrique_depuis_config, convertir_en_types_python, decrire_config
 from src.contrat_predictions import MODELES_CONNUS, SOUS_JEUX, calculer_rul_vraie, lire_predictions
+from src import intervalle as calcul_intervalle
+from src import journal
 from src.features import ajouter_ecart_etat_initial, construire_liste_features
 from src.preprocessing import COLUMNS
 from src.sous_jeux import appliquer_preparation, charger_rul_sous_jeu, charger_sous_jeu, preparer_sous_jeu
@@ -76,10 +93,17 @@ import torch  # noqa: E402  (apres les modules du projet, voir ci-dessus)
 # Constantes
 # ---------------------------------------------------------------------------------------------------
 
-# les six modeles de la demo, dans l'ordre d'affichage (memes cles et meme ordre que src/contrat_predictions.py)
+# les six modeles EVALUES (Phase 4), dans l'ordre d'affichage (memes cles et meme ordre que src/contrat_predictions.py)
 # modeles a une ligne de features par cycle (scripts/generer_predictions_arbres.py) : reentraines ici s'ils manquent
 MODELES_ARBRES = ["reference_naive", "random_forest", "xgboost_phase3", "lightgbm"]
-MODELES_RESEAUX = ["lstm", "cnn1d"]  # jamais reentraines ici (poids produits par scripts/sauvegarder_poids_04h.py)
+# les deux reseaux evalues (notebooks de resultats, src/evaluation_sous_jeu.py) ; jamais reentraines ici (poids
+# produits par scripts/sauvegarder_poids_04h.py). Cette liste ne change pas : les notebooks de resultats lisent,
+# pour chacun, un fichier docs/resultats/04h/..._confirmation_<cle>.json
+MODELES_RESEAUX = ["lstm", "cnn1d"]
+# reseau montre SEULEMENT par la demo, pour comparer « 1 LSTM » et « 5 LSTM » (ajoute le 2026-11-11) : un seul des
+# 5 LSTM de l'ensemble, sans nouvel entrainement. Il n'entre pas dans l'evaluation de la Phase 4 (ce n'est pas un
+# modele retenu : l'ensemble l'a battu en validation croisee, notebook 04h)
+MODELES_RESEAUX_COMPARAISON = ["lstm_1_reseau"]
 
 # Reseaux de la demo : ceux du notebook 04h (reglages Optuna confirmes), dans models/04h/. Le LSTM affiche est la
 # moyenne simple des 5 graines retenues (ENSEMBLES_RETENUS, src/optimisation_reseaux.py) ; le CNN 1D est la
@@ -87,11 +111,41 @@ MODELES_RESEAUX = ["lstm", "cnn1d"]  # jamais reentraines ici (poids produits pa
 # notebook 03b ne sont plus utilises (archives dans models/archive_03b/ et sorties/predictions_archive_03b/).
 SOUS_DOSSIER_RESEAUX = "04h"
 GRAINES_CNN_DEMO = [42]
+# le LSTM seul de la demo : la graine 42, celle que la regle de l'ensemble a comparee a la moyenne des 5
+# (docs/resultats/04h/04h*_ensemble.json, "membres" / "lstm_g42") ; son fichier de poids existe deja
+GRAINES_LSTM_1_RESEAU = [42]
+
+# Correspondance EXPLICITE (le seul endroit ou elle est ecrite) : cle d'un reseau de la demo -> type de reseau
+# reellement charge et graines moyennees.
+# - "type_reseau" : l'architecture ("lstm" ou "cnn1d" de src/deep_learning.py), donc aussi le nom des fichiers de
+#   poids models/04h/<SOUS_JEU>__<type_reseau>_g<graine>.pt et la configuration de src/optimisation_reseaux.py
+#   (CONFIGS_RESEAUX_RETENUES). Exemple : "lstm_1_reseau" charge FD001__lstm_g42.pt, PAS un fichier
+#   FD001__lstm_1_reseau_g42.pt (qui n'existe pas) ;
+# - "graines" : la liste des graines moyennees ; None veut dire « celles de ENSEMBLES_RETENUS pour ce sous-jeu ».
+RESEAUX_DEMO = {}
+RESEAUX_DEMO["lstm"] = {"type_reseau": "lstm", "graines": None}  # moyenne des 5 LSTM retenus
+RESEAUX_DEMO["lstm_1_reseau"] = {"type_reseau": "lstm", "graines": GRAINES_LSTM_1_RESEAU}  # un seul LSTM
+RESEAUX_DEMO["cnn1d"] = {"type_reseau": "cnn1d", "graines": GRAINES_CNN_DEMO}  # un seul CNN 1D
+
+# tous les reseaux que la demo sait charger, dans l'ordre d'affichage du contrat (lstm, lstm_1_reseau, cnn1d)
+MODELES_RESEAUX_DEMO = []
+for _cle in MODELES_CONNUS:  # ordre de src/contrat_predictions.py
+    if _cle in RESEAUX_DEMO:
+        MODELES_RESEAUX_DEMO.append(_cle)
+
+# les six modeles evalues : valeur par defaut de `charger_modeles` (notebooks de resultats, evaluation)
 MODELES_INFERENCE = []
 for _cle in MODELES_ARBRES:
     MODELES_INFERENCE.append(_cle)
 for _cle in MODELES_RESEAUX:
     MODELES_INFERENCE.append(_cle)
+
+# tous les modeles de la demo Streamlit (les six evalues + le LSTM seul), dans l'ordre d'affichage
+MODELES_DEMO = []
+for _cle in MODELES_ARBRES:
+    MODELES_DEMO.append(_cle)
+for _cle in MODELES_RESEAUX_DEMO:
+    MODELES_DEMO.append(_cle)
 
 # dossier des modeles entraines (fichiers ignores par git) ; une variable d'environnement peut le remplacer
 # (utile aux tests automatiques, qui ecrivent des modeles legers dans un dossier temporaire)
@@ -101,12 +155,24 @@ VARIABLE_ENV_DOSSIER_MODELES = "AERO_PREDICT_DOSSIER_MODELES"
 # le script qui produit les predictions precalculees des arbres : on lui emprunte sa recette d'entrainement
 CHEMIN_SCRIPT_ARBRES = os.path.join(RACINE_DEPOT, "scripts", "generer_predictions_arbres.py")
 
+# Copie versionnee (4 lignes) du choix des features sur FD001 : sorties/ n'est pas versionne, donc absent d'une image Docker.
+# Elle ne sert qu'EN SECOURS, quand sorties/resultats/05_arbres_choix_features.csv n'existe pas ; ce dernier garde la priorite.
+CHEMIN_CHOIX_FEATURES_SECOURS = os.path.join(RACINE_DEPOT, "models", "origine_connue", "05_arbres_choix_features.csv")
+
 # format des artefacts des modeles a arbres : a incrementer si leur contenu change (un ancien sera reentraine)
 VERSION_FORMAT_ARTEFACT = 1
 
 # limites d'un fichier de mesures importe (protection contre un fichier enorme ou qui n'est pas un moteur)
 TAILLE_MAX_FICHIER_OCTETS = 1_000_000  # 1 Mo : un moteur C-MAPSS fait au plus quelques dizaines de ko
 NB_MAX_CYCLES_FICHIER = 1000  # le plus long moteur des quatre jeux d'entrainement a 543 cycles
+
+# Garde-fou d'entree : une mesure importee doit rester dans la plage observee a l'entrainement du sous-jeu, elargie
+# de cette marge (part de l'etendue max - min du train, de chaque cote). Mesure du 2026-12-08 sur les 707 moteurs de
+# test des 4 sous-jeux : la pire sortie de plage d'une mesure de test est 9,1 % de l'etendue (FD003, sensor_17),
+# donc 50 % ne rejette aucun moteur de test et rejette pourtant un capteur x 1000 (1 000 fois l'etendue).
+MARGE_PLAGE_ENTRAINEMENT = 0.5
+# colonnes verifiees : les 3 reglages de vol et les 21 capteurs (une colonne constante sur le train n'a pas de plage)
+COLONNES_PLAGE = COLUMNS[2:]  # apres unit_number et time_cycles
 
 # tolerance des comparaisons d'empreinte de preparation (reels recalcules : K-Means peut varier au dernier chiffre)
 TOLERANCE_EMPREINTE = 1e-9
@@ -127,8 +193,67 @@ TAILLE_LOT_RESEAU = 64
 TEST_EGALITE_PRECALCULE = "tests/test_anti_triche.py::test_direct_egal_precalcule"
 TEST_CYCLES_FUTURS = "tests/test_anti_triche.py::test_cycles_futurs_sans_effet"
 
+# Preuve anti-triche (`preuve_anti_triche`) : la MEME fonction sert a la demo (bouton "Saboter les vols futurs") et
+# au test TEST_CYCLES_FUTURS : ce que le jury voit a l'ecran est exactement ce que le test verifie.
+# colonnes sabotees : les 3 reglages et les 21 capteurs (unit_number et time_cycles restent intacts, sinon on ne
+# saurait plus quel vol est "le futur")
+COLONNES_SABOTEES = []
+for _colonne in COLUMNS:  # ordre du fichier brut (src/preprocessing.py)
+    if _colonne.startswith("op_setting_") or _colonne.startswith("sensor_"):
+        COLONNES_SABOTEES.append(_colonne)
+# premier sabotage : les vols futurs multiplies par 1000 (un modele qui les lirait changerait completement d'avis)
+FACTEUR_SABOTAGE = 1000.0
+# les deux sabotages, dans l'ordre d'affichage : "x1000" (multiplies par FACTEUR_SABOTAGE) et "efface" (NaN)
+MODES_SABOTAGE = ["x1000", "efface"]
+# ecart maximal admis entre la prediction en direct et le fichier precalcule (en cycles ; voir TAILLE_LOT_RESEAU)
+TOLERANCE_PRECALCULE = 1e-4
+
+# capteur trace par le graphique de la preuve : le premier de cette liste qui est garde par la preparation du
+# sous-jeu (un capteur constant, retire par la Phase 1, ne montrerait rien). sensor_11 (pression en sortie du
+# compresseur haute pression) monte nettement avec l'usure sur FD001 (docs/01_eda_preparation.md, figure du lissage)
+CAPTEURS_PREUVE_PREFERES = ["sensor_11", "sensor_4", "sensor_15", "sensor_7", "sensor_12", "sensor_2", "sensor_3"]
+# nom affiche des capteurs de la liste ci-dessus (grandeurs physiques de Saxena et al. 2008, tableau 2)
+LIBELLES_CAPTEURS = {
+    "sensor_2": "température en sortie du compresseur basse pression",
+    "sensor_3": "température en sortie du compresseur haute pression",
+    "sensor_4": "température en sortie de la turbine basse pression",
+    "sensor_7": "pression totale en sortie du compresseur haute pression",
+    "sensor_11": "pression statique en sortie du compresseur haute pression",
+    "sensor_12": "rapport débit de carburant / pression",
+    "sensor_15": "taux de dilution du moteur",
+}
+
+# Intervalle autour de la RUL predite (src/intervalle.py, scripts/calibrer_intervalles.py) : les demi-largeurs des
+# modeles a arbres sont LUES dans ces fichiers versionnes (ce sont les donnees brutes de la mesure), jamais recalculees ici
+DOSSIER_INTERVALLES = os.path.join(RACINE_DEPOT, "docs", "resultats", "intervalles")
+# modeles a arbres qui ont un intervalle calibre (pas la reference naive : une moyenne constante n'a rien a calibrer)
+MODELES_INTERVALLE_ARBRES = ["random_forest", "xgboost_phase3", "lightgbm"]
+# modeles dont l'intervalle est calibre (les arbres, plus l'ensemble de 5 LSTM calibre sur ses predictions hors pli)
+MODELES_INTERVALLE_CALIBRE = MODELES_INTERVALLE_ARBRES + ["lstm"]
+
 # cache du module "script des arbres" (charge une seule fois)
 _MODULE_SCRIPT_ARBRES = None
+
+# cache des plages d'entrainement : sous-jeu -> {colonne -> (minimum train, maximum train)}
+_PLAGES_ENTRAINEMENT = {}
+
+# cache des colonnes constantes a l'entrainement : sous-jeu -> {colonne -> valeur constante}
+_CONSTANTES_ENTRAINEMENT = {}
+
+# une colonne constante a l'entrainement n'est pas refusee ; elle donne un avertissement si la valeur s'ecarte
+# de la constante de plus de cette fraction de max(|constante|, 1). Valeur choisie a priori (comme la marge de
+# 50 % des plages), pas d'apres le jeu de test : celui-ci ne sert qu'a verifier l'absence de faux avertissement.
+SEUIL_ECART_CONSTANTE = 0.05  # 5 % (sensor_1 : +-26 autour de 518,67 ; sensor_16 : +-0,05 autour de 0,03)
+
+# sous-jeux a six regimes de vol (les reglages op_setting_1 et 2 prennent six couples de valeurs) ; FD001 et FD003
+# n'ont qu'un regime (op_setting_1 reste a +-0,01 de 0)
+SOUS_JEUX_SIX_REGIMES = ("FD002", "FD004")
+# un fichier de FD002/FD004 d'au moins ce nombre de cycles doit montrer plusieurs regimes (etendue de op_setting_1
+# d'au moins ETENDUE_MIN_SIX_REGIMES). Seuil fixe a priori (6 regimes tires au hasard : 10 cycles tous dans le meme
+# regime, environ une chance sur 10 millions) ; verifie ensuite sur les premiers 10 cycles de chaque moteur des
+# quatre fichiers FD002/FD004 : aucun faux rejet. Avec 3 cycles, 6 a 9 moteurs sur 250 seraient rejetes a tort.
+NB_MIN_CYCLES_SIX_REGIMES = 10
+ETENDUE_MIN_SIX_REGIMES = 1.0
 
 
 class ErreurFichierMesures(ValueError):
@@ -248,38 +373,79 @@ def chemin_artefact_arbres(sous_jeu, modele, dossier=None):
     return os.path.join(dossier_modeles(dossier), f"{sous_jeu}__{modele}.joblib")
 
 
+def type_reseau(modele):
+    """
+    Type de reseau (architecture) reellement charge pour une cle de reseau de la demo (voir RESEAUX_DEMO).
+
+    Exemple : "lstm" -> "lstm", "lstm_1_reseau" -> "lstm", "cnn1d" -> "cnn1d".
+
+    Parameters
+    ----------
+    modele : str
+        Une cle de RESEAUX_DEMO.
+
+    Returns
+    -------
+    str
+        "lstm" ou "cnn1d" : le type de src/deep_learning.py, le nom des fichiers de poids et la cle de la
+        configuration dans src/optimisation_reseaux.py (CONFIGS_RESEAUX_RETENUES).
+
+    Raises
+    ------
+    ValueError
+        Si la cle n'est pas un reseau de la demo.
+    """
+    if modele not in RESEAUX_DEMO:
+        raise ValueError(f"Réseau inconnu de la démo : {modele!r} (possibles : {', '.join(RESEAUX_DEMO)}).")
+    return RESEAUX_DEMO[modele]["type_reseau"]
+
+
 def graines_reseau(sous_jeu, modele):
     """
-    Graines des reseaux moyennes par la demo : les 5 du LSTM retenu (ENSEMBLES_RETENUS), la graine 42 du CNN.
+    Graines des reseaux moyennes par la demo (RESEAUX_DEMO) : les 5 du LSTM retenu (ENSEMBLES_RETENUS), la graine
+    42 du LSTM seul, la graine 42 du CNN.
 
     Parameters
     ----------
     sous_jeu : str
         "FD001" a "FD004".
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d").
 
     Returns
     -------
     list de int
         Les graines.
+
+    Raises
+    ------
+    ValueError
+        Si la cle n'est pas un reseau de la demo.
     """
-    if modele == "lstm" and sous_jeu in ENSEMBLES_RETENUS:
+    type_reseau(modele)  # leve ValueError si la cle est inconnue
+    graines = RESEAUX_DEMO[modele]["graines"]
+    if graines is not None:
+        return list(graines)  # graines ecrites dans RESEAUX_DEMO (LSTM seul, CNN 1D)
+    # graines None : l'ensemble retenu au notebook 04h pour ce sous-jeu
+    if sous_jeu in ENSEMBLES_RETENUS:
         return list(ENSEMBLES_RETENUS[sous_jeu]["graines"])
-    return list(GRAINES_CNN_DEMO)
+    return list(GRAINES_CNN_DEMO)  # sous-jeu sans ensemble retenu : la graine 42 seule (comportement d'avant)
 
 
 def chemins_poids_reseau(sous_jeu, modele, dossier=None):
     """
-    Chemins des poids d'un reseau de la demo : <dossier des modeles>/04h/<SOUS_JEU>__<modele>_g<graine>.pt,
+    Chemins des poids d'un reseau de la demo : <dossier des modeles>/04h/<SOUS_JEU>__<type_reseau>_g<graine>.pt,
     un fichier par graine (src.deep_learning.sauvegarder_modele, scripts/sauvegarder_poids_04h.py).
+
+    Le nom du fichier porte le TYPE de reseau, pas la cle de la demo : "lstm_1_reseau" lit
+    FD001__lstm_g42.pt, le meme fichier que la graine 42 de l'ensemble "lstm".
 
     Parameters
     ----------
     sous_jeu : str
         "FD001" a "FD004".
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d").
     dossier : str ou None, optionnel
         Dossier des modeles (None : `dossier_modeles()`).
 
@@ -288,9 +454,11 @@ def chemins_poids_reseau(sous_jeu, modele, dossier=None):
     list de str
         Les chemins des fichiers .pt.
     """
+    architecture = type_reseau(modele)  # "lstm" ou "cnn1d" : c'est lui qui nomme les fichiers de poids
     chemins = []
-    for graine in graines_reseau(sous_jeu, modele):
-        chemins.append(os.path.join(dossier_modeles(dossier), SOUS_DOSSIER_RESEAUX, f"{sous_jeu}__{modele}_g{graine}.pt"))
+    for graine in graines_reseau(sous_jeu, modele):  # un fichier par graine
+        nom_fichier = f"{sous_jeu}__{architecture}_g{graine}.pt"
+        chemins.append(os.path.join(dossier_modeles(dossier), SOUS_DOSSIER_RESEAUX, nom_fichier))
     return chemins
 
 
@@ -400,7 +568,7 @@ def configuration_arbres(modele):
     """
     script = module_script_arbres()
     try:
-        choix = script.lire_choix_fd001()  # jeu de features retenu sur FD001, modele par modele
+        choix = lire_choix_features(script)  # jeu de features retenu sur FD001, modele par modele
     except FileNotFoundError as erreur:
         raise ValueError(str(erreur)) from erreur
     return script.configuration_version_retenue(modele, choix[modele], n_jobs=script.N_JOBS_DEFAUT)
@@ -431,6 +599,41 @@ def preparer_contexte(sous_jeu):
     return preparer_sous_jeu(sous_jeu, fenetre=script.FENETRE, plafond=script.PLAFOND_RUL, ecart_initial=ecart_initial)
 
 
+def lire_choix_features(script):
+    """
+    Relit le jeu de features retenu sur FD001 pour chaque modele a arbres : le fichier de sorties/ d'abord, sa copie versionnee en secours.
+
+    Parameters
+    ----------
+    script : module
+        Le module de `module_script_arbres` (sa fonction `lire_choix_fd001` lit sorties/resultats/05_arbres_choix_features.csv).
+
+    Returns
+    -------
+    dict
+        Cle de modele -> jeu de features retenu ("base" ou "ecart_initial_20").
+
+    Raises
+    ------
+    FileNotFoundError
+        Si ni le fichier de sorties/ ni la copie de secours ne donnent le choix de chaque modele.
+    """
+    try:
+        return script.lire_choix_fd001()  # machine preparee : ce fichier garde la priorite, rien ne change
+    except FileNotFoundError:
+        if not os.path.exists(CHEMIN_CHOIX_FEATURES_SECOURS):
+            raise  # ni l'un ni l'autre : le message du script dit quoi lancer
+    tableau = pd.read_csv(CHEMIN_CHOIX_FEATURES_SECOURS)
+    choix = {}
+    for cle_modele in MODELES_ARBRES:
+        lignes = tableau[(tableau["sous_jeu"] == "FD001") & (tableau["modele"] == cle_modele)]
+        if len(lignes) != 1:
+            raise FileNotFoundError(f"Copie de secours du choix des features incomplete (modele {cle_modele}) : "
+                                    f"{os.path.relpath(CHEMIN_CHOIX_FEATURES_SECOURS, RACINE_DEPOT)}.")
+        choix[cle_modele] = str(lignes["jeu_retenu"].iloc[0])
+    return choix
+
+
 def colonnes_features_arbres(contexte, modele):
     """
     Colonnes de features d'un modele a arbres : celles de la version retenue par le script des arbres.
@@ -458,7 +661,7 @@ def colonnes_features_arbres(contexte, modele):
     """
     script = module_script_arbres()
     try:
-        choix = script.lire_choix_fd001()
+        choix = lire_choix_features(script)
     except FileNotFoundError as erreur:
         raise ValueError(str(erreur)) from erreur
     ecart_initial = script.JEUX_FEATURES[choix[modele]]
@@ -790,11 +993,18 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
     elif os.path.exists(chemin):
         try:
             artefact = charger_artefact_arbres(chemin)
-            raison = raison_artefact_perime(artefact, contexte, modele)
-        except (ValueError, KeyError, EOFError, pickle.UnpicklingError) as erreur:
-            raison = f"fichier illisible ({erreur})"
-        if raison != "":
+        except Exception as erreur:  # noqa: BLE001 : un .joblib corrompu peut lever presque n'importe quoi
+            # mesure : EOFError (tronque, vide), ModuleNotFoundError (texte), plus zlib.error, OSError, ValueError...
+            raison = f"fichier illisible ({type(erreur).__name__} {erreur})"
             artefact = None
+        if artefact is not None:
+            # hors du except large : un defaut de code ici ne doit pas passer pour un fichier illisible
+            try:
+                raison = raison_artefact_perime(artefact, contexte, modele)
+            except (ValueError, KeyError) as erreur:
+                raison = f"péremption non vérifiable ({type(erreur).__name__} {erreur})"
+            if raison != "":
+                artefact = None
     else:
         raison = "artefact absent"
 
@@ -810,6 +1020,8 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
         else:
             message = f"{nom_modele(modele)} : {raison}, entraîné en mémoire (non sauvegardé)."
     artefact["chemin"] = chemin
+    # provenance : le fichier a-t-il servi (relu ou ecrit) ou le modele n'existe-t-il qu'en memoire ?
+    artefact["en_memoire"] = (message != "" and not sauvegarder)
     regler_un_coeur(artefact["modele"])
     return artefact, message
 
@@ -817,6 +1029,41 @@ def obtenir_modele_arbres(contexte, modele, dossier=None, entrainer_si_absent=Tr
 # ---------------------------------------------------------------------------------------------------
 # Les deux reseaux : chargement seulement
 # ---------------------------------------------------------------------------------------------------
+
+def lire_poids_reseau(chemin):
+    """
+    Relit un fichier de poids .pt (src/deep_learning.py) en transformant toute erreur de lecture en ValueError claire.
+
+    Un fichier tronque, vide ou qui n'est pas un fichier torch leve des erreurs de types differents selon le
+    cas (mesure sur torch du venv : RuntimeError pour un zip tronque, EOFError pour un fichier vide,
+    pickle.UnpicklingError pour du texte ou des octets quelconques). Sans cette traduction, la page "Tester un
+    moteur" planterait avec une trace torch au lieu de declarer le reseau indisponible.
+
+    Parameters
+    ----------
+    chemin : str
+        Le fichier .pt.
+
+    Returns
+    -------
+    (torch.nn.Module, dict)
+        Le reseau en mode prediction et le contenu du fichier (comme `charger_modele`).
+
+    Raises
+    ------
+    ValueError
+        Si le fichier est illisible ou n'a pas le contenu attendu ; le message nomme le fichier et dit quoi faire.
+    """
+    try:
+        return charger_modele(chemin)
+    except Exception as erreur:  # noqa: BLE001 : un .pt abime peut lever presque n'importe quoi
+        # mesure : RuntimeError, EOFError, UnpicklingError, mais aussi IndexError (un .pt qui contient un simple
+        # tenseur) et ValueError (type de modele inconnu de creer_modele) : tous deviennent une ValueError qui nomme le fichier
+        raise ValueError(
+            f"{chemin_lisible(chemin)} : poids illisibles ({type(erreur).__name__}). "
+            "Restaurer le fichier avec : git checkout -- models/04h/ (ou relancer python scripts/sauvegarder_poids_04h.py)."
+        )
+
 
 def obtenir_reseau(contexte, modele, dossier=None):
     """
@@ -830,7 +1077,8 @@ def obtenir_reseau(contexte, modele, dossier=None):
     contexte : dict
         Le contexte de preparation (complet ou leger).
     modele : str
-        "lstm" ou "cnn1d".
+        Une cle de RESEAUX_DEMO ("lstm", "lstm_1_reseau" ou "cnn1d") ; les fichiers lus sont ceux de
+        `chemins_poids_reseau` (nommes d'apres le type de reseau).
     dossier : str ou None, optionnel
         Dossier des modeles.
 
@@ -856,7 +1104,7 @@ def obtenir_reseau(contexte, modele, dossier=None):
     reseaux = []
     informations_premier = None
     for chemin in chemins:  # un fichier par graine, meme configuration
-        reseau, contenu = charger_modele(chemin)  # src/deep_learning.py : poids + hyperparametres, mode prediction
+        reseau, contenu = lire_poids_reseau(chemin)  # poids + hyperparametres, mode prediction ; ValueError si illisible
         informations_reseau = contenu.get("informations", {})
         if informations_premier is None:
             informations_premier = informations_reseau
@@ -932,6 +1180,64 @@ def nom_modele(modele):
     return MODELES_CONNUS.get(modele, modele)
 
 
+def empreinte_fichier(chemin):
+    """
+    Empreinte courte d'un fichier : les 8 premiers caracteres de son SHA-256 (lu par blocs de 1 Mo).
+
+    Parameters
+    ----------
+    chemin : str
+        Le fichier.
+
+    Returns
+    -------
+    str
+        8 caracteres hexadecimaux ; "illisible" si le fichier ne peut pas etre lu (le journal ne doit rien casser).
+    """
+    calcul = hashlib.sha256()
+    try:
+        with open(chemin, "rb") as fichier:
+            bloc = fichier.read(1024 * 1024)
+            while len(bloc) > 0:
+                calcul.update(bloc)
+                bloc = fichier.read(1024 * 1024)
+    except OSError:
+        return "illisible"
+    return calcul.hexdigest()[:8]
+
+
+def lister_artefacts_lus(disponibles):
+    """
+    Liste les fichiers d'artefacts lus pour les modeles disponibles, avec l'empreinte courte de chacun.
+
+    Parameters
+    ----------
+    disponibles : dict
+        cle du modele -> description (cles "chemin" et, pour un ensemble de reseaux, "chemins").
+
+    Returns
+    -------
+    list de dict
+        Un dict par fichier : "modele", "fichier" (chemin lisible, relatif au depot) et "sha256_8".
+    """
+    artefacts = []
+    for modele in disponibles:
+        chemins = disponibles[modele].get("chemins")  # un fichier par graine pour un ensemble de reseaux
+        if chemins is None:
+            chemins = [disponibles[modele]["chemin"]]
+        for chemin in chemins:
+            ligne = {}
+            ligne["modele"] = modele
+            ligne["fichier"] = chemin_lisible(chemin)
+            if disponibles[modele].get("en_memoire", False):
+                # modele entraine en memoire : le fichier (absent ou perime) n'a pas servi, son empreinte mentirait
+                ligne["sha256_8"] = "entraîné en mémoire"
+            else:
+                ligne["sha256_8"] = empreinte_fichier(chemin)
+            artefacts.append(ligne)
+    return artefacts
+
+
 def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=True, sauvegarder=True):
     """
     Prepare tout ce qu'il faut pour predire en direct sur un sous-jeu : preparation apprise sur le train + modeles.
@@ -941,7 +1247,8 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     sous_jeu : str
         "FD001" a "FD004".
     modeles : list de str ou None, optionnel
-        Les modeles voulus (None : MODELES_INFERENCE, les trois).
+        Les modeles voulus, parmi MODELES_DEMO (None : MODELES_INFERENCE, les six modeles evalues ; la demo
+        Streamlit demande MODELES_DEMO, qui ajoute le LSTM seul "lstm_1_reseau").
     dossier : str ou None, optionnel
         Dossier des modeles (None : `dossier_modeles()`, models/ par defaut).
     entrainer_si_absent : bool, optionnel
@@ -961,7 +1268,8 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
           "longueur_fenetre") ;
         - "indisponibles" : dict cle -> raison (ex. fichier de poids absent) ;
         - "messages" : list de str (ex. un modele a arbres entraine a l'instant) ;
-        - "duree_chargement_s" : float.
+        - "duree_chargement_s" : float ;
+        - "duree_empreintes_s" : float, temps du calcul des empreintes SHA-256 du journal (hors duree_chargement_s).
     """
     verifier_sous_jeu(sous_jeu)
     if modeles is None:
@@ -973,7 +1281,7 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     indisponibles = {}
     messages = []
     for modele in modeles:
-        if modele not in MODELES_INFERENCE:
+        if modele not in MODELES_DEMO:  # les six modeles evalues et le LSTM seul de la demo
             indisponibles[modele] = "modèle inconnu de l'inférence en direct"
             continue
         try:
@@ -985,6 +1293,7 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
                 entree["famille"] = "arbres"
                 entree["objet"] = artefact["modele"]
                 entree["chemin"] = artefact["chemin"]
+                entree["en_memoire"] = artefact["en_memoire"]  # vrai : entraine ici, le fichier n'a pas servi
                 entree["date"] = artefact["date_entrainement"]
                 entree["description"] = artefact["description_modele"]
                 entree["nb_lignes_train"] = artefact["nb_lignes_train"]
@@ -1006,6 +1315,11 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
                     entree["description"] = (f"{nom_modele(modele)}, moyenne de {len(reseau['modeles'])} réseaux "
                                              f"(graines {graines[0]} à {graines[-1]}), fenêtre de "
                                              f"{reseau['longueur_fenetre']} cycles")
+                if modele in MODELES_RESEAUX_COMPARAISON:
+                    # le LSTM seul : on dit quelle graine de l'ensemble il reprend (rien n'est reentraine)
+                    graines = graines_reseau(sous_jeu, modele)
+                    entree["description"] = (f"{nom_modele(modele)}, graine {graines[0]} (un des réseaux de "
+                                             f"l'ensemble), fenêtre de {reseau['longueur_fenetre']} cycles")
                 entree["colonnes_entree"] = reseau["colonnes_entree"]
                 entree["longueur_fenetre"] = reseau["longueur_fenetre"]
                 entree["ecart_initial"] = reseau["ecart_initial"]
@@ -1024,6 +1338,18 @@ def charger_modeles(sous_jeu, modeles=None, dossier=None, entrainer_si_absent=Tr
     inference["indisponibles"] = indisponibles
     inference["messages"] = messages
     inference["duree_chargement_s"] = float(time.perf_counter() - debut)
+    # trace du chargement (src/journal.py) : quels modeles sont prets, lesquels manquent et pourquoi, et quels
+    # fichiers ont ete lus (empreinte courte : prouve quelle version des poids a servi la prediction)
+    debut_empreintes = time.perf_counter()
+    artefacts_lus = lister_artefacts_lus(disponibles)
+    inference["duree_empreintes_s"] = float(time.perf_counter() - debut_empreintes)
+    journal.enregistrer("chargement_modeles", {
+        "sous_jeu": sous_jeu,
+        "modeles_charges": list(disponibles.keys()),
+        "modeles_indisponibles": indisponibles,
+        "fichiers_artefacts": artefacts_lus,
+        "duree_ms": round(1000.0 * inference["duree_chargement_s"], 1),
+    })
     return inference
 
 
@@ -1198,13 +1524,178 @@ def convertir_en_reel(valeur, numero_ligne, colonne):
     try:
         nombre = float(valeur)
     except ValueError:
-        raise ErreurFichierMesures(f"Ligne {numero_ligne}, colonne {colonne} : {valeur!r} n'est pas un nombre.")
+        message = f"Ligne {numero_ligne}, colonne {colonne} : {valeur!r} n'est pas un nombre"
+        if "," in valeur:  # CSV d'un Excel francais : 0,0023 au lieu de 0.0023
+            message = message + " (séparateur décimal : utiliser le point)"
+        raise ErreurFichierMesures(message + ".")
     if not np.isfinite(nombre):
         raise ErreurFichierMesures(f"Ligne {numero_ligne}, colonne {colonne} : valeur non finie ({valeur!r}).")
     return nombre
 
 
-def lire_fichier_mesures(contenu):
+def plages_entrainement(sous_jeu):
+    """
+    Plage (minimum, maximum) observee sur le train brut du sous-jeu, pour chaque reglage et capteur variable.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        colonne -> (minimum, maximum). Une colonne constante sur le train (capteur inutilise) est absente.
+    """
+    if sous_jeu not in _PLAGES_ENTRAINEMENT:
+        train = charger_sous_jeu(sous_jeu, "train")
+        plages = {}
+        constantes = {}
+        for colonne in COLONNES_PLAGE:
+            minimum = float(train[colonne].min())
+            maximum = float(train[colonne].max())
+            if maximum > minimum:
+                plages[colonne] = (minimum, maximum)
+            else:  # constante : pas de plage, mais on garde sa valeur pour reperer une valeur aberrante
+                constantes[colonne] = minimum
+        _PLAGES_ENTRAINEMENT[sous_jeu] = plages
+        _CONSTANTES_ENTRAINEMENT[sous_jeu] = constantes
+    return _PLAGES_ENTRAINEMENT[sous_jeu]
+
+
+def colonnes_constantes(sous_jeu):
+    """
+    Valeur des colonnes constantes sur le train brut du sous-jeu (reglages et capteurs que les modeles n'utilisent pas).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+
+    Returns
+    -------
+    dict
+        colonne -> valeur constante (ex. sensor_1 -> 518.67 sur FD001).
+    """
+    plages_entrainement(sous_jeu)  # remplit aussi le cache des constantes
+    return _CONSTANTES_ENTRAINEMENT[sous_jeu]
+
+
+def ecart_constante_inhabituel(valeur, constante):
+    """
+    Dit si une valeur s'eloigne beaucoup de la constante observee a l'entrainement pour cette colonne.
+
+    Parameters
+    ----------
+    valeur : float
+        La mesure lue.
+    constante : float
+        La valeur constante du train.
+
+    Returns
+    -------
+    bool
+        Vrai si l'ecart depasse SEUIL_ECART_CONSTANTE * max(|constante|, 1).
+    """
+    echelle = max(abs(constante), 1.0)  # plancher de 1 : une constante proche de 0 ne rend pas le test trop strict
+    return abs(valeur - constante) > SEUIL_ECART_CONSTANTE * echelle
+
+
+def verifier_plage(valeur, numero_ligne, colonne, sous_jeu, plages):
+    """
+    Refuse une mesure hors de la plage d'entrainement du sous-jeu, elargie de MARGE_PLAGE_ENTRAINEMENT.
+
+    Parameters
+    ----------
+    valeur : float
+        La mesure lue.
+    numero_ligne : int
+        Le numero de ligne dans le fichier (a partir de 1), pour le message.
+    colonne : str
+        Le nom de la colonne.
+    sous_jeu : str
+        Le sous-jeu selectionne (pour le message).
+    plages : dict
+        Le resultat de `plages_entrainement`.
+
+    Raises
+    ------
+    ErreurFichierMesures
+        Si la valeur sort de la plage admise.
+    """
+    if colonne not in plages:
+        return
+    minimum, maximum = plages[colonne]
+    marge = MARGE_PLAGE_ENTRAINEMENT * (maximum - minimum)
+    if minimum - marge <= valeur <= maximum + marge:
+        return
+    message = (f"Ligne {numero_ligne}, colonne {colonne} : valeur {valeur:g} hors de la plage admise "
+               f"[{minimum - marge:g} ; {maximum + marge:g}] (plage observée à l'entraînement de {sous_jeu} : "
+               f"[{minimum:g} ; {maximum:g}], marge de {MARGE_PLAGE_ENTRAINEMENT:.0%}).")
+    if colonne.startswith("op_setting_"):
+        message = message + f" Ce fichier ne semble pas venir du sous-jeu {sous_jeu} sélectionné."
+    raise ErreurFichierMesures(message)
+
+
+def ligne_numerique(cases):
+    """
+    Dit si toutes les cases d'une ligne lue sont des nombres (c'est alors une ligne de mesures, pas un en-tete).
+
+    Parameters
+    ----------
+    cases : list de str
+        Les cases de la ligne.
+
+    Returns
+    -------
+    bool
+        Vrai si chaque case se convertit en nombre.
+    """
+    for case in cases:
+        try:
+            float(case.strip().strip('"'))
+        except ValueError:
+            return False
+    return True
+
+
+def verifier_regimes(mesures, sous_jeu):
+    """
+    Refuse un fichier a un seul regime de vol quand le sous-jeu selectionne en a six (FD002, FD004).
+
+    Un moteur de FD001 ou FD003 reste a un regime : op_setting_1 varie de 0,01 environ sur tout le moteur. Un
+    moteur de FD002 ou FD004 passe sans cesse d'un regime a l'autre (op_setting_1 entre 0 et 42). Sans cette
+    regle, un fichier de FD001 passait la verification de plage de FD002 (son regime unique est l'un des six).
+    Limite : sous NB_MIN_CYCLES_SIX_REGIMES cycles, un vrai moteur de FD002 peut n'avoir encore vu qu'un regime,
+    donc le controle ne s'applique pas (un fichier court d'un autre sous-jeu n'est alors pas repere).
+
+    Parameters
+    ----------
+    mesures : pandas.DataFrame
+        Les mesures lues (colonnes de COLUMNS).
+    sous_jeu : str ou None
+        Le sous-jeu selectionne ; None : pas de controle.
+
+    Raises
+    ------
+    ErreurFichierMesures
+        Si le sous-jeu a six regimes et que le fichier n'en montre qu'un.
+    """
+    if sous_jeu not in SOUS_JEUX_SIX_REGIMES or len(mesures) < NB_MIN_CYCLES_SIX_REGIMES:
+        return
+    minimum = float(mesures["op_setting_1"].min())
+    maximum = float(mesures["op_setting_1"].max())
+    if maximum - minimum >= ETENDUE_MIN_SIX_REGIMES:
+        return
+    raise ErreurFichierMesures(
+        f"Les réglages de vol de ce fichier restent dans un seul régime (op_setting_1 entre {minimum:g} et "
+        f"{maximum:g} sur {len(mesures)} cycles), alors qu'un moteur de {sous_jeu} passe par six régimes "
+        f"(op_setting_1 de 0 à 42). Ce fichier ressemble à un sous-jeu à un seul régime (FD001 ou FD003) : "
+        f"changer le sous-jeu sélectionné."
+    )
+
+
+def lire_fichier_mesures(contenu, sous_jeu=None):
     """
     Lit et valide un fichier de mesures d'UN moteur, au format C-MAPSS brut ou CSV.
 
@@ -1213,17 +1704,22 @@ def lire_fichier_mesures(contenu):
       (unit_number, time_cycles, 3 reglages, 21 capteurs), sans en-tete ;
     - CSV avec en-tete : les 26 noms de src/preprocessing.COLUMNS (dans n'importe quel ordre), separes
       par des virgules (ou des points-virgules).
-    Regles : un seul moteur ; cycles consecutifs 1, 2, 3, ... dans l'ordre ; uniquement des nombres finis.
+    Regles : un seul moteur ; cycles consecutifs 1, 2, 3, ... dans l'ordre ; uniquement des nombres finis ;
+    si `sous_jeu` est donne, chaque reglage et capteur reste dans la plage du train de ce sous-jeu (`verifier_plage`).
 
     Parameters
     ----------
     contenu : bytes ou str
         Le contenu du fichier.
+    sous_jeu : str ou None, optionnel
+        Le sous-jeu selectionne ("FD001" a "FD004") ; None : pas de controle de plage.
 
     Returns
     -------
     pandas.DataFrame
         Les mesures, colonnes dans l'ordre de COLUMNS, unit_number et time_cycles entiers, index 0..n-1.
+        `mesures.attrs["avertissements"]` : liste de textes (vide s'il n'y en a pas), un par colonne constante
+        a l'entrainement dont une valeur est tres eloignee (non refusee : les modeles ne lisent pas ces colonnes).
 
     Raises
     ------
@@ -1231,6 +1727,12 @@ def lire_fichier_mesures(contenu):
         Avec un message en francais qui dit quoi corriger.
     """
     texte = decoder_contenu(contenu)
+    plages = {}  # vide : pas de controle de plage
+    constantes = {}  # vide : pas de controle des colonnes constantes
+    if sous_jeu is not None:
+        plages = plages_entrainement(sous_jeu)
+        constantes = colonnes_constantes(sous_jeu)
+    inhabituelles = {}  # colonne constante -> [premiere ligne fautive, valeur, nombre de lignes fautives]
 
     # lignes non vides (les fichiers NASA finissent souvent par des espaces et une ligne vide)
     lignes = []
@@ -1245,7 +1747,7 @@ def lire_fichier_mesures(contenu):
         raise ErreurFichierMesures("Le fichier est vide.")
 
     # format : CSV avec en-tete si la premiere ligne contient le nom de la premiere colonne
-    avec_en_tete = COLUMNS[0] in lignes[0]
+    avec_en_tete = COLUMNS[0] in lignes[0].lower()  # sans tenir compte de la casse (UNIT_NUMBER, Unit_Number...)
     separateur = None  # None : espaces de largeur variable (format C-MAPSS brut)
     noms = list(COLUMNS)
     lignes_donnees = lignes
@@ -1256,7 +1758,7 @@ def lire_fichier_mesures(contenu):
             separateur = ";"
         noms = []
         for nom in lignes[0].split(separateur):
-            noms.append(nom.strip().strip('"'))
+            noms.append(nom.strip().strip('"').lower())  # noms normalises en minuscules
         inconnus = []
         for nom in noms:
             if nom not in COLUMNS:
@@ -1289,10 +1791,26 @@ def lire_fichier_mesures(contenu):
         else:
             cases = lignes_donnees[position].split(separateur)
         if len(cases) != len(noms):
-            raise ErreurFichierMesures(f"Ligne {numero} : {len(cases)} valeurs au lieu de {len(noms)}.")
+            message = f"Ligne {numero} : {len(cases)} valeurs au lieu de {len(noms)}."
+            if position == 0 and not avec_en_tete and len(cases) == 1 and (";" in cases[0] or "," in cases[0]):
+                # une seule case contenant ; ou , : fichier CSV (souvent Excel francais) sans ligne d'en-tete
+                message = (message + " Séparateur ';' ou ',' sans en-tête : ajouter la ligne d'en-tête "
+                           "unit_number;time_cycles;... ou séparer les valeurs par des espaces ; "
+                           "séparateur décimal : utiliser le point.")
+            elif position == 0 and not avec_en_tete and not ligne_numerique(cases):
+                # premiere ligne sans nombre et sans nom de colonne connu : c'est probablement un en-tete mal ecrit
+                message = (message + " En-tête non reconnu : noms attendus " + ", ".join(COLUMNS[:6]) + "... "
+                           "(les 26 noms de src/preprocessing.COLUMNS).")
+            raise ErreurFichierMesures(message)
         ligne_valeurs = []
         for indice in range(len(cases)):
-            ligne_valeurs.append(convertir_en_reel(cases[indice].strip().strip('"'), numero, noms[indice]))
+            valeur = convertir_en_reel(cases[indice].strip().strip('"'), numero, noms[indice])
+            verifier_plage(valeur, numero, noms[indice], sous_jeu, plages)  # sans effet si plages est vide
+            if noms[indice] in constantes and ecart_constante_inhabituel(valeur, constantes[noms[indice]]):
+                if noms[indice] not in inhabituelles:
+                    inhabituelles[noms[indice]] = [numero, valeur, 0]
+                inhabituelles[noms[indice]][2] = inhabituelles[noms[indice]][2] + 1
+            ligne_valeurs.append(valeur)
         valeurs.append(ligne_valeurs)
     mesures = pd.DataFrame(valeurs, columns=noms)
     mesures = mesures[list(COLUMNS)]  # ordre de src/preprocessing.COLUMNS
@@ -1321,7 +1839,20 @@ def lire_fichier_mesures(contenu):
 
     mesures["unit_number"] = mesures["unit_number"].astype(int)
     mesures["time_cycles"] = mesures["time_cycles"].astype(int)
-    return mesures.reset_index(drop=True)
+    mesures = mesures.reset_index(drop=True)
+
+    # avertissements (rien n'est refuse : les modeles n'utilisent pas ces colonnes) : un message par colonne
+    avertissements = []
+    for colonne in inhabituelles:
+        ligne_fautive, valeur_fautive, nombre = inhabituelles[colonne]
+        avertissements.append(
+            f"colonne {colonne} ignorée par les modèles, valeur inhabituelle : {valeur_fautive:g} à la ligne "
+            f"{ligne_fautive} ({nombre} ligne(s) concernée(s) ; valeur constante à l'entraînement de {sous_jeu} : "
+            f"{constantes[colonne]:g}). La prédiction n'est pas modifiée."
+        )
+    verifier_regimes(mesures, sous_jeu)  # un fichier a un seul regime n'est pas un moteur de FD002/FD004
+    mesures.attrs["avertissements"] = avertissements  # lu par l'application : mesures.attrs.get("avertissements", [])
+    return mesures
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1352,7 +1883,134 @@ def verifier_mesures(mesures):
         raise ValueError("Les cycles doivent être 1, 2, 3, ... dans l'ordre.")
 
 
-def predire_un_modele(entree, preparees):
+def chemin_calibration_intervalles(sous_jeu, dossier=None):
+    """
+    Chemin du fichier versionne des demi-largeurs d'intervalle d'un sous-jeu (ecrit par scripts/calibrer_intervalles.py).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des fichiers (None : DOSSIER_INTERVALLES).
+
+    Returns
+    -------
+    str
+        Le chemin de docs/resultats/intervalles/intervalles_<SOUS_JEU>.json.
+    """
+    if dossier is None:
+        dossier = DOSSIER_INTERVALLES
+    return os.path.join(dossier, f"intervalles_{sous_jeu}.json")
+
+
+def lire_calibration_intervalles(sous_jeu, dossier=None):
+    """
+    Lit le fichier des demi-largeurs d'intervalle d'un sous-jeu. Ne leve jamais d'erreur : sans fichier, pas d'intervalle.
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    dossier : str ou None, optionnel
+        Dossier des fichiers (None : DOSSIER_INTERVALLES).
+
+    Returns
+    -------
+    (dict ou None, str)
+        Le contenu du fichier (cles "bornes_tranches", "niveau_vise", "modeles"...) et "" ; ou None et un
+        message qui dit pourquoi il n'y a pas d'intervalle et quelle commande lancer.
+    """
+    chemin = chemin_calibration_intervalles(sous_jeu, dossier)
+    commande = "python scripts/calibrer_intervalles.py"
+    if not os.path.exists(chemin):
+        return None, f"Pas d'intervalle calibré : {chemin_lisible(chemin)} est absent (lancer {commande})."
+    try:
+        with open(chemin, "r", encoding="utf-8") as fichier:
+            calibration = json.load(fichier)
+        # contenu minimal attendu : les bornes des tranches et un dictionnaire de modeles
+        if not isinstance(calibration["bornes_tranches"], list) or not isinstance(calibration["modeles"], dict):
+            raise ValueError("bornes_tranches ou modeles mal formes")
+        # chaque modele doit avoir une demi-largeur par tranche (nombre de bornes + 1)
+        nb_tranches = len(calibration["bornes_tranches"]) + 1
+        for modele in calibration["modeles"]:
+            demi_largeurs = calibration["modeles"][modele]["demi_largeurs"]
+            if not isinstance(demi_largeurs, list) or len(demi_largeurs) != nb_tranches:
+                raise ValueError(f"demi_largeurs de {modele} : {nb_tranches} valeurs attendues")
+    except (OSError, ValueError, KeyError, TypeError) as erreur:  # JSON invalide, cle absente, fichier illisible
+        return None, f"Pas d'intervalle calibré : {chemin_lisible(chemin)} est illisible ({erreur}) ; relancer {commande}."
+    return calibration, ""
+
+
+def intervalle_modele(calibration, modele, prediction, membres):
+    """
+    Intervalle d'un modele au cycle t : demi-largeur calibree (arbres, ensemble de 5 LSTM), sinon enveloppe des reseaux.
+
+    Ordre : (a) si le fichier de calibration a une entree pour ce modele (MODELES_INTERVALLE_CALIBRE), intervalle
+    calibre ; (b) sinon, pour un ensemble de reseaux, l'enveloppe (repli, non calibree) ; (c) sinon, aucun intervalle.
+
+    Parameters
+    ----------
+    calibration : dict ou None
+        Le contenu de `lire_calibration_intervalles` (None : pas de fichier, donc pas d'intervalle calibre).
+    modele : str
+        La cle du modele.
+    prediction : float
+        La RUL predite par le modele au cycle t.
+    membres : list ou None
+        Les predictions de chaque reseau d'un ensemble (None ou une seule valeur : pas d'ensemble).
+
+    Returns
+    -------
+    dict ou None
+        "bas", "haut" (cycles) et "nature" ("calibre" : quantile des erreurs de validation croisee ; "dispersion" :
+        enveloppe non calibree des reseaux, repli) ; None si ce modele n'a pas d'intervalle.
+    """
+    # (a) intervalle calibre : le fichier de calibration a une entree pour ce modele
+    if calibration is not None and modele in MODELES_INTERVALLE_CALIBRE and modele in calibration["modeles"]:
+        demi_largeurs = calibration["modeles"][modele]["demi_largeurs"]
+        bas, haut = calcul_intervalle.intervalle_arbres(prediction, demi_largeurs, tuple(calibration["bornes_tranches"]))
+        return {"bas": bas, "haut": haut, "nature": "calibre"}
+    # (b) repli : enveloppe des reseaux d'un ensemble, non calibree
+    if membres is not None and len(membres) > 1:
+        bas, haut = calcul_intervalle.enveloppe(membres)
+        return {"bas": bas, "haut": haut, "nature": "dispersion"}
+    # (c) pas d'intervalle pour ce modele
+    return None
+
+
+def fenetres_reseau(entree, preparees):
+    """
+    Fenetres d'entree d'un reseau : une par ligne des mesures preparees, telles que le reseau les lit.
+
+    C'est la construction de `predire_un_modele`, extraite pour que l'explication des reseaux
+    (src/explicabilite_reseaux.py) explique EXACTEMENT la fenetre qui produit la prediction.
+
+    Parameters
+    ----------
+    entree : dict
+        La description d'un reseau (`charger_modeles`, cle "modeles", famille "sequentiel").
+    preparees : pandas.DataFrame
+        Les mesures preparees par `appliquer_preparation` (un ou plusieurs moteurs, cycles dans l'ordre).
+
+    Returns
+    -------
+    numpy.ndarray
+        float32, forme (nb_lignes, longueur, nb_entrees) ; la derniere fenetre d'un moteur est celle de son
+        dernier cycle (cycles 1..t seulement : jamais de futur).
+    """
+    avec_age = ajouter_time_cycles_echelle(preparees)  # time_cycles / 100, constante fixe
+    if entree.get("ecart_initial") is not None:
+        # ecart a l'etat initial : calcule sur les seuls cycles 1..t de ce moteur (src/features.py, causal), puis
+        # mis a l'echelle avec les bornes min-max apprises sur le train (lues dans le fichier .pt, rien n'est reappris)
+        k = int(entree["ecart_initial"])
+        avec_age, colonnes_ecart = ajouter_ecart_etat_initial(avec_age, entree["capteurs"], k)
+        avec_age, _ = appliquer_min_max(avec_age, colonnes_ecart, entree["min_max_ecart_initial"])
+    fenetres, _, _, _ = construire_fenetres(avec_age, entree["colonnes_entree"], longueur=entree["longueur_fenetre"])
+    return fenetres
+
+
+def predire_un_modele(entree, preparees, membres=None):
     """
     RUL predite par UN modele au DERNIER cycle des mesures preparees (>= 0, en cycles).
 
@@ -1362,6 +2020,9 @@ def predire_un_modele(entree, preparees):
         La description du modele (`charger_modeles`, cle "modeles").
     preparees : pandas.DataFrame
         Les mesures 1..t preparees par `appliquer_preparation` (dernier cycle = t).
+    membres : list ou None, optionnel
+        Pour un ensemble de reseaux : liste VIDE a remplir avec la prediction de chaque reseau (dans l'ordre des
+        graines), pour l'enveloppe de l'intervalle. None (defaut) : rien n'est garde ; la valeur renvoyee ne change pas.
 
     Returns
     -------
@@ -1372,27 +2033,27 @@ def predire_un_modele(entree, preparees):
         # une ligne : les features du cycle t (meme ordre que le train), RUL negative ramenee a 0
         ligne = preparees[entree["feature_cols"]].iloc[[-1]]
         prediction = np.asarray(entree["objet"].predict(ligne), dtype=float)
+        # une ligne en entree : une seule valeur attendue en sortie ; toute autre forme (valeurs en trop, plusieurs
+        # colonnes) viole l'interface d'un modele et ne doit pas passer en silence (tests/test_remplacement.py)
+        if prediction.shape != (1,):
+            raise ValueError(f"Prédiction inexploitable : le modèle a rendu une sortie de forme {prediction.shape} "
+                             f"pour une seule ligne, une valeur attendue.")
         return float(np.clip(prediction, a_min=0.0, a_max=None)[0])
 
     # reseau : fenetre des `longueur` derniers cycles (1..t seulement, remplissage par le cycle 1 au debut)
-    avec_age = ajouter_time_cycles_echelle(preparees)  # time_cycles / 100, constante fixe
-    if entree.get("ecart_initial") is not None:
-        # ecart a l'etat initial : calcule sur les seuls cycles 1..t de ce moteur (src/features.py, causal), puis
-        # mis a l'echelle avec les bornes min-max apprises sur le train (lues dans le fichier .pt, rien n'est reappris)
-        k = int(entree["ecart_initial"])
-        avec_age, colonnes_ecart = ajouter_ecart_etat_initial(avec_age, entree["capteurs"], k)
-        avec_age, _ = appliquer_min_max(avec_age, colonnes_ecart, entree["min_max_ecart_initial"])
-    fenetres, _, _, _ = construire_fenetres(avec_age, entree["colonnes_entree"], longueur=entree["longueur_fenetre"])
-    fenetre_t = fenetres[-1:]  # la fenetre du cycle t (forme 1 x longueur x entrees)
+    fenetre_t = fenetres_reseau(entree, preparees)[-1:]  # la fenetre du cycle t (forme 1 x longueur x entrees)
     lot = np.repeat(fenetre_t, TAILLE_LOT_RESEAU, axis=0)  # copies de la MEME fenetre (voir TAILLE_LOT_RESEAU)
     reseaux = entree.get("objets", [entree["objet"]])
     somme = 0.0
     for reseau in reseaux:  # ensemble : moyenne simple des predictions des reseaux (poids egaux)
-        somme = somme + float(predire(reseau, lot)[0])  # src/deep_learning.py : x 125 puis clip a 0
+        valeur = float(predire(reseau, lot)[0])  # src/deep_learning.py : x 125 puis clip a 0
+        if membres is not None:
+            membres.append(valeur)  # prediction individuelle gardee pour l'enveloppe de l'intervalle
+        somme = somme + valeur
     return somme / len(reseaux)
 
 
-def predire_au_cycle(inference, mesures, cycle, modeles=None):
+def predire_au_cycle(inference, mesures, cycle, modeles=None, moteur=None):
     """
     RUL predite par chaque modele au cycle t, a partir des SEULES mesures brutes des cycles 1..t.
 
@@ -1411,11 +2072,19 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
         Le cycle t ("present").
     modeles : list de str ou None, optionnel
         Les modeles a faire predire (None : tous les modeles disponibles).
+    moteur : str ou int ou None, optionnel
+        Le nom du moteur dans le journal (src/journal.py). None (defaut) : rien n'est journalise ; la page
+        "Tester un moteur" le donne, une fois par (moteur, cycle, modele) calcule. Les autres appelants (preuve
+        anti-triche, evaluation, tests) ne le donnent pas : ils ne remplissent pas le journal.
 
     Returns
     -------
     dict
-        "cycle" (int), "nb_cycles_recus" (int, = t), "predictions" (dict cle -> RUL predite), "temps_ms"
+        "cycle" (int), "nb_cycles_recus" (int, = t), "predictions" (dict cle -> RUL predite), "intervalles"
+        (dict cle -> {"bas", "haut", "nature"} : pour les arbres, l'intervalle calibre lu dans
+        docs/resultats/intervalles/ ; pour l'ensemble de 5 LSTM, de meme, ou, a defaut d'entree "lstm", l'enveloppe de
+        ses reseaux ; les autres modeles n'y figurent pas), "message_intervalle" ("" ou pourquoi il n'y a pas
+        d'intervalle calibre), "temps_ms"
         (dict cle -> millisecondes du modele seul), "temps_preparation_ms" (preparation commune),
         "temps_total_ms" (preparation + tous les modeles).
 
@@ -1423,6 +2092,8 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
     ------
     ValueError
         Cycle hors des mesures, mesures invalides, ou modele indisponible.
+    ErreurFichierMesures
+        Prediction non finie ou negative (sous-classe de ValueError).
     """
     debut_total = time.perf_counter()
     cycle = int(cycle)
@@ -1446,19 +2117,60 @@ def predire_au_cycle(inference, mesures, cycle, modeles=None):
     # 3. une prediction par modele, chronometree
     predictions = {}
     temps = {}
+    tous_les_membres = {}  # pour un ensemble de reseaux : la prediction de chaque reseau (enveloppe de l'intervalle)
     for modele in modeles:
         entree = inference["modeles"][modele]  # un modele a arbres porte ses colonnes ("feature_cols")
         debut = time.perf_counter()
-        predictions[modele] = predire_un_modele(entree, preparees)
+        if entree.get("famille") == "sequentiel" and len(entree.get("objets", [])) > 1:
+            membres = []  # rempli par predire_un_modele : les 5 predictions que le code calcule deja avant la moyenne
+            predictions[modele] = predire_un_modele(entree, preparees, membres)
+            tous_les_membres[modele] = membres
+        else:
+            predictions[modele] = predire_un_modele(entree, preparees)
+        # derniere barriere : jamais de RUL non finie ou negative affichee comme une RUL valide
+        if not np.isfinite(predictions[modele]) or predictions[modele] < 0:
+            raise ErreurFichierMesures(f"Prédiction inexploitable de {nom_modele(modele)} au cycle {cycle} "
+                                       f"({predictions[modele]}) : les mesures sortent du domaine d'apprentissage.")
         temps[modele] = 1000.0 * (time.perf_counter() - debut)
+
+    # temps total fige ici : il ne compte pas la lecture du fichier d'intervalles de l'etape 4
+    temps_total = float(1000.0 * (time.perf_counter() - debut_total))
+
+    # 4. intervalle de chaque modele qui en a un (hors chronometrage : les temps affiches restent ceux des modeles)
+    calibration = None
+    message_intervalle = ""
+    for modele in modeles:
+        if modele in MODELES_INTERVALLE_CALIBRE and calibration is None and message_intervalle == "":
+            calibration, message_intervalle = lire_calibration_intervalles(inference.get("sous_jeu", ""))  # objet sans sous-jeu : pas de fichier, pas d'erreur
+    intervalles = {}
+    for modele in modeles:
+        membres = tous_les_membres.get(modele)
+        un_intervalle = intervalle_modele(calibration, modele, predictions[modele], membres)
+        if un_intervalle is not None:
+            intervalles[modele] = un_intervalle
 
     resultat = {}
     resultat["cycle"] = cycle
     resultat["nb_cycles_recus"] = int(len(recues))
     resultat["predictions"] = predictions
+    resultat["intervalles"] = intervalles  # modele -> {"bas", "haut", "nature"} ; absent si le modele n'a pas d'intervalle
+    resultat["message_intervalle"] = message_intervalle  # "" ou la raison de l'absence d'intervalle calibre
     resultat["temps_ms"] = temps
     resultat["temps_preparation_ms"] = float(temps_preparation)
-    resultat["temps_total_ms"] = float(1000.0 * (time.perf_counter() - debut_total))
+    resultat["temps_total_ms"] = temps_total  # mesure AVANT l'intervalle et le journal
+
+    # trace : un evenement par modele predit (apres le chronometrage, le journal n'alourdit pas les temps affiches)
+    if moteur is not None:
+        for modele in modeles:
+            journal.enregistrer("prediction", {
+                "sous_jeu": inference["sous_jeu"],
+                "moteur": moteur,
+                "cycle": cycle,
+                "modele": modele,
+                "rul_predite": round(float(predictions[modele]), 2),
+                "temps_modele_ms": round(float(temps[modele]), 2),
+                "temps_preparation_ms": round(float(temps_preparation), 2),
+            })
     return resultat
 
 
@@ -1529,17 +2241,9 @@ def ecarts_aux_predictions_precalculees(inference, moteur, cycles, mesures=None,
     if modeles is None:
         modeles = list(inference["modeles"].keys())
 
-    # fichiers precalcules : une serie (moteur, cycle) -> RUL predite par modele
-    references = {}
-    absents = {}
-    for modele in modeles:
-        try:
-            df, _ = lire_predictions(sous_jeu, modele, dossier_predictions)
-        except (FileNotFoundError, ValueError) as erreur:
-            absents[modele] = f"fichier précalculé absent ou invalide ({erreur})"
-            continue
-        lignes_moteur = df[df["unit_number"] == int(moteur)]
-        references[modele] = lignes_moteur.set_index("time_cycles")["rul_predite"]
+    # fichiers precalcules : une serie (moteur, cycle) -> RUL predite par modele (meme lecture que la preuve
+    # affichee par la demo, `preuve_anti_triche`)
+    references, absents = predictions_precalculees_moteur(sous_jeu, moteur, modeles, dossier_predictions)
 
     lignes = []
     for cycle in cycles:
@@ -1559,6 +2263,259 @@ def ecarts_aux_predictions_precalculees(inference, moteur, cycles, mesures=None,
             ligne["ecart_absolu"] = abs(ligne["rul_directe"] - ligne["rul_precalculee"])
             lignes.append(ligne)
     return pd.DataFrame(lignes, columns=["modele", "time_cycles", "rul_directe", "rul_precalculee", "ecart_absolu"]), absents
+
+
+# ---------------------------------------------------------------------------------------------------
+# Preuve en direct que la demo ne triche pas (bouton de la page "Tester un moteur" ET tests/test_anti_triche.py)
+# ---------------------------------------------------------------------------------------------------
+
+def predictions_precalculees_moteur(sous_jeu, moteur, modeles, dossier_predictions=None):
+    """
+    Lit, pour un moteur test, la RUL predite a l'avance par chaque modele (fichiers sorties/predictions/).
+
+    Parameters
+    ----------
+    sous_jeu : str
+        "FD001" a "FD004".
+    moteur : int
+        Le numero du moteur test.
+    modeles : list de str
+        Les modeles.
+    dossier_predictions : str ou None, optionnel
+        Dossier des fichiers precalcules (None : celui du contrat).
+
+    Returns
+    -------
+    (dict, dict)
+        modele -> serie pandas (index "time_cycles", valeur : RUL predite a l'avance), et les modeles sans
+        fichier precalcule lisible (modele -> raison).
+    """
+    references = {}
+    absents = {}
+    for modele in modeles:
+        # fichier <SOUS_JEU>__<modele>.csv.gz : absent ou invalide -> raison notee, jamais d'erreur bloquante
+        try:
+            df, _ = lire_predictions(sous_jeu, modele, dossier_predictions)
+        except (FileNotFoundError, ValueError) as erreur:
+            absents[modele] = f"fichier précalculé absent ou invalide ({erreur})"
+            continue
+        # les lignes de ce moteur seulement, rangees par cycle
+        lignes_moteur = df[df["unit_number"] == int(moteur)]
+        references[modele] = lignes_moteur.set_index("time_cycles")["rul_predite"]
+    return references, absents
+
+
+def saboter_futur(mesures, cycle, mode):
+    """
+    Copie des mesures dont les vols APRES le cycle t sont sabotes ; les vols 1..t restent intacts.
+
+    Exemple : t = 50, mode "x1000" -> les capteurs et reglages des vols 51, 52, ... sont multiplies par 1000 ;
+    mode "efface" -> ils sont remplaces par NaN (valeur manquante). Les colonnes sabotees sont COLONNES_SABOTEES.
+
+    Parameters
+    ----------
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur (colonnes de src/preprocessing.COLUMNS).
+    cycle : int
+        Le cycle t ("maintenant") : les vols de numero > t sont sabotes.
+    mode : str
+        "x1000" ou "efface" (MODES_SABOTAGE).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Une copie sabotee (les mesures d'origine ne sont pas modifiees).
+
+    Raises
+    ------
+    ValueError
+        Si le mode est inconnu.
+    """
+    if mode not in MODES_SABOTAGE:
+        raise ValueError(f"Sabotage inconnu : {mode!r} (attendu : {MODES_SABOTAGE}).")
+
+    # copie : les vraies mesures restent intactes pour la prediction de reference
+    sabotees = mesures.copy()
+    # colonnes de mesure en reels : certains capteurs sont des entiers dans le fichier brut, et un entier ne peut
+    # pas recevoir de NaN (la valeur des vols 1..t ne change pas : 392 devient 392.0)
+    for colonne in COLONNES_SABOTEES:
+        sabotees[colonne] = sabotees[colonne].astype(float)
+
+    # les vols du futur : numero de cycle strictement plus grand que t
+    masque_futur = sabotees["time_cycles"] > int(cycle)
+    if mode == "x1000":
+        # futur multiplie par 1000 : un modele qui lirait le futur changerait completement d'avis
+        sabotees.loc[masque_futur, COLONNES_SABOTEES] = sabotees.loc[masque_futur, COLONNES_SABOTEES] * FACTEUR_SABOTAGE
+    else:
+        # futur efface : la preparation refuserait des NaN si elle les recevait
+        sabotees.loc[masque_futur, COLONNES_SABOTEES] = np.nan
+    return sabotees
+
+
+def choisir_capteur_preuve(inference, mesures):
+    """
+    Le capteur trace par le graphique de la preuve : un capteur garde par la preparation, et qui varie.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `charger_modeles` (cle "contexte" : capteurs gardes apres retrait des capteurs constants).
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur.
+
+    Returns
+    -------
+    str
+        Le nom de colonne du capteur (ex. "sensor_11").
+    """
+    capteurs_gardes = inference["contexte"]["capteurs"]
+
+    # candidats : d'abord les capteurs preferes (CAPTEURS_PREUVE_PREFERES), puis les autres capteurs gardes
+    candidats = []
+    for capteur in CAPTEURS_PREUVE_PREFERES:
+        if capteur in capteurs_gardes:
+            candidats.append(capteur)
+    for capteur in capteurs_gardes:
+        if capteur not in candidats:
+            candidats.append(capteur)
+
+    # le premier candidat qui prend au moins deux valeurs sur ce moteur (sinon la courbe serait plate)
+    for capteur in candidats:
+        if mesures[capteur].nunique() > 1:
+            return capteur
+    if len(candidats) > 0:
+        return candidats[0]
+    return CAPTEURS_PREUVE_PREFERES[0]
+
+
+def preuve_anti_triche(inference, mesures, cycle, moteur=None, modeles=None, dossier_predictions=None):
+    """
+    Preuve en direct, au cycle t : le modele ne lit pas le futur, et le calcul en direct = le fichier precalcule.
+
+    C'est la fonction appelee par le bouton "Saboter les vols futurs" de la demo ET par le test
+    `test_cycles_futurs_sans_effet` (tests/test_anti_triche.py) : l'ecran montre exactement ce que le test verifie.
+
+    Pour chaque modele, quatre predictions au cycle t :
+    1. "rul_normale" : avec les vraies mesures (meme calcul que la page, `predire_au_cycle`) ;
+    2. "rul_futur_x1000" : avec les mesures des vols > t multipliees par 1000 (`saboter_futur`) ;
+    3. "rul_futur_efface" : avec les mesures des vols > t effacees (NaN) ;
+    4. "rul_precalculee" : la valeur du fichier sorties/predictions/<SOUS_JEU>__<modele>.csv.gz pour ce moteur
+       et ce cycle (seulement pour un moteur du jeu de test : un fichier importe n'a pas de fichier precalcule).
+    Verdicts : 2 et 3 doivent etre EXACTEMENT egales a 1 (au dernier chiffre pres) ; 4 a TOLERANCE_PRECALCULE pres.
+
+    Parameters
+    ----------
+    inference : dict
+        Le resultat de `charger_modeles`.
+    mesures : pandas.DataFrame
+        Les mesures brutes du moteur (cycles 1..n).
+    cycle : int
+        Le cycle t ("maintenant").
+    moteur : int ou None, optionnel
+        Le numero du moteur dans test_FD00X.txt ; None pour un fichier importe (pas de comparaison au fichier
+        precalcule : un numero de moteur importe ne designe pas un moteur test).
+    modeles : list de str ou None, optionnel
+        Les modeles (None : tous les modeles disponibles).
+    dossier_predictions : str ou None, optionnel
+        Dossier des fichiers precalcules (None : celui du contrat).
+
+    Returns
+    -------
+    dict
+        "cycle" (t), "dernier_cycle" (n), "a_un_futur" (Vrai si t < n : il y a des vols a saboter),
+        "nb_cycles_recus" (cycles transmis aux modeles, = t), "mesures_x1000" et "mesures_effacees" (les mesures
+        sabotees, pour le graphique), "tableau" (DataFrame, une ligne par modele : modele, rul_normale,
+        rul_futur_x1000, rul_futur_efface, rul_precalculee, ecart_x1000, ecart_efface, ecart_precalcule,
+        identique_x1000, identique_efface, egal_precalcule), "precalcule_absent" (modele -> raison),
+        "verdict_futur" (bool : tous identiques), "verdict_precalcule" (bool, ou None si aucune comparaison).
+    """
+    cycle = int(cycle)
+    if modeles is None:
+        modeles = list(inference["modeles"].keys())
+    dernier_cycle = int(mesures["time_cycles"].max())
+
+    # 1. prediction de reference : les vraies mesures
+    normale = predire_au_cycle(inference, mesures, cycle, modeles)
+
+    # 2. futur multiplie par 1000
+    mesures_x1000 = saboter_futur(mesures, cycle, "x1000")
+    avec_x1000 = predire_au_cycle(inference, mesures_x1000, cycle, modeles)
+
+    # 3. futur efface
+    mesures_effacees = saboter_futur(mesures, cycle, "efface")
+    avec_effacees = predire_au_cycle(inference, mesures_effacees, cycle, modeles)
+
+    # 4. fichier precalcule : seulement pour un moteur du jeu de test
+    references = {}
+    absents = {}
+    if moteur is None:
+        for modele in modeles:
+            absents[modele] = "fichier importé : aucune prédiction calculée à l'avance pour ce moteur"
+    else:
+        references, absents = predictions_precalculees_moteur(inference["sous_jeu"], moteur, modeles,
+                                                              dossier_predictions)
+
+    # 5. une ligne par modele : les quatre predictions, les ecarts et les verdicts
+    lignes = []
+    for modele in modeles:
+        rul_normale = float(normale["predictions"][modele])
+        rul_x1000 = float(avec_x1000["predictions"][modele])
+        rul_efface = float(avec_effacees["predictions"][modele])
+
+        ligne = {}
+        ligne["modele"] = modele
+        ligne["rul_normale"] = rul_normale
+        ligne["rul_futur_x1000"] = rul_x1000
+        ligne["rul_futur_efface"] = rul_efface
+        ligne["ecart_x1000"] = abs(rul_x1000 - rul_normale)
+        ligne["ecart_efface"] = abs(rul_efface - rul_normale)
+        # egalite STRICTE : le futur ne doit rien changer, pas meme le dernier chiffre
+        ligne["identique_x1000"] = bool(rul_x1000 == rul_normale)
+        ligne["identique_efface"] = bool(rul_efface == rul_normale)
+
+        # comparaison au fichier precalcule (valeur manquante si le fichier ou le cycle manque)
+        ligne["rul_precalculee"] = np.nan
+        ligne["ecart_precalcule"] = np.nan
+        ligne["egal_precalcule"] = None
+        if modele in references:
+            serie = references[modele]
+            if cycle in serie.index:
+                rul_precalculee = float(serie.loc[cycle])
+                ligne["rul_precalculee"] = rul_precalculee
+                ligne["ecart_precalcule"] = abs(rul_normale - rul_precalculee)
+                ligne["egal_precalcule"] = bool(ligne["ecart_precalcule"] <= TOLERANCE_PRECALCULE)
+            else:
+                absents[modele] = f"moteur ou cycle {cycle} absent du fichier précalculé"
+        lignes.append(ligne)
+
+    colonnes = ["modele", "rul_normale", "rul_futur_x1000", "rul_futur_efface", "rul_precalculee", "ecart_x1000",
+                "ecart_efface", "ecart_precalcule", "identique_x1000", "identique_efface", "egal_precalcule"]
+    tableau = pd.DataFrame(lignes, columns=colonnes)
+
+    # verdicts d'ensemble : la preuve du futur vaut pour TOUS les modeles ; celle du fichier, pour ceux compares
+    verdict_futur = True
+    verdict_precalcule = None
+    for ligne in lignes:
+        if not ligne["identique_x1000"] or not ligne["identique_efface"]:
+            verdict_futur = False
+        if ligne["egal_precalcule"] is not None:
+            if verdict_precalcule is None:
+                verdict_precalcule = True
+            if not ligne["egal_precalcule"]:
+                verdict_precalcule = False
+
+    resultat = {}
+    resultat["cycle"] = cycle
+    resultat["dernier_cycle"] = dernier_cycle
+    resultat["a_un_futur"] = bool(cycle < dernier_cycle)
+    resultat["nb_cycles_recus"] = int(normale["nb_cycles_recus"])
+    resultat["mesures_x1000"] = mesures_x1000
+    resultat["mesures_effacees"] = mesures_effacees
+    resultat["tableau"] = tableau
+    resultat["precalcule_absent"] = absents
+    resultat["verdict_futur"] = verdict_futur
+    resultat["verdict_precalcule"] = verdict_precalcule
+    return resultat
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1595,13 +2552,14 @@ def construire_artefacts(sous_jeux=None, forcer=False):
             artefact, message = obtenir_modele_arbres(contexte, modele, None, True, True, forcer)  # models/
             if message != "":
                 print(f"  {sous_jeu} : {message}", flush=True)
-        inference = charger_modeles(sous_jeu, entrainer_si_absent=False)
+        # tous les modeles de la demo (le LSTM seul compris) : chacun est compare a son fichier precalcule
+        inference = charger_modeles(sous_jeu, modeles=MODELES_DEMO, entrainer_si_absent=False)
         moteur = lister_moteurs_test(sous_jeu)[0]
         mesures = mesures_moteur_test(sous_jeu, moteur)["mesures"]
         dernier = int(mesures["time_cycles"].max())
         ecarts, absents = ecarts_aux_predictions_precalculees(inference, moteur, [1, (dernier + 1) // 2, dernier],
                                                                mesures=mesures)
-        for modele in MODELES_INFERENCE:
+        for modele in MODELES_DEMO:
             ligne = {}
             ligne["sous_jeu"] = sous_jeu
             ligne["modele"] = modele

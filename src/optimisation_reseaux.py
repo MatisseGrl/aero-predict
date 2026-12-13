@@ -18,6 +18,13 @@ la MEME methode que les arbres (notebooks 04d, 04e, 04f) :
 Le jeu de test n'est utilise que par `evaluer_sur_test_dernier_cycle`, appele une seule fois a la fin, par
 le script, pour la configuration retenue.
 
+Separation structurelle (exigence EX-10 : le test officiel ne sert jamais a choisir) : chaque preparation
+existe en deux versions. `preparer_tableaux_train` et `preparer_fenetres_train` ne lisent que train_FD00X.txt ;
+`preparer_tableaux` et `preparer_fenetres` y ajoutent le test (memes noms, memes resultats qu'avant) et ne sont
+appelees que par l'evaluation finale. Toute la selection (plis, validation croisee, Optuna) passe par les
+versions "train". Exemple : `preparer_tableaux_train(20)` n'a pas de cle "test" ; `preparer_tableaux(20)` a
+les memes cles qu'avant la separation.
+
 Contenu, dans l'ordre :
 1. preparation des tableaux (une fois par processus et par valeur de k) et des fenetres (une fois par jeu
    d'entrees et longueur), avec la pente glissante comme famille d'entrees candidate (notebook 04e, F2) ;
@@ -214,11 +221,19 @@ ESSAI_RAPIDE = os.environ.get("AERO_ESSAI_RAPIDE") == "1"
 SOUS_JEUX = ["FD001", "FD002", "FD003", "FD004"]
 SOUS_JEU_DEFAUT = "FD001"
 
-# Valeurs candidates de k (ecart a l'etat initial). Seules celles STRICTEMENT plus petites que le plus court
-# moteur test du sous-jeu sont tirees par Optuna (voir `valeurs_ecart_initial`) : FD001 (31 cycles) garde
-# 20, 25 et 30 ; FD002 (21 cycles) seulement 20 ; FD003 (38 cycles) 20, 25 et 30 ; FD004 (19 cycles) aucune,
-# on retombe sur 20 (voir `valeurs_ecart_initial`).
-VALEURS_ECART_INITIAL = [20, 25, 30]
+# Valeurs candidates de k (ecart a l'etat initial) tirees par Optuna, par sous-jeu. Regle d'origine : celles
+# STRICTEMENT plus petites que le plus court moteur test (FD001 : 31 cycles, FD002 : 21, FD003 : 38,
+# FD004 : 19 cycles, aucune ne passe donc on retombe sur 20). Pour que le code de selection ne lise plus le
+# fichier de test, le resultat de cette regle est FIGE ici (verifie contre les donnees par
+# tests/test_exigences.py). Limite assumee : ces bornes viennent bien d'une LONGUEUR de moteur test (jamais
+# d'une RUL ni d'une erreur), relevee une fois ; une fenetre plus longue que le plus court moteur test
+# serait remplie par repetition du 1er cycle.
+VALEURS_ECART_INITIAL_PAR_SOUS_JEU = {
+    "FD001": [20, 25, 30],
+    "FD002": [20],
+    "FD003": [20, 25, 30],
+    "FD004": [20],
+}
 
 # Caches du processus : la preparation des donnees (~15 s) n'est faite qu'une fois par processus pour un
 # meme (sous-jeu, k, pente). Les fenetres sont paresseuses (src.deep_learning.FenetresParesseuses :
@@ -226,8 +241,10 @@ VALEURS_ECART_INITIAL = [20, 25, 30]
 # tenseur 3D complet) ; on ne garde quand meme que le DERNIER jeu d'entrees demande. Constate le
 # 2026-11-06 avec les tenseurs complets : 15 processus sur FD002 saturaient les 31 Go de la machine.
 # Chaque processus a ses propres caches (rien n'est partage entre processus).
-_CACHE_TABLEAUX = {}
-_CACHE_FENETRES = {}
+_CACHE_TABLEAUX_TRAIN = {}  # preparation du train seul (la seule que la selection a le droit d'utiliser)
+_CACHE_TABLEAUX = {}  # preparation train + test (evaluation finale)
+_CACHE_FENETRES = {}  # fenetres du train seul
+_CACHE_FENETRES_TEST = {}  # fenetres train + test (evaluation finale)
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -328,15 +345,97 @@ def verifier_sous_jeu(sous_jeu):
         raise ValueError(f"Sous-jeu inconnu : {sous_jeu!r} (choix possibles : {SOUS_JEUX}).")
 
 
+def preparer_tableaux_train(ecart_initial, pente=None, sous_jeu=SOUS_JEU_DEFAUT):
+    """
+    Prepare (une fois par processus) le TRAIN seul d'un sous-jeu pour une valeur de k donnee : aucun fichier de test n'est lu.
+
+    Reprend a l'identique la partie "train" de `preparer_donnees` de scripts/entrainer_deep_learning.py :
+    src/features.py pour FD001, src/sous_jeux.py pour FD002 a FD004 (normalisation, par regime si besoin,
+    lissage, RUL plafonnee, ecart a l'etat initial), puis time_cycles / 100, puis min-max de l'ecart initial
+    appris sur le TRAIN. Si `pente` est donne, ajoute aussi la pente glissante de chaque capteur, mise a
+    l'echelle de la meme facon. C'est la seule preparation que le code de selection peut appeler.
+
+    Parameters
+    ----------
+    ecart_initial : int ou None
+        k de l'ecart a l'etat initial (20 au notebook 03b), None pour ne pas le calculer.
+    pente : int ou None, optionnel
+        Fenetre de la pente glissante, None (defaut) pour ne pas la calculer.
+    sous_jeu : str, optionnel
+        "FD001" (defaut) a "FD004".
+
+    Returns
+    -------
+    dict
+        "train" (DataFrame), "capteurs", "colonnes_ecart" et "colonnes_pente" (mises a l'echelle),
+        "min_max_ecart_initial" (bornes min-max de l'ecart initial apprises sur le train, ou None),
+        "y" (RUL plafonnee du train), "groups", "X" (features des arbres, pour calculer_plis), et
+        "suite_test" : ce que `preparer_tableaux` reutilise pour preparer le test (le contexte du train,
+        les noms des colonnes brutes et les bornes apprises sur le train ; aucune donnee de test).
+    """
+    verifier_sous_jeu(sous_jeu)
+    cle = (sous_jeu, ecart_initial, pente)
+    if cle in _CACHE_TABLEAUX_TRAIN:  # deja prepare dans ce processus
+        return _CACHE_TABLEAUX_TRAIN[cle]
+
+    # imports tardifs : ne chargent les donnees que si besoin
+    if sous_jeu == "FD001":
+        from src.features import preparer_train
+        contexte = preparer_train(fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
+        capteurs = contexte["sensor_cols_restants"]
+    else:
+        from src.sous_jeux import preparer_sous_jeu_train
+        contexte = preparer_sous_jeu_train(sous_jeu, fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
+        capteurs = contexte["capteurs"]
+    train = ajouter_time_cycles_echelle(contexte["train"])
+    colonnes_ecart_brutes = contexte["colonnes_ecart_initial"]
+
+    # ecart a l'etat initial : bornes min-max apprises sur le train
+    colonnes_ecart = []
+    bornes = None
+    if ecart_initial is not None:
+        bornes = apprendre_min_max(train, colonnes_ecart_brutes)
+        train, colonnes_ecart = appliquer_min_max(train, colonnes_ecart_brutes, bornes)
+
+    # pente glissante (famille F2 du notebook 04e) : meme traitement
+    colonnes_pente = []
+    colonnes_pente_brutes = []
+    bornes_pente = None
+    if pente is not None:
+        train, colonnes_pente_brutes = ajouter_pente_glissante(train, capteurs, pente)
+        bornes_pente = apprendre_min_max(train, colonnes_pente_brutes)
+        train, colonnes_pente = appliquer_min_max(train, colonnes_pente_brutes, bornes_pente)
+
+    suite_test = {}  # de quoi preparer le test plus tard : que des choses apprises sur le train
+    contexte_pour_le_test = dict(contexte)  # copie legere : on ecarte le DataFrame du train, inutile pour preparer le test (memoire)
+    contexte_pour_le_test.pop("train", None)
+    suite_test["contexte"] = contexte_pour_le_test
+    suite_test["colonnes_ecart_brutes"] = colonnes_ecart_brutes
+    suite_test["bornes_ecart"] = bornes
+    suite_test["colonnes_pente_brutes"] = colonnes_pente_brutes
+    suite_test["bornes_pente"] = bornes_pente
+
+    tableaux = {}
+    tableaux["train"] = train
+    tableaux["capteurs"] = capteurs
+    tableaux["colonnes_ecart"] = colonnes_ecart
+    tableaux["colonnes_pente"] = colonnes_pente
+    tableaux["min_max_ecart_initial"] = bornes  # bornes du train, a garder avec les poids (prediction)
+    tableaux["y"] = train["RUL_cappee"].to_numpy(dtype=float)
+    tableaux["groups"] = train["unit_number"].to_numpy()
+    tableaux["X"] = contexte["X"]
+    tableaux["suite_test"] = suite_test
+    _CACHE_TABLEAUX_TRAIN[cle] = tableaux
+    return tableaux
+
+
 def preparer_tableaux(ecart_initial, pente=None, sous_jeu=SOUS_JEU_DEFAUT):
     """
-    Prepare (une fois par processus) le train et le test d'un sous-jeu pour une valeur de k donnee.
+    Prepare (une fois par processus) le train ET le test d'un sous-jeu pour une valeur de k donnee.
 
-    Reprend a l'identique `preparer_donnees` de scripts/entrainer_deep_learning.py : src/features.py pour
-    FD001, src/sous_jeux.py pour FD002 a FD004 (normalisation, par regime si besoin, lissage, RUL plafonnee,
-    ecart a l'etat initial), puis time_cycles / 100, puis min-max de l'ecart initial appris sur le TRAIN
-    seulement. Si `pente` est donne, ajoute aussi la pente glissante de chaque capteur, mise a l'echelle de
-    la meme facon (bornes du train).
+    Le train vient de `preparer_tableaux_train` ; le test est prepare ici avec les memes transformations,
+    bornes min-max du train comprises. A n'appeler que pour evaluer (evaluation finale, predictions de test,
+    demonstration), jamais pour choisir : le code de selection utilise `preparer_tableaux_train`.
 
     Parameters
     ----------
@@ -360,60 +459,37 @@ def preparer_tableaux(ecart_initial, pente=None, sous_jeu=SOUS_JEU_DEFAUT):
     if cle in _CACHE_TABLEAUX:  # deja prepare dans ce processus
         return _CACHE_TABLEAUX[cle]
 
+    base = preparer_tableaux_train(ecart_initial, pente, sous_jeu=sous_jeu)
+    suite = base["suite_test"]
+
     # imports tardifs : ne chargent les donnees que si besoin
     if sous_jeu == "FD001":
-        from src.features import preparer_test, preparer_train
-        contexte_train = preparer_train(fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
-        contexte_test = preparer_test(contexte_train)  # memes calculs, moteur test par moteur test
-        train_brut = contexte_train["train"]
-        test_brut = contexte_test["test"]
-        capteurs = contexte_train["sensor_cols_restants"]
-        colonnes_ecart_brutes = contexte_train["colonnes_ecart_initial"]
-        X = contexte_train["X"]
-        y_test_vraie = contexte_test["y_test_vraie"]
-        moteurs_test = contexte_test["moteurs_test"]
+        from src.features import preparer_test
+        contexte_test = preparer_test(suite["contexte"])  # memes calculs, moteur test par moteur test
     else:
-        from src.sous_jeux import preparer_sous_jeu
-        contexte = preparer_sous_jeu(sous_jeu, fenetre=5, plafond=PLAFOND_RUL, ecart_initial=ecart_initial)
-        train_brut = contexte["train"]
-        test_brut = contexte["test"]
-        capteurs = contexte["capteurs"]
-        colonnes_ecart_brutes = contexte["colonnes_ecart_initial"]
-        X = contexte["X"]
-        y_test_vraie = contexte["y_test_vraie"]
-        moteurs_test = contexte["moteurs_test"]
-    train = ajouter_time_cycles_echelle(train_brut)
-    test = ajouter_time_cycles_echelle(test_brut)
+        from src.sous_jeux import ajouter_test_au_contexte
+        contexte_test = ajouter_test_au_contexte(suite["contexte"])
+    test = ajouter_time_cycles_echelle(contexte_test["test"])
 
-    # ecart a l'etat initial : bornes min-max apprises sur le train, appliquees telles quelles au test
-    colonnes_ecart = []
-    bornes = None
-    if ecart_initial is not None:
-        bornes = apprendre_min_max(train, colonnes_ecart_brutes)
-        train, colonnes_ecart = appliquer_min_max(train, colonnes_ecart_brutes, bornes)
-        test, _ = appliquer_min_max(test, colonnes_ecart_brutes, bornes)
-
-    # pente glissante (famille F2 du notebook 04e) : meme traitement
-    colonnes_pente = []
+    # les bornes min-max apprises sur le train, appliquees telles quelles au test
+    if base["min_max_ecart_initial"] is not None:
+        test, _ = appliquer_min_max(test, suite["colonnes_ecart_brutes"], suite["bornes_ecart"])
     if pente is not None:
-        train, colonnes_pente_brutes = ajouter_pente_glissante(train, capteurs, pente)
-        test, _ = ajouter_pente_glissante(test, capteurs, pente)
-        bornes_pente = apprendre_min_max(train, colonnes_pente_brutes)
-        train, colonnes_pente = appliquer_min_max(train, colonnes_pente_brutes, bornes_pente)
-        test, _ = appliquer_min_max(test, colonnes_pente_brutes, bornes_pente)
+        test, _ = ajouter_pente_glissante(test, base["capteurs"], pente)
+        test, _ = appliquer_min_max(test, suite["colonnes_pente_brutes"], suite["bornes_pente"])
 
     tableaux = {}
-    tableaux["train"] = train
+    tableaux["train"] = base["train"]
     tableaux["test"] = test
-    tableaux["capteurs"] = capteurs
-    tableaux["colonnes_ecart"] = colonnes_ecart
-    tableaux["colonnes_pente"] = colonnes_pente
-    tableaux["min_max_ecart_initial"] = bornes  # bornes du train, a garder avec les poids (prediction)
-    tableaux["y"] = train["RUL_cappee"].to_numpy(dtype=float)
-    tableaux["groups"] = train["unit_number"].to_numpy()
-    tableaux["X"] = X
-    tableaux["y_test_vraie"] = np.asarray(y_test_vraie, dtype=float)
-    tableaux["moteurs_test"] = np.asarray(moteurs_test)
+    tableaux["capteurs"] = base["capteurs"]
+    tableaux["colonnes_ecart"] = base["colonnes_ecart"]
+    tableaux["colonnes_pente"] = base["colonnes_pente"]
+    tableaux["min_max_ecart_initial"] = base["min_max_ecart_initial"]
+    tableaux["y"] = base["y"]
+    tableaux["groups"] = base["groups"]
+    tableaux["X"] = base["X"]
+    tableaux["y_test_vraie"] = np.asarray(contexte_test["y_test_vraie"], dtype=float)
+    tableaux["moteurs_test"] = np.asarray(contexte_test["moteurs_test"])
     _CACHE_TABLEAUX[cle] = tableaux
     return tableaux
 
@@ -449,10 +525,50 @@ def colonnes_des_entrees(tableaux, entrees):
     return lister_colonnes_entree(colonnes_capteurs, True, colonnes_supplementaires=supplementaires)
 
 
+def preparer_fenetres_train(entrees, sous_jeu=SOUS_JEU_DEFAUT):
+    """
+    Construit les fenetres du TRAIN seul pour une description d'entrees (le test n'est pas lu ; seul le
+    dernier jeu demande reste en cache, voir _CACHE_FENETRES).
+
+    Parameters
+    ----------
+    entrees : dict
+        "longueur", "ecart_initial", "capteurs", "pente" (voir `colonnes_des_entrees`).
+    sous_jeu : str, optionnel
+        "FD001" (defaut) a "FD004".
+
+    Returns
+    -------
+    dict
+        "fenetres", "y", "groups", "X", "colonnes_entree".
+    """
+    cle = (sous_jeu, entrees["longueur"], entrees.get("ecart_initial"), entrees.get("capteurs", True), entrees.get("pente"))
+    if cle in _CACHE_FENETRES:
+        return _CACHE_FENETRES[cle]
+    _CACHE_FENETRES.clear()  # un seul jeu de fenetres en memoire par processus
+
+    tableaux = preparer_tableaux_train(entrees.get("ecart_initial"), entrees.get("pente"), sous_jeu=sous_jeu)
+    colonnes = colonnes_des_entrees(tableaux, entrees)
+    # memes fenetres que construire_fenetres (03b), construites a la demande (voir _CACHE_FENETRES)
+    fenetres, _, _, _ = construire_fenetres_paresseuses(tableaux["train"], colonnes, longueur=entrees["longueur"])
+
+    donnees = {}
+    donnees["fenetres"] = fenetres
+    donnees["y"] = tableaux["y"]
+    donnees["groups"] = tableaux["groups"]
+    donnees["X"] = tableaux["X"]
+    donnees["colonnes_entree"] = colonnes
+    _CACHE_FENETRES[cle] = donnees
+    return donnees
+
+
 def preparer_fenetres(entrees, sous_jeu=SOUS_JEU_DEFAUT):
     """
-    Construit les fenetres du train et du test pour une description d'entrees (seul le dernier jeu
-    demande reste en cache, voir _CACHE_FENETRES).
+    Construit les fenetres du train ET du test pour une description d'entrees (seul le dernier jeu
+    demande reste en cache, voir _CACHE_FENETRES_TEST).
+
+    Le train vient de `preparer_fenetres_train` ; le test est ajoute ici. A n'appeler que pour evaluer
+    (predictions de test), jamais pour choisir.
 
     Parameters
     ----------
@@ -468,27 +584,26 @@ def preparer_fenetres(entrees, sous_jeu=SOUS_JEU_DEFAUT):
         "moteurs_test", "colonnes_entree".
     """
     cle = (sous_jeu, entrees["longueur"], entrees.get("ecart_initial"), entrees.get("capteurs", True), entrees.get("pente"))
-    if cle in _CACHE_FENETRES:
-        return _CACHE_FENETRES[cle]
-    _CACHE_FENETRES.clear()  # un seul jeu de fenetres en memoire par processus
+    if cle in _CACHE_FENETRES_TEST:
+        return _CACHE_FENETRES_TEST[cle]
+    _CACHE_FENETRES_TEST.clear()  # un seul jeu de fenetres en memoire par processus
 
+    donnees_train = preparer_fenetres_train(entrees, sous_jeu=sous_jeu)
     tableaux = preparer_tableaux(entrees.get("ecart_initial"), entrees.get("pente"), sous_jeu=sous_jeu)
-    colonnes = colonnes_des_entrees(tableaux, entrees)
-    # memes fenetres que construire_fenetres (03b), construites a la demande (voir _CACHE_FENETRES)
-    fenetres, _, _, _ = construire_fenetres_paresseuses(tableaux["train"], colonnes, longueur=entrees["longueur"])
-    fenetres_test, _, _, _ = construire_fenetres_paresseuses(tableaux["test"], colonnes, longueur=entrees["longueur"])
+    fenetres_test, _, _, _ = construire_fenetres_paresseuses(
+        tableaux["test"], donnees_train["colonnes_entree"], longueur=entrees["longueur"])
 
     donnees = {}
-    donnees["fenetres"] = fenetres
-    donnees["y"] = tableaux["y"]
-    donnees["groups"] = tableaux["groups"]
-    donnees["X"] = tableaux["X"]
+    donnees["fenetres"] = donnees_train["fenetres"]
+    donnees["y"] = donnees_train["y"]
+    donnees["groups"] = donnees_train["groups"]
+    donnees["X"] = donnees_train["X"]
     donnees["fenetres_test"] = fenetres_test
     donnees["test"] = tableaux["test"]
     donnees["y_test_vraie"] = tableaux["y_test_vraie"]
     donnees["moteurs_test"] = tableaux["moteurs_test"]
-    donnees["colonnes_entree"] = colonnes
-    _CACHE_FENETRES[cle] = donnees
+    donnees["colonnes_entree"] = donnees_train["colonnes_entree"]
+    _CACHE_FENETRES_TEST[cle] = donnees
     return donnees
 
 
@@ -666,7 +781,7 @@ def plis_sous_jeu(graine_plis=GRAINE_PLIS, sous_jeu=SOUS_JEU_DEFAUT):
     list de (numpy.ndarray, numpy.ndarray)
         Les plis (idx_train, idx_val).
     """
-    tableaux = preparer_tableaux(20, sous_jeu=sous_jeu)  # les plis ne dependent que des lignes et des moteurs
+    tableaux = preparer_tableaux_train(20, sous_jeu=sous_jeu)  # les plis ne dependent que des lignes et des moteurs
     return calculer_plis(tableaux["X"], tableaux["y"], tableaux["groups"], n_splits=N_PLIS, random_state=graine_plis)
 
 
@@ -683,7 +798,7 @@ def entrainer_un_pli(config, donnees, idx_train, idx_val, graine=GRAINE):
     config : dict
         La configuration du reseau.
     donnees : dict
-        Le resultat de `preparer_fenetres`.
+        Le resultat de `preparer_fenetres_train` (ou de `preparer_fenetres`).
     idx_train, idx_val : numpy.ndarray
         Les lignes d'entrainement et de validation du pli.
     graine : int, optionnel
@@ -760,7 +875,7 @@ def evaluer_config_cv(config, graine_plis=GRAINE_PLIS, graine=GRAINE, apres_chaq
         "rmse_cv_moyen", "rmse_par_pli", "meilleures_epoques", "oof" (predictions hors-pli, une par ligne
         du train), "duree_s".
     """
-    donnees = preparer_fenetres(config["entrees"], sous_jeu=sous_jeu)
+    donnees = preparer_fenetres_train(config["entrees"], sous_jeu=sous_jeu)
     plis = plis_sous_jeu(graine_plis, sous_jeu=sous_jeu)
     oof = np.full(len(donnees["y"]), np.nan)  # une prediction hors-pli par ligne du train
     rmse_par_pli = []
@@ -801,7 +916,7 @@ def executer_tache_pli(tache):
     """
     torch.set_num_threads(1)  # 1 coeur par apprentissage (voir src/deep_learning.py)
     sous_jeu = tache.get("sous_jeu", SOUS_JEU_DEFAUT)
-    donnees = preparer_fenetres(tache["config"]["entrees"], sous_jeu=sous_jeu)
+    donnees = preparer_fenetres_train(tache["config"]["entrees"], sous_jeu=sous_jeu)
     idx_train, idx_val = plis_sous_jeu(tache["graine_plis"], sous_jeu=sous_jeu)[tache["numero_pli"]]
     resultat = entrainer_un_pli(tache["config"], donnees, idx_train, idx_val, graine=tache["graine"])
     sortie = dict(tache)
@@ -838,7 +953,7 @@ def entrainer_modele_final(config, nb_epoques, graine=GRAINE, sous_jeu=SOUS_JEU_
     torch.set_num_threads(1)
     if ESSAI_RAPIDE:  # verification du script seulement : 1 epoque
         nb_epoques = 1
-    donnees = preparer_fenetres(config["entrees"], sous_jeu=sous_jeu)
+    donnees = preparer_fenetres_train(config["entrees"], sous_jeu=sous_jeu)  # l'entrainement n'a pas besoin du test
     reglages = config["reglages"]
     modele = construire_reseau(config, donnees["fenetres"].shape[2], graine=graine)
     entrainer_modele(
@@ -942,12 +1057,13 @@ def reglages_apprentissage_essai(essai):
 
 def valeurs_ecart_initial(sous_jeu=SOUS_JEU_DEFAUT):
     """
-    Valeurs de k que Optuna peut tirer pour un sous-jeu : celles de VALEURS_ECART_INITIAL strictement plus
-    petites que le nombre de cycles du plus court moteur test.
+    Valeurs de k que Optuna peut tirer pour un sous-jeu : celles de VALEURS_ECART_INITIAL_PAR_SOUS_JEU.
 
     Meme regle que pour FD001 (docs/04_pistes_non_retenues.md : k ne depasse pas 30, le plus court moteur
-    test a 31 cycles). FD002 : 21 cycles, donc k = 20 seulement. Si aucune valeur ne passe (FD004, 19
-    cycles), on garde 20, la valeur deja appliquee a ce sous-jeu par le notebook 03b.
+    test a 31 cycles), mais lue dans une table figee et non plus calculee sur le fichier de test : la
+    selection ne charge ainsi aucune donnee de test (exigence EX-10). FD002 : 21 cycles, donc k = 20
+    seulement. FD004 (19 cycles) : aucune valeur ne passe, on garde 20, la valeur deja appliquee a ce
+    sous-jeu par le notebook 03b.
 
     Parameters
     ----------
@@ -957,16 +1073,12 @@ def valeurs_ecart_initial(sous_jeu=SOUS_JEU_DEFAUT):
     Returns
     -------
     list de int
-        Les valeurs possibles de k.
+        Les valeurs possibles de k (une copie : modifier le resultat ne change pas la table).
     """
-    test = preparer_tableaux(20, sous_jeu=sous_jeu)["test"]
-    plus_court = int(test.groupby("unit_number")["time_cycles"].max().min())  # cycles du plus court moteur test
+    verifier_sous_jeu(sous_jeu)
     valeurs = []
-    for k in VALEURS_ECART_INITIAL:
-        if k < plus_court:
-            valeurs.append(k)
-    if len(valeurs) == 0:
-        valeurs.append(20)
+    for k in VALEURS_ECART_INITIAL_PAR_SOUS_JEU[sous_jeu]:
+        valeurs.append(k)
     return valeurs
 
 

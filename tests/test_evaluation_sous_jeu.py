@@ -49,6 +49,13 @@ from src import figures_resultats as fr  # noqa: E402
 from src import inference as inf  # noqa: E402
 from src.contrat_predictions import SOUS_JEUX, VARIABLE_ENV_DOSSIER  # noqa: E402
 
+# references de XGBoost final par plateforme : definies une seule fois, dans le script de generation (ADR-0011, « Proposee »)
+sys.path.insert(0, os.path.join(RACINE_DEPOT, "scripts"))
+from generer_predictions_arbres import (  # noqa: E402
+    ATTENDU_FD001_FINAL, JEU_CANDIDAT, REFERENCES_FD001_FINAL_PAR_PLATEFORME, TOLERANCE_ARRONDI_NASA,
+    TOLERANCE_ARRONDI_RMSE, choisir_reference,
+)
+
 import matplotlib.pyplot as plt  # noqa: E402
 
 TOLERANCE_EGALITE = 1e-4  # cycles : meme tolerance que tests/test_anti_triche.py
@@ -185,13 +192,13 @@ def test_evaluer_fd001_chiffres_de_reference():
     evaluation = es.evaluer_sous_jeu("FD001")
     assert evaluation["modeles"] == ["reference_naive", "random_forest", "xgboost_phase3", "lightgbm", "lstm", "cnn1d"]
 
-    # test officiel, contre la RUL brute : (RMSE, score NASA, surestimes > 20). Plan 9.2 : XGBoost 12,73 sur la
-    # machine de Matisse (1 coeur) ; 12,78 sur cette machine (regeneration du 2026-11-07, ecart signale).
+    # test officiel, contre la RUL brute : (RMSE, score NASA, surestimes > 20). XGBoost : 12,73 sur la machine
+    # de Matisse, 12,78 sur le Mac arm64, 12,44 sur Linux x86_64 ; il est controle en fin de test, contre la
+    # reference de la plateforme (ADR-0011), pas ici.
     # Reseaux : ceux du notebook 04h (journal du plan, 2026-11-07), pas les chiffres 03b de la section 9.2.
     attendus_test = {
         "reference_naive": (43.07, 33629.2, 41),
         "random_forest": (13.14, 243.3, 3),
-        "xgboost_phase3": (12.78, 232.5, 2),
         "lightgbm": (12.76, 234.6, 3),
         "lstm": (11.16, 227.2, 4),
         "cnn1d": (11.68, 189.3, 4),
@@ -204,13 +211,13 @@ def test_evaluer_fd001_chiffres_de_reference():
         assert int(brute.loc[cle, "surestimes"]) == surestimes_attendus, cle
 
     # RMSE contre la RUL plafonnee a 125
-    attendus_plafonnee = {"xgboost_phase3": 11.46, "lightgbm": 11.50, "random_forest": 11.84, "lstm": 10.09, "cnn1d": 10.33}
+    attendus_plafonnee = {"lightgbm": 11.50, "random_forest": 11.84, "lstm": 10.09, "cnn1d": 10.33}
     plafonnee = evaluation["regression"]["test_plafonnee"].set_index("cle")
     for cle in attendus_plafonnee:
         assert round(float(plafonnee.loc[cle, "rmse"]), 2) == attendus_plafonnee[cle], cle
 
     # validation croisee : arbres (reglages finaux, GroupKFold 5 plis graine 42), reseaux (04h, 3 decoupages neufs)
-    attendus_cv = {"reference_naive": 41.69, "random_forest": 9.95, "xgboost_phase3": 9.12, "lightgbm": 9.06,
+    attendus_cv = {"reference_naive": 41.69, "random_forest": 9.95, "lightgbm": 9.06,
                    "lstm": 7.38, "cnn1d": 8.30, "Ridge": 16.95}
     validation = evaluation["validation"]["tableau"].set_index("cle")
     for cle in attendus_cv:
@@ -228,6 +235,26 @@ def test_evaluer_fd001_chiffres_de_reference():
     assert evaluation["donnees"]["nb_rul_vraie_sup_plafond"] == 11
     assert round(evaluation["donnees"]["plancher_rmse_rul_brute"], 2) == 3.74
     assert evaluation["donnees"]["nb_features_arbres"] == 31
+
+    # XGBoost final, en dernier pour que les autres modeles soient controles meme sur une plateforme non referencee :
+    # controle serre (arrondi seulement) autour de la reference de CETTE plateforme ; un changement du XGBoost de FD001
+    # sur cette machine fait echouer le test
+    choix = choisir_reference("xgboost_phase3", JEU_CANDIDAT, attendus=ATTENDU_FD001_FINAL,
+                              references_plateforme=REFERENCES_FD001_FINAL_PAR_PLATEFORME)
+    if choix["type"] != "plateforme_referencee":
+        nom_plateforme = f"{choix['plateforme'][0]}/{choix['plateforme'][1]}"
+        pytest.skip(f"XGBoost FD001 non controle : plateforme {nom_plateforme} sans reference "
+                    f"(REFERENCES_XGBOOST_FINAL_PAR_PLATEFORME, scripts/generer_predictions_arbres.py ; ADR-0011)")
+    reference = choix["reference"]
+    ecart_rmse = float(brute.loc["xgboost_phase3", "rmse"]) - reference["rmse"]
+    ecart_nasa = float(brute.loc["xgboost_phase3", "nasa_somme"]) - reference["score_nasa"]
+    assert abs(ecart_rmse) <= TOLERANCE_ARRONDI_RMSE, f"XGBoost FD001 : RMSE, ecart {ecart_rmse:+.4f}"
+    assert abs(ecart_nasa) <= TOLERANCE_ARRONDI_NASA, f"XGBoost FD001 : score NASA, ecart {ecart_nasa:+.2f}"
+    assert int(brute.loc["xgboost_phase3", "surestimes"]) == reference["nb_surestimes"]
+    ecart_plafonnee = float(plafonnee.loc["xgboost_phase3", "rmse"]) - reference["rmse_plafonnee"]
+    assert abs(ecart_plafonnee) <= TOLERANCE_ARRONDI_RMSE, f"XGBoost FD001 : RMSE plafonnee, ecart {ecart_plafonnee:+.4f}"
+    ecart_cv = float(validation.loc["xgboost_phase3", "rmse_cv_moyen"]) - reference["rmse_cv"]
+    assert abs(ecart_cv) <= TOLERANCE_ARRONDI_RMSE, f"XGBoost FD001 : RMSE validation croisee, ecart {ecart_cv:+.4f}"
 
 
 @pytest.mark.parametrize("sous_jeu", SOUS_JEUX)

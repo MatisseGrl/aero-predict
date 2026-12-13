@@ -7,6 +7,8 @@ parametres de cette perte et les hyperparametres. Les scripts (scripts/generer_p
 l'inference en direct (src/inference.py) et les notebooks construisent leurs modeles a partir de ces
 configurations, au lieu de recopier les reglages a la main. La configuration de reference est
 CONFIG_PHASE3 : le XGBoost de la Phase 3 (notebook 03).
+Les notebooks cites dans ce module (03, 04e, 04f, 04g, 05) sont supprimes depuis la reorganisation (ADR-0008),
+consultables au tag git v1-avant-reorganisation.
 
 Schema d'une configuration (un dictionnaire Python) :
 
@@ -84,6 +86,7 @@ CONFIG_PHASE3 = {
     "regle_de_choix": "baseline Phase 3",
     "metriques_cv": {},
     "metriques_test": {},
+    # notebook supprime, consultable au tag git v1-avant-reorganisation (ADR-0008)
     "source": "notebooks/03_modelisation.ipynb",
     "date": "2026-09-30",
 }
@@ -128,6 +131,7 @@ CONFIG_XGBOOST_FINAL = {
     "metriques_cv": {},
     # FD001 sur 1 coeur, comme le modele final du script des arbres (12,70 / 220,0 au 04g, sur 16 coeurs)
     "metriques_test": {"rmse": 12.73, "score_nasa": 223.5, "nb_surestimes": 2},
+    # notebook supprime, consultable au tag git v1-avant-reorganisation (ADR-0008)
     "source": "notebooks/04f_modele_final.ipynb",
     "date": "2026-11-05",
 }
@@ -148,6 +152,7 @@ CONFIG_LIGHTGBM_FINAL = {
     "regle_de_choix": "Optuna 40 essais (notebook 04g)",
     "metriques_cv": {},
     "metriques_test": {"rmse": 12.76, "score_nasa": 234.6, "nb_surestimes": 3},  # FD001, notebook 04g
+    # notebook supprime, consultable au tag git v1-avant-reorganisation (ADR-0008)
     "source": "notebooks/04g_comparaison_modeles.ipynb",
     "date": "2026-11-05",
 }
@@ -165,6 +170,7 @@ CONFIG_RANDOM_FOREST_FINAL = {
     "regle_de_choix": "Optuna 40 essais (notebook 04g)",
     "metriques_cv": {},
     "metriques_test": {"rmse": 13.14, "score_nasa": 243.3, "nb_surestimes": 3},  # FD001, notebook 04g
+    # notebook supprime, consultable au tag git v1-avant-reorganisation (ADR-0008)
     "source": "notebooks/04g_comparaison_modeles.ipynb",
     "date": "2026-11-05",
 }

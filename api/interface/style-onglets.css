@@ -1,0 +1,34 @@
+/* style-onglets.css : styles propres aux onglets Modèles, Explication et Supervision (chargé après style.css).
+   Même règle que style.css : couleurs lues dans les jetons de :root (var(--...)), aucune couleur écrite en dur,
+   aucune ressource externe, aucune animation (le seul mouvement de la page est le rejeu du moteur). */
+
+/* ---------- Modèles : vue d'ensemble et détail ---------- */
+.tableau-vue td, .tableau-vue th[scope="col"] { font-family: var(--police-chiffres); font-variant-numeric: tabular-nums; }
+.tableau-vue th[scope="row"] { font-family: var(--police); }
+.tableau-vue th:nth-child(n+2), .tableau-vue td:nth-child(n+2) { width: 16%; white-space: nowrap; }
+#comp-vue { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.tableau-vue th[scope="row"] .badge { margin-left: 8px; font-size: var(--t-petit); }
+.tableau-vue td.case-meilleure { font-weight: 800; color: var(--encre); }
+.tableau-vue td.case-vide { font-family: var(--police); font-style: italic; color: var(--encre-douce); }
+.comp-detail { display: grid; gap: 12px; min-width: 0; }
+.comp-detail .barre-comparaison { width: fit-content; max-width: 100%; }
+.section-comparaison .fiche-titre { font-size: var(--t-texte); }
+.section-comparaison h5 { font-size: var(--t-texte); margin-top: 6px; }
+
+/* ---------- Explication ---------- */
+.exp-barre .bouton-principal { margin-left: auto; }
+.exp-principal .notice-titre { font-size: var(--t-texte); }
+#exp-vide-bloc[hidden] { display: none; }
+.exp-global .fiche-titre { font-size: var(--t-1); }
+
+/* ---------- Supervision : espace de l'exploitant, plus sobre ---------- */
+.sup-bloc .fiche-titre { font-size: var(--t-texte); }
+.sup-bloc .fiche-titre span:empty { display: none; }
+#panneau-supervision .exp-barre { border: 0; padding: 0; background: transparent; }
+#panneau-supervision .details { margin-top: 6px; }
+#panneau-supervision .sup-bloc .vide { padding: 12px; }
+
+@media (max-width: 720px) {
+  .exp-barre .bouton-principal { margin-left: 0; }
+  .tableau-vue th, .tableau-vue td { padding: 6px 8px; }
+}

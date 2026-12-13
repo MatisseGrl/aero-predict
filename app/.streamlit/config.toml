@@ -1,13 +1,20 @@
-# Reglages Streamlit du tableau de bord (lus automatiquement car ce dossier est a cote du script principal).
-# Theme clair, contraste eleve et police un peu plus grande : pense pour un videoprojecteur.
+# Reglages Streamlit de l'application Aero Predict. Ce fichier est lu automatiquement, car ce dossier est a cote du
+# script principal (app/tableau_de_bord.py), quel que soit le dossier d'ou l'on lance l'application.
+# Theme clair, contraste eleve, taille un peu plus grande : pense pour un videoprojecteur.
 
 [theme]
 base = "light"
+# bleu de la palette Okabe et Ito (contraste 5 pour 1 sur blanc) ; le rouge reste reserve au danger
 primaryColor = "#0072B2"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F2F4F7"
-textColor = "#111111"
+textColor = "#14181F"
+borderColor = "#C9D1DA"
+# police Source Sans fournie avec Streamlit, servie localement : rien n'est charge depuis Internet
+font = "sans-serif"
+codeFont = "monospace"
 baseFontSize = 17
+baseRadius = "0.6rem"
 # marge au-dessus du contenu reduite (8rem par defaut avec le menu en haut) : plus de place pour les graphiques
 paddingTop = "1rem"
 
