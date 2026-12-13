@@ -12,6 +12,16 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-13 — Plateforme web V4
+
+Benjamin a regroupé les sources de la [plateforme](../plateforme/README.md) dans un dossier autonome pour que l’équipe puisse modifier le site publié, l’API FastAPI, les modèles 3D et les tests. Les notebooks, les scripts d’entraînement et le prototype Streamlit restent en place. Cette livraison ne clôture pas à elle seule une phase du projet.
+
+La prévision utilise les cinq LSTM du jeu sélectionné. Les contributions SHAP décrivent XGBoost. La version Azure enregistre les données des comptes dans SQLite et synchronise les écritures avec un blob privé. Les comptes et les fichiers importés sont absents du dépôt.
+
+Les 54 tests de la plateforme passent en local. Pendant la recette du déploiement, les données, une session privée et le fichier de 574 relevés ont été retrouvés après arrêt et redémarrage du service Azure. Les [instructions de recette](../plateforme/deploiement/README.md) permettent à l’équipe de reproduire ces contrôles.
+
+### 2026-11-08 — Réorganisation des notebooks
+
 - **Qui** : Matisse (avec Claude Code)
 - **Date** : 2026-11-08
 - **Quoi** : étape E du plan de réorganisation ([`docs/plan_refonte_notebooks.md`](plan_refonte_notebooks.md)) : les 14 anciens notebooks (01_eda_preparation, 01b, 02_target_engineering, 03_modelisation, 03b, 04a à 04h, 05) sont retirés de `notebooks/`, qui ne contient plus que `01_donnees`, `02_choix_du_modele`, `resultats/` (`_modele` et `FD001` à `FD004`) et `evolution`. Décision : [ADR-0008](decisions/0008-organisation-des-notebooks.md).

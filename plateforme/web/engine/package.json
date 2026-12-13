@@ -1,0 +1,15 @@
+{
+  "name": "engine",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node compile.cjs",
+    "preview": "python3 preview.py",
+    "bake": "clang++ -O3 -std=c++17 -ffast-math bake.cpp -o bake && node bake.cjs 256 && node compile.cjs && python3 posters.py && node compile.cjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  },
+  "private": true
+}

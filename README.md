@@ -1,5 +1,9 @@
 # Aero Predict
 
+**[Open the live application](https://aero-predict-blush.vercel.app/) · [Run and edit the platform](plateforme/README.md) · [API and deployment](plateforme/deploiement/README.md)**
+
+The deployed application lives in [`plateforme/`](plateforme/). It includes the editable web interface, the 3D engine, the FastAPI service, the trained models and a sample CSV. Use its own setup instructions to run it. The original research workflow remains at the repository root.
+
 Predictive maintenance for turbofan engines: estimating RUL (Remaining Useful Life) on the NASA C-MAPSS dataset, from notebook to MLOps platform.
 
 ## Context
@@ -20,8 +24,8 @@ Full documentation (written in French):
 | 2 | Target engineering (Piecewise RUL) | ✅ Done: [docs/02_target_engineering.md](docs/02_target_engineering.md) |
 | 3 | Modeling (classical ML + Deep Learning) | ✅ Done (XGBoost baseline, bias/variance diagnostic, error vs. mean-predictor baseline): [docs/03_modelisation.md](docs/03_modelisation.md) |
 | 4 | Evaluation (protocol: metrics, baselines, Optuna, ablation, significance tests) | ✅ Done (validated by Matisse, 2026-11-07). Best FD001 test RMSE 11.16 (ensemble of 5 LSTM) vs 12.73 (XGBoost): see [docs/STATUS.md](docs/STATUS.md) and [notebooks/02_choix_du_modele.ipynb](notebooks/02_choix_du_modele.ipynb) (section 10) |
-| 5 | Explainability (SHAP) + dashboard | To do |
-| 6 | MLOps platform (bonus) | To do |
+| 5 | Explainability (SHAP) + dashboard | [Fleet dashboard and XGBoost explanations](plateforme/README.md) available for review |
+| 6 | MLOps platform (bonus) | [Vercel and Azure deployment](plateforme/deploiement/README.md) available for review |
 
 ## Reference benchmark
 

@@ -1,0 +1,14 @@
+*
+!server/
+!server/*.py
+!server/schema.sql
+!server/apmodel/
+!server/apmodel/*.pt
+!server/apmodel/*.npz
+!server/apmodel/*.ubj
+!server/apmodel/*.json
+!examples/
+!examples/Moteurs-Aero-Predict.csv
+**/__pycache__
+**/*.pyc
+**/*.sqlite*
