@@ -97,6 +97,26 @@ CREATE TABLE IF NOT EXISTS predictions (
     PRIMARY KEY (owner,key,simulated,cycle),
     FOREIGN KEY (owner,key,simulated,cycle) REFERENCES readings(owner,key,simulated,cycle) ON DELETE CASCADE
 );
+-- Révisions (réparations) : le moteur repart en bonne santé au vol `cycle`.
+-- Table additive : les anciennes bases la reçoivent par migration douce.
+CREATE TABLE IF NOT EXISTS revisions (
+    owner INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    cycle INTEGER NOT NULL CHECK (cycle>0),
+    day TEXT NOT NULL,
+    PRIMARY KEY (owner,key,cycle),
+    FOREIGN KEY (owner,key) REFERENCES engines(owner,key) ON DELETE CASCADE
+);
+-- Jour de flotte de chaque vol reçu après l'historique d'origine (retour dans le temps).
+-- Table additive : les vols antérieurs sans ligne sont datés au premier jour de la flotte (clockStart) et conservés.
+CREATE TABLE IF NOT EXISTS flight_days (
+    owner INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    cycle INTEGER NOT NULL CHECK (cycle>0),
+    day TEXT NOT NULL,
+    PRIMARY KEY (owner,key,cycle),
+    FOREIGN KEY (owner,key) REFERENCES engines(owner,key) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS interventions (
     owner INTEGER NOT NULL,
     id TEXT NOT NULL,

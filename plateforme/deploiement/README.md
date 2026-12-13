@@ -1,6 +1,6 @@
 # Déploiement et exploitation
 
-Le site [Aero Predict](https://aero-predict-blush.vercel.app/) est publié sur Vercel. Les requêtes du même domaine à `/api/` sont transmises à FastAPI sur Azure Container Apps. [La route de santé](https://aero-predict-blush.vercel.app/api/health) indique la version de l’API, le stockage et l’identifiant du processus. Le site et l’API sont livrés séparément. Pousser sur GitHub ne déploie pas cette version automatiquement.
+Le site [Aero Predict](https://aero-predict-blush.vercel.app/) est publié sur Vercel. Les requêtes du même domaine à `/api/` sont transmises à FastAPI sur Azure Container Apps. [La route de santé](https://aero-predict-blush.vercel.app/api/health) indique la version de l’API, le stockage et l’identifiant du processus. Le site et l’API sont livrés séparément, **l’API d’abord** : la nouvelle interface appelle des routes (`/api/fleet/advance`, `/api/fleet/rewind`, `/api/engines/measures`, `/api/engines/{key}/repair`, `/api/example-measures`) absentes de l’ancienne API. Déployer et vérifier l’image API (`/api/health`, puis `POST /api/fleet/advance` sur un compte de test), puis publier `dist/` sur Vercel. Pousser sur GitHub ne déploie pas cette version automatiquement.
 
 ## Interface
 
@@ -27,7 +27,17 @@ Le service démarre en mode cloud. La configuration est fournie à l’exécutio
 | `AP_BLOB_URL` | URL du blob SQLite privé, sans clé ni signature |
 | `AZURE_CLIENT_ID` | Identité managée autorisée sur le conteneur de données |
 
-Conserver le blob et l’identité managée lors d’un changement d’image. Ne pas initialiser une nouvelle base sur le service existant. Les sessions, fichiers d’origine, comptes et relevés n’entrent jamais dans l’image ni dans le dépôt.
+Conserver le blob et l’identité managée lors d’un changement d’image. Ne pas initialiser une nouvelle base sur le service existant. Le démarrage refuse un blob SQLite sans table `accounts`.
+
+### Migration du schéma et retour arrière
+
+Au premier démarrage, la nouvelle image ajoute au blob les tables `revisions` et `flight_days` (migration additive, sans perte) et le publie. L’ancienne image exige un schéma identique au sien : elle refuse ce blob (503 « Base indisponible ») et une ancienne révision encore active pendant la bascule répond aussi en 503. Donc :
+
+1. Avant de changer d’image, copier le blob de production (`az storage blob snapshot` ou `az storage blob copy` vers une copie horodatée).
+2. Passer le service en mode révision unique (ou désactiver l’ancienne révision dès que la nouvelle est saine).
+3. Retour arrière : restaurer la copie du blob, puis redéployer l’ancienne image. Sans copie, supprimer les tables `revisions` et `flight_days` du blob avant de revenir à l’ancienne image.
+
+Les comptes existants gardent leurs vols simulés : au retour dans le temps, les vols sans jour enregistré sont conservés au premier jour de la flotte. Les sessions, fichiers d’origine, comptes et relevés n’entrent jamais dans l’image ni dans le dépôt.
 
 Chaque transaction vérifie la version distante. Une écriture n’est confirmée qu’après dépôt de l’instantané SQLite avec contrôle de concurrence par ETag. Une modification concurrente incompatible provoque un conflit HTTP 409. Une erreur de stockage entraîne une indisponibilité explicite. À chaque écriture, le contenu de la base entière est transmis. Cette solution est dimensionnée pour la démonstration et un faible trafic. Un service multi-utilisateur à fort débit nécessiterait de réévaluer le choix de la base de données.
 

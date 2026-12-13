@@ -170,7 +170,7 @@ def prepare(a, c):
         update("engines/manual", dict(model="GEnx-1B", ref="QA-MAN", sn="SN-QA02", price=7890000,
                                       ds=4, n=100, profile=PROFILE))
     left, right = engine(s, "QA-NEW")["key"], engine(s, "QA-MAN")["key"]
-    stage("Paire, vols aller-retour et simulation synchronisée")
+    stage("Paire, vols aller-retour et relevés synchronisés")
     if not s["aircraft"]:
         update("aircraft", dict(registration=REG, type="Boeing 787-9", left=left, right=right))
     if not s["flights"][REG]:
@@ -251,7 +251,7 @@ def main():
         stage("Restitution octet par octet du CSV et export des 102 relevés")
         check(request(c, f"imports/{DIGEST}/file", raw=True) == PAYLOAD, "Octets CSV différents")
         rows = request(c, f"engines/{a.bag['key']}/readings.csv", raw=True).decode("utf-8-sig").splitlines()
-        check(len(rows) == 103 and rows[-1].startswith("102;simulation;"), "Relevés incomplets")
+        check(len(rows) == 103 and rows[-1].startswith("102;releve;"), "Relevés incomplets")
         if a.phase == "after":
             stage("Connexion indépendante après redémarrage, comparaison et déconnexion")
             with client(a) as fresh:

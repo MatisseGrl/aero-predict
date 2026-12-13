@@ -7,7 +7,7 @@ from recette import DATA, PAYLOAD, REG, check, options, run, stage
 
 PUBLIC = ("mission equipe recherche capteurs marche demo demo/valeur demo/entretien technique "
           "technique/signaux technique/modeles technique/resultats technique/limites technique/shap guide sources").split()
-PRIVATE = "flotte moteurs ajouter avions vols maintenance budget finances comparateur historique alertes reglages".split()
+PRIVATE = "flotte moteurs ajouter avions maintenance budget finances comparateur historique alertes reglages".split()
 EXAMPLES = {"entretien": ["1-100"], "valeur": ["1-82", "2-232"]}
 
 
@@ -168,23 +168,21 @@ def visit(browser, a, mobile):
     action("to:moteur/" + key)
     expect(app).to_contain_text("Vol 102")
     engine("fiche")
-    download("readings", b"102;simulation")
+    download("readings", b"102;releve")
     action("to:diagnostic/" + key)
     expect(app).to_contain_text("Diagnostic")
     download("export:shap", b"S11")
     layout("SHAP")
-    log("Pages privées et exports de la rotation, des coûts et des valeurs")
+    log("Pages privées et exports des coûts et des valeurs")
     for path in PRIVATE:
         navigate("app/" + path)
         if path == "ajouter":
             action("mode:manual")
-            expect(app).to_contain_text("Régime de vol")
+            expect(app).to_contain_text("Saisir les mesures")
             layout("Manuel")
             action("mode:csv")
             expect(app).to_contain_text("Télécharger l’exemple")
             layout("Import")
-        if path == "vols":
-            check(b"SW 702" in download("export:planning", b"SW 701"), "Vol retour")
         if path == "budget":
             check(b"32500" in download("export:budget", b"1250"), "Budget")
         if path == "finances":

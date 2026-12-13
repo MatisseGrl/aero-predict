@@ -84,7 +84,7 @@ def test_private_session_reopen_logout(database):
             json={"price": 500, "compact": True, "budget": 11000, "perLeg": 0},
         ).is_success
         engine = c.get("/api/state").json()["engines"][key]
-        assert engine["price"] == engine["valuationPrice"] == 9_000_000
+        assert engine["price"] == engine["valuationPrice"] == 14_000_000
         assert c.patch(
             "/api/engines/" + key, json={"ref": "new-1", "price": 3}
         ).is_success
@@ -180,11 +180,12 @@ def test_pair_atomicity_and_flights(client, monkeypatch, database):
             )
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT COUNT(*) FROM predictions").fetchone() == (2,)
+    # Le profil personnalisé est mémorisé, mais les relevés gardent les régimes
+    # réels du moteur donneur : ils ne sont plus forcés à ce réglage.
+    assert data["engines"][two]["profile"] == profile
     for key in (one, two):
         table = c.get(f"/api/engines/{key}/readings.csv").text.splitlines()[1:]
-        assert all(
-            [float(x) for x in line.split(";")[2:5]] == [25, 0.55, 75] for line in table
-        )
+        assert len(table) == 3 and all(len(line.split(";")) == 27 for line in table)
     assert data["engines"][one]["profile"] == PROFILE
     post(c, "preflight", registration="F-TEST")
     reset = post(c, f"engines/{one}/reset")
@@ -219,7 +220,7 @@ def test_import_isolation_and_rollback(client):
     readings = f"/api/engines/{key}/readings.csv"
     original = c.get(readings).content
     post(c, f"engines/{key}/simulate", count=2)
-    assert c.get(readings).content.count(b";simulation;") == 2
+    assert c.get(readings).content.count(b";releve;") == 2
     post(c, f"engines/{key}/reset")
     assert c.get(readings).content == original
     post(c, "auth/login", **LOGIN)

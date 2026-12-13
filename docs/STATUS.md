@@ -12,6 +12,24 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-14 — Application SaaS centrée sur les moteurs
+
+- **Qui** : Benjamin (avec Claude Code). La landing page reste à Mathis, sur sa propre branche.
+- **Quoi** : refonte de l’espace entreprise de la [plateforme](../plateforme/README.md) (onglets à gauche), décidée en réunion le 2026-12-13 : l’application ne gère plus que les moteurs d’une compagnie et leur évolution dans le temps.
+  - Onglets retirés : « Avant le vol », « Vols » (planning) et « Pièces ». Les anciennes adresses mènent à la Vue d’ensemble.
+  - Relevés capteurs : chaque moteur suit maintenant la trajectoire d’un seul moteur d’entraînement NASA du même sous-jeu (le plus proche de son historique), relevé après relevé, et chaque relevé passe par les cinq LSTM. L’ancien générateur tirait chaque vol parmi tous les moteurs encore en vie au même âge, ce qui faisait remonter l’estimation (SW-103 : 7,6 → 118 vols restants en 30 vols simulés).
+  - Révision manuelle (« Envoyer en révision ») : le moteur repart d’un début de trajectoire saine, la courbe marque la révision. Sans révision, un moteur en fin de trajectoire est immobilisé avec son avion.
+  - Horloge de flotte : choix du jour, jour suivant, lecture continue et retour à une date antérieure (`/api/fleet/advance`, `/api/fleet/rewind`). Le rejeu après un retour redonne les mêmes valeurs.
+  - Capacité restante affichée en pourcentage : r / (r + n), n = vols depuis la dernière révision ; « ≥ X % » au plafond de 125 vols. Le seuil d’alerte reste 30 vols restants.
+  - Prix catalogue repris des valeurs centrales de l’étude R&D de Cédric (2026-12-13), en euros sans conversion depuis le dollar : GEnx-1B 35 M€, LEAP-1A 14 M€, LEAP-1B 14 M€ (hypothèse), CFM56-5B et CFM56-7B 5 M€. Chaque moteur est valorisé sur le prix de son modèle.
+  - Vue d’ensemble : globe Three.js (`plateforme/web/engine/globe.js`), une route fixe Paris ⇄ destination par avion, vols seulement pendant la lecture, panneau « Ma flotte ».
+  - Ajout de moteur : catalogue par modèle (référence et numéro de série générés), moteur déjà en service par un curseur de vols, import CSV, saisie manuelle des mesures (`/api/engines/measures`).
+- **Pourquoi** : rendre la démo défendable devant le jury (soutenance du 2026-12-17) : moins de fonctions, toutes fondées sur les modèles du projet.
+- **Impact** :
+  - Tests : 75 tests de la plateforme et `tests/test_anti_triche.py` (34) passent en local, ainsi que les parcours navigateur `qa-ui.py` (public et privé) et `qa-ui-mobile.py`.
+  - Schéma : deux tables ajoutées (`revisions`, `flight_days`). La migration du blob Azure est additive mais à sens unique : l’image précédente refuse la base migrée (procédure de sauvegarde et de retour arrière dans le [guide de déploiement](../plateforme/deploiement/README.md)).
+  - Limites connues : les donneurs sont des moteurs d’entraînement des LSTM, donc les estimations de la démo sont plus précises que sur un moteur inconnu (les scores à citer restent ceux du jeu de test) ; la fin de vie des moteurs de démo suit leur vraie RUL NASA (`server/apmodel/rul_test.json`, jamais donnée aux modèles) ; les comptes de démonstration sont partagés par tous les visiteurs ; la landing contient encore des liens et des prix de l’ancienne version.
+
 ### 2026-12-13 — Plateforme : pages publiques refaites pour la soutenance (Matisse)
 
 - **Qui** : Matisse (avec Claude Code)

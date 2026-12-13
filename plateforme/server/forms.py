@@ -73,14 +73,35 @@ class Purchase(Form):
     sn: Ref | None = None
 
 
-class Manual(Form):
+class Measures(Form):
+    """Mesures saisies à la main : un modèle du catalogue et une liste de vols.
+
+    Chaque vol compte 24 cellules (3 conditions de vol, 21 capteurs). Les cellules
+    restent brutes (texte ou nombre) : le détail est validé par `ml.parse_measures`
+    pour citer le vol et la colonne en cause.
+    """
+
     model: Title
-    ref: Ref
-    sn: Ref
-    price: Price
-    ds: Annotated[int, Field(ge=1, le=4)]
+    rows: Annotated[list[Annotated[list[str | float | None], Field(max_length=64)]], Field(max_length=1000)]
+
+
+class Manual(Form):
+    """Moteur en service. Référence, série, prix, jeu et régime sont déduits s'ils manquent."""
+
+    model: Title
+    ref: Ref | None = None
+    sn: Ref | None = None
+    price: Price | None = None
+    ds: Annotated[int, Field(ge=1, le=4)] | None = None
+    # Borne fine par modèle vérifiée à la création (voir `maxFlights` du catalogue).
     n: Annotated[int, Field(ge=1, le=1000)]
-    profile: Profile
+    profile: Profile | None = None
+
+
+class Rewind(Form):
+    """Retour dans le temps : date (AAAA-MM-JJ) à laquelle ramener la flotte."""
+
+    until: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
 class Edit(Form):
@@ -92,6 +113,19 @@ class Edit(Form):
 class Simulation(Form):
     count: Annotated[int, Field(ge=1, le=2)]
     profile: Profile | None = None
+
+
+class Advance(Form):
+    """Avance de la flotte : un nombre de jours (1 à 31) ou une date cible, jamais les deux."""
+
+    days: Annotated[int, Field(ge=1, le=31)] | None = None
+    until: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
+
+    @model_validator(mode="after")
+    def one_choice(self):
+        if (self.days is None) == (self.until is None):
+            raise ValueError("Indiquez soit days, soit until.")
+        return self
 
 
 class Pair(Form):

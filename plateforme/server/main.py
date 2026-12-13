@@ -122,6 +122,8 @@ async def guarded(request, call_next):
             return JSONResponse({"detail": "Origine refusée."}, status_code=403)
         path = request.url.path
         size = request.headers.get("content-length", "0")
+        if "content-length" not in request.headers and "transfer-encoding" in request.headers:
+            size = "x"  # corps « chunked » : taille inconnue, refusé
         limit = 11 * 1024**2 if path == "/api/imports" else 1024**2
         if not size.isdecimal() or len(size) > 10 or int(size) > limit:
             return JSONResponse(
@@ -170,6 +172,8 @@ async def bad_form(request, exc):
         "sn": "La série doit contenir 2 à 32 lettres, chiffres ou tirets.",
         "count": "Avancez de 1 ou 2 vols.",
         "n": "Indiquez de 1 à 1 000 vols.",
+        "days": "Avancez de 1 à 31 jours.",
+        "until": "Indiquez une date au format AAAA-MM-JJ.",
     }
     return JSONResponse(
         {"detail": message.get(field, "Champ manquant, invalide ou non autorisé.")},
@@ -248,10 +252,32 @@ def health(request: Request):
 @app.get("/api/catalog")
 def catalog():
     products = [
-        {"model": m, "maker": fleet.maker(m), "aircraft": a, "price": p, "ds": ds}
+        {
+            "model": m,
+            "maker": fleet.maker(m),
+            "aircraft": a,
+            "price": p,
+            "ds": ds,
+            # Vols déjà effectués au plus pour un moteur « déjà en service » de ce modèle.
+            "maxFlights": ml.max_flights(ds),
+        }
         for m, (a, p, ds) in fleet.PRODUCTS.items()
     ]
-    return {"products": products, "profiles": ml.profiles()}
+    return {
+        "products": products,
+        "profiles": ml.profiles(),
+        # Colonnes de la saisie manuelle (code, libellé, unité).
+        "measures": ml.MEASURE_COLUMNS,
+        "maxManualFlights": ml.MAX_MANUAL_FLIGHTS,
+    }
+
+
+@app.get("/api/example-measures")
+def example_measures(model: str):
+    """Quelques vols réalistes du jeu NASA pour préremplir la saisie manuelle."""
+    if model not in fleet.PRODUCTS:
+        raise HTTPException(422, "Modèle inconnu.")
+    return {"rows": ml.example_rows(model)}
 
 
 @app.get("/api/example.csv")
@@ -397,18 +423,39 @@ def purchase(data: forms.Purchase, request: Request):
             raise HTTPException(422, "Référence absente du catalogue.")
         _, price, ds = fleet.PRODUCTS[data.model]
         key = secrets.token_hex(10)
+        ref, sn = fleet.next_identity(db, owner)
         fleet.add_engine(
             db,
             owner,
             key,
             "purchase",
             data.model,
-            data.ref or "AP-" + key[:8].upper(),
-            data.sn or "SN-" + key[8:].upper(),
+            data.ref or ref,
+            data.sn or sn,
             price,
             ds,
             None,
             [],
+        )
+        return fleet.state(db, owner, [key])
+
+
+@app.post("/api/engines/measures")
+def measures(data: forms.Measures, request: Request):
+    """Crée un moteur à partir de mesures saisies à la main, comme un import CSV d'un moteur.
+
+    Référence, série et prix sont attribués automatiquement ; les 5 LSTM analysent
+    les vols saisis (le vol n est la n-ième ligne).
+    """
+    with private(request) as (db, owner):
+        if data.model not in fleet.PRODUCTS:
+            raise HTTPException(422, "Modèle inconnu.")
+        ds, rows = ml.parse_measures(data.model, data.rows)
+        _, price, _ = fleet.PRODUCTS[data.model]
+        ref, sn = fleet.next_identity(db, owner)
+        key = secrets.token_hex(10)
+        fleet.add_engine(
+            db, owner, key, "saisie", data.model, ref, sn, price, ds, None, rows
         )
         return fleet.state(db, owner, [key])
 
@@ -419,20 +466,31 @@ def manual(data: forms.Manual, request: Request):
         if data.model not in fleet.PRODUCTS:
             raise HTTPException(422, "Modèle inconnu.")
         key = secrets.token_hex(10)
-        profile = fleet.profile_for(data.ds, data.profile.model_dump())
-        rows = ml.generate(data.ds, data.n, profile, key)
+        _, catalog_price, model_ds = fleet.PRODUCTS[data.model]
+        ds = data.ds or model_ds
+        limit = ml.max_flights(ds)
+        if data.n > limit:
+            raise HTTPException(
+                422, f"Ce modèle accepte au plus {limit} vols déjà effectués."
+            )
+        profile = fleet.profile_for(ds, data.profile.model_dump() if data.profile else None)
+        ref, sn = fleet.next_identity(db, owner)
+        # Historique tiré du début de vie d'un donneur NASA : le moteur le prolongera.
+        donor = ml.healthy_donor(ds, key, data.n)
+        rows = ml.next_rows(ds, dict(donor, pos=0), data.n)
         fleet.add_engine(
             db,
             owner,
             key,
             "manual",
             data.model,
-            data.ref,
-            data.sn,
-            data.price,
-            data.ds,
+            data.ref or ref,
+            data.sn or sn,
+            data.price or catalog_price,
+            ds,
             profile,
             rows,
+            donor=donor,
         )
         return fleet.state(db, owner, [key])
 
@@ -479,6 +537,35 @@ def simulate(key: str, data: forms.Simulation, request: Request):
 def reset_engine(key: str, request: Request):
     with private(request) as (db, owner):
         fleet.movement(db, owner, key, 0)
+        return fleet.state(db, owner)
+
+
+@app.post("/api/engines/{key}/repair")
+def repair_engine(key: str, request: Request):
+    """Révision manuelle : le moteur repart en bonne santé, l'événement est enregistré."""
+    with private(request) as (db, owner):
+        fleet.repair(db, owner, key)
+        return fleet.state(db, owner)
+
+
+@app.post("/api/fleet/advance")
+def advance_fleet(data: forms.Advance, request: Request):
+    """Fait avancer le temps de la flotte de `days` jours ou jusqu'à la date `until`."""
+    with private(request) as (db, owner):
+        fleet.advance(db, owner, data.days, data.until)
+        return fleet.state(db, owner)
+
+
+@app.post("/api/fleet/rewind")
+def rewind_fleet(data: forms.Rewind, request: Request):
+    """Ramène la flotte à la date `until` (de `clockStart` à la veille du jour courant).
+
+    Les vols reçus et les révisions faites après cette date sont retirés. Pour
+    prévenir l'utilisateur avant l'appel, les révisions qui seraient annulées sont
+    celles de `engines[*].events` dont le `day` est postérieur à `until`.
+    """
+    with private(request) as (db, owner):
+        fleet.rewind(db, owner, data.until)
         return fleet.state(db, owner)
 
 
@@ -556,7 +643,7 @@ def export_readings(key: str, request: Request):
             writer.writerow(
                 [
                     i,
-                    data["source"] if i <= data["n0"] else "simulation",
+                    data["source"] if i <= data["n0"] else "releve",
                     *measures,
                     pred[i - 1],
                 ]
@@ -633,7 +720,7 @@ def check(data: forms.Registration, request: Request):
         fleet.event(
             db,
             owner,
-            f"{plane['reg']} · contrôle simulé des deux moteurs, départ en attente.",
+            f"{plane['reg']} · contrôle des deux moteurs, départ en attente.",
         )
         return fleet.state(db, owner)
 
@@ -677,6 +764,7 @@ def create_intervention(data: forms.Intervention, request: Request):
             "INSERT INTO interventions(owner,id,key,payload) VALUES (?,?,?,?)",
             (owner, identity, data.key, encode(payload)),
         )
+        fleet.mark_created(db, owner, f"l’intervention {identity}")
         fleet.event(db, owner, f"{engine['ref']} · ouverture du dossier {identity}.")
         return fleet.state(db, owner)
 

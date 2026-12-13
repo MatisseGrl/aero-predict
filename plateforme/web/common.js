@@ -52,8 +52,8 @@ window.go=route=>location.hash==='#'+route?routePage():location.hash=route;
   if(pro){document.title='Espace entreprise · Aero Predict';Enterprise.open(path.slice(4))}
   else showPublic(path);
   window.scrollTo(0,0);
-  const view=pro?app:site.querySelector('[data-page]:not([hidden])');
-  enter(view);
+  // L'espace entreprise s'affiche net d'emblée : pas de fondu carte par carte (réservé à la landing).
+  enter(pro?null:site.querySelector('[data-page]:not([hidden])'));
  };
  window.addEventListener('hashchange',routePage);
  window.addEventListener('DOMContentLoaded',routePage);

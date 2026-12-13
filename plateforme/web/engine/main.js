@@ -3,6 +3,7 @@ import {build} from './model.js'
 import {metal} from './metal.js'
 import posters from './posters.js'
 import occlusion from './occlusion.js'
+import './globe.js'
 let shared
 const hosts=new Map()
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
