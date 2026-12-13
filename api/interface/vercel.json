@@ -1,0 +1,5 @@
+{
+  "framework": null,
+  "outputDirectory": ".",
+  "buildCommand": "sh construire_config_vercel.sh"
+}

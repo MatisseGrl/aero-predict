@@ -47,7 +47,7 @@ Ce projet est une pièce de portfolio technique pour l'équipe (code versionné,
 1. **Jamais de notion nouvelle sans explication préalable et exemple concret** — concept ML, terme technique, outil. Un seul concept nouveau à la fois. Attendre la confirmation de compréhension avant de poursuivre.
 2. **Docstrings obligatoires** sur toutes les fonctions et classes.
 3. **Commenter abondamment, en français, ligne par ligne ou bloc par bloc** — pas seulement les choix non triviaux. Référence de style pour la densité de commentaires : les notebooks de cours de l'équipe (ex. `9.2_practical_aspects_ml_en.ipynb`), qui commentent quasi chaque ligne (`# ...` au-dessus du bloc, parfois `# ...` en fin de ligne) — mais en français ici, comme le reste du projet (STATUS.md, README, ADR). **Éviter le code condensé** (comprehensions de liste/dict, one-liners) au profit de boucles explicites et d'assignations étape par étape, même si c'est plus verbeux — la lisibilité pour quelqu'un qui apprend prime sur la concision idiomatique Python. Corrigé le 2026-09-23 après un premier essai en style condensé, sans commentaires, en anglais, jugé illisible.
-4. **Ne jamais rédiger `docs/0X_phase.md` sur une phase non terminée.** La doc technique s'écrit seulement après validation explicite de la phase par la ou les personnes qui l'ont portée.
+4. **Ne jamais rédiger `docs/0X_phase.md` sur une phase non terminée.** La doc technique s'écrit seulement après validation explicite de la phase par la ou les personnes qui l'ont portée. Exception décidée par Matisse le 2026-12-09, pour `docs/05_explicabilite_dashboard.md` seulement : rédigé pendant la phase, avec le statut « en cours, non validée » en tête et la liste de ce qui manque ; il se complète par sections datées, sans réécriture.
 5. **GitHub = seule vérité technique** (code, `docs/`, README) — c'est ce qui sera montré en entretien/soutenance. **Notion = coordination d'équipe uniquement** (board des étapes par phase, résumés vulgarisés) — jamais de contenu technique substantiel dans Notion.
 6. **Architecture BI et visualisation de données mises en avant à chaque étape** — privilégier des visuels clairs, pensés pour être présentés simplement à l'équipe et au jury.
 7. Avant de modéliser une architecture ML/DL ou un schéma de base de données (Phase 6), **prévenir en amont et expliquer la méthode avant de coder**.
@@ -86,8 +86,10 @@ Avant de coder le schéma SQL (`engines` / `sensor_readings` / `predictions`), m
 
 - **Phase 1 (EDA et préparation) : terminée**, voir [`docs/01_eda_preparation.md`](docs/01_eda_preparation.md).
 - **Phase 2 (Target engineering) : terminée**, voir [`docs/02_target_engineering.md`](docs/02_target_engineering.md).
-- **Phase 3 (Modélisation baseline XGBoost) : terminée**, voir [`docs/03_modelisation.md`](docs/03_modelisation.md) (dont le diagnostic biais/variance, section 6 : RMSE train 10.94 vs validation 16.86 ; et l'échelle de l'erreur, section 7 : 2.5 fois mieux que la baseline moyenne, R² validation 0.835, benchmark exploratoire 18.97 pas encore battu sur le test).
-- **Phase 4 (Évaluation) : terminée, validée par Matisse le 2026-11-07**, selon le protocole d'évaluation ([`docs/protocole_evaluation.md`](docs/protocole_evaluation.md)). Limites connues listées dans la dernière entrée de [`docs/STATUS.md`](docs/STATUS.md) (courbe d'apprentissage et métriques de classification non démontrées pour les réseaux 04h ; FD003/FD004 sans recherche Optuna).
+- **Phase 3 (Modélisation baseline XGBoost) : terminée**, voir [`docs/03_modelisation.md`](docs/03_modelisation.md) (dont le diagnostic biais/variance, section 6 : RMSE train 10.94 vs validation 16.86 ; et l'échelle de l'erreur, section 7 : 2.5 fois mieux que la baseline moyenne, R² validation 0.835, benchmark exploratoire 18.97 battu depuis : EX-06 satisfaite, RMSE de test de FD001 de 11,16 pour l'ensemble de 5 LSTM et de 12,78 pour XGBoost, voir le README et la matrice de conformité).
+- **Phase 4 (Évaluation) : terminée, validée par Matisse le 2026-11-07**, selon le protocole d'évaluation ([`docs/protocole_evaluation.md`](docs/protocole_evaluation.md)). Limites connues listées dans l'entrée « Phase 4 marquée terminée » (2026-11-07) de [`docs/STATUS.md`](docs/STATUS.md) : au 2026-11-07, courbe d'apprentissage et métriques de classification non démontrées pour les réseaux 04h ; faites depuis le 2026-12-09 pour le LSTM retenu (courbe : configuration de l'ensemble, une graine de réseau) et son ensemble de 5 LSTM (classification) sur les 4 sous-jeux (découpage neuf de graine 2000, `docs/resultats/protocole_reseaux/`), pas pour le CNN 1D. La recherche Optuna des réseaux a été faite sur FD003 et FD004 le 2026-11-08 (FD004 non confirmé, réglages du 03b gardés) ; les arbres de FD002 à FD004 ne sont pas réglés (CO-23 partielle) ; ceux de FD001 sont réglés en partie : Random Forest et LightGBM par Optuna (40 essais, code non versionné, sans règle écrite ni confirmation), XGBoost final adopté à +0,229 cycle, sous le seuil de 0,3, par une exception décidée après coup, sans ADR (détail : `docs/04_evaluation.md` §3.3 et §4). Le document de la Phase 4, [`docs/04_evaluation.md`](docs/04_evaluation.md), a été écrit le 2026-12-09 et n'a pas été relu par l'équipe.
+- **Phase 5 (Explicabilité + dashboard) : en partie.** Première version de [`docs/05_explicabilite_dashboard.md`](docs/05_explicabilite_dashboard.md) (rédigée par Claude Code avec Matisse et à sa demande, 2026-12-09, commit `93dccd6` ; phase en cours, non validée ; exception écrite à la règle 4). Tableau de bord Streamlit depuis le 2026-11-05 (5 pages depuis le 2026-12-09) ; influence des capteurs (arbres seulement) et intervalle autour de la RUL livrés le 2026-12-08, avec des limites écrites ; pas encore validés par l'équipe. Sa section 4 liste les 7 manques, dont l'absence d'explicabilité pour l'ensemble de 5 LSTM retenu.
+- **Phase 6 (plateforme, bonus) : en partie, depuis le 2026-12-09.** Construits : API FastAPI (`api/`), modèles « sans origine » (`src/sans_origine.py`), image Docker (construite et interrogée par le job `image` de l'intégration continue), page « Estimer un nouveau moteur ». **Non faits** : mise en ligne (rien n'est en ligne, hébergement à décider ; le Space Hugging Face a été refusé sans abonnement PRO), `docker compose up` (jamais lancé), authentification, base de données, MLflow, Transformer. Les ADR-0009 à 0012 sont « Proposée » : aucun membre de l'équipe ne les a validées. Détail et chiffres : [`docs/STATUS.md`](docs/STATUS.md), lot 10.
 - Un notebook exploratoire pré-existant avait établi un **benchmark empirique** sur FD001 avant la mise en place de ce process : Random Forest, RMSE test = 18.97, Score NASA test = 1053.9 (détail dans le README). Il n'a suivi ni la normalisation, ni le lissage, ni la documentation par phase. Le fichier a depuis été supprimé (voir [ADR-0006](docs/decisions/0006-suppression-baseline-exploratoire.md)) ; seul le chiffre de référence est conservé, dans le README et `docs/00_etat_de_l_art.md`.
 
 ## Workflow git en équipe
@@ -98,24 +100,79 @@ Avant de coder le schéma SQL (`engines` / `sensor_readings` / `predictions`), m
 
 ## Structure du repo
 
+Arborescence vérifiée le 2026-12-09 avec `git ls-files` (état du commit `cdc2b7f` : 24 scripts, 9 sous-dossiers dans `docs/resultats/`). Les dossiers `sorties/` (journaux et sorties de calcul) et `.venv/` ne sont pas versionnés.
+
 ```
 aero-predict/
 ├── AGENTS.md                  # ce fichier — source de vérité (standard agents.md)
 ├── CLAUDE.md                  # pointeur : `@AGENTS.md` (import Claude Code)
-├── .pre-commit-config.yaml    # hook git local : nettoie les outputs des notebooks avant commit
-├── CONTRIBUTING.md            # workflow git d'équipe (branches, commits, PR)
+├── README.md                  # vue d'ensemble, installation, lancement
+├── CONTRIBUTING.md            # workflow git d'équipe (branches, commits, PR, ADR)
 ├── CONTRIBUTORS.md            # qui est qui dans l'équipe
-├── README.md                  # vue d'ensemble, mis à jour à chaque phase
+├── requirements.txt           # dépendances directes
+├── requirements-lock.txt      # versions figées de l'environnement (ADR-0009)
+├── .pre-commit-config.yaml    # hook git local : nettoie les outputs des notebooks avant commit
 ├── .github/
-│   └── PULL_REQUEST_TEMPLATE.md
-├── docs/
-│   ├── cahier_des_charges.md  # référence complète du projet
-│   ├── 00_brief_original.md   # brief pédagogique source (Digityser)
-│   ├── STATUS.md              # état global : phase actuelle, dernière modif (qui/quoi/pourquoi)
-│   ├── decisions/              # ADR : décisions structurantes, jamais réécrites une fois actées
-│   │   ├── template.md
-│   │   └── NNNN-titre-court.md
-│   └── 0X_phase.md            # un fichier par phase, créé une fois la phase validée
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/
+│       └── tests.yml          # intégration continue, 3 jobs : tests (environnement figé), arbres FD001 + rejeu du LSTM, image (construit l'image Docker et interroge l'API)
+├── Dockerfile, docker-compose.yml, .dockerignore # image de l'API (port 7860) et composition avec l'application (port 8501) ; `docker compose up` jamais lancé
+├── deploiement/
+│   └── azure/deployer_container_apps.sh # API sur Azure Container Apps (interface sur Vercel : api/interface/vercel.json) ; rien n'est encore déployé
+├── api/
+│   └── principal.py           # API FastAPI : /sante, /modeles, /predire (alias /predict), /predire/fichier, /moteurs-test/…, /docs (lancement : `uvicorn api.principal:app --port 8000`)
+├── app/                       # application de démonstration Streamlit (lancement : `streamlit run app/tableau_de_bord.py`)
+│   ├── tableau_de_bord.py     # point d'entrée, 5 pages
+│   ├── commun.py              # caches et petits éléments Streamlit partagés par les pages
+│   ├── figures.py             # figures Plotly, sans dépendance à Streamlit
+│   └── vues/                  # les 5 pages
+│       ├── exploration.py          # « Explorer les signaux » : capteurs d'un moteur d'entraînement
+│       ├── prediction_en_direct.py # « Tester un moteur » (page par défaut) : RUL prédite en direct, cycle après cycle
+│       ├── comparaison.py          # « Comparer les modèles » : métriques de test par sous-jeu
+│       ├── influence.py            # « Expliquer une prédiction » : contributions des capteurs (valeurs de Shapley)
+│       └── estimer.py              # « Estimer un nouveau moteur » : fichier d'un seul moteur, mode « sans origine » par défaut
+├── src/                       # code réutilisable (importé par app/, scripts/, tests/)
+│   ├── preprocessing.py       # pipeline FD001 : capteurs constants, normalisation, lissage
+│   ├── features.py            # construction des features (46 features, option « écart à l'état initial »)
+│   ├── sous_jeux.py           # préparation des sous-jeux FD001 à FD004 avec une interface unique
+│   ├── modeles.py             # fabriques de modèles (arbres, référence naïve) et pertes sur mesure
+│   ├── deep_learning.py       # réseaux LSTM et CNN 1D
+│   ├── optimisation_reseaux.py # recherche d'hyperparamètres Optuna des réseaux
+│   ├── config_modele.py       # réglages retenus et leur provenance
+│   ├── evaluation.py          # métriques (RMSE, MAE, score NASA, ...)
+│   ├── evaluation_sous_jeu.py # évaluation complète d'un sous-jeu
+│   ├── figures_resultats.py   # figures des notebooks de résultats
+│   ├── inference.py           # prédiction en direct d'un moteur à partir de ses seules mesures 1..t
+│   ├── contrat_predictions.py # contrat d'échange des fichiers de prédictions
+│   ├── alertes.py             # décision d'alerte de maintenance
+│   ├── incertitude.py         # incertitude des chiffres de test (bootstrap)
+│   ├── intervalle.py          # intervalles de prédiction
+│   ├── robustesse.py          # essais : historique tronqué, bruit, capteur figé
+│   ├── sans_origine.py        # modèles « sans origine » (XGBoost, LightGBM) : estimer la RUL sans connaître le premier vol, règle de fiabilité (54 vols)
+│   ├── explicabilite.py       # valeurs de Shapley des modèles à arbres
+│   ├── donnees_demo.py        # accès aux données de l'application, sans Streamlit
+│   └── journal.py             # journal d'événements de l'application
+├── scripts/                   # scripts en ligne de commande (entraînement, mesures, génération)
+│   ├── entrainer_deep_learning.py, optimiser_reseaux.py # entraînement et recherche Optuna des réseaux
+│   ├── nuit_04h.sh, nuit_04h_fd003_fd004_mac.sh         # calculs de nuit (arrêt : arreter_04h*.sh)
+│   ├── sauvegarder_poids_04h.py, publier_reseaux_04h.py # poids des réseaux (models/04h/)
+│   ├── generer_predictions_arbres.py, valider_arbres_finaux.py # arbres finaux
+│   ├── mesurer_performances.py (latence des modèles ; `--api` : latence HTTP de l'API), mesurer_incertitude.py, mesurer_robustesse.py, calibrer_intervalles.py # mesures (docs/resultats/)
+│   ├── entrainer_sans_origine.py # entraîne et évalue les 8 modèles « sans origine » ; écrit docs/resultats/sans_origine/
+│   ├── completer_protocole_reseaux.py # courbe d'apprentissage et seuil choisi en validation de l'ensemble de 5 LSTM ; écrit docs/resultats/protocole_reseaux/ et docs/figures/protocole_reseaux/
+│   ├── essayer_remplacement.py # essai de remplacement de XGBoost par LightGBM dans une copie ; écrit docs/resultats/remplacement/
+│   ├── verifier_api.py        # lance l'API, l'interroge comme un client, l'arrête (code 1 au moindre échec ; utilisé par le job image)
+│   ├── generer_notebooks_resultats.py # génère notebooks/resultats/FD00X.ipynb
+│   ├── generer_livrables.py, generer_figures_livrables.py, generer_matrice_conformite.py # documents à déposer
+│   ├── preparer_demo.py       # prépare tout ce que l'application lit, en une commande
+│   └── rejouer_pour_le_jury.py # rejoue en direct les chiffres publiés (FD001)
+├── tests/                     # tests pytest (lancement : `python -m pytest`)
+│   ├── test_exigences.py      # table des exigences ; docstrings et code non condensé
+│   ├── test_anti_triche.py    # preuves que le direct égale le précalculé (pas de triche)
+│   └── test_*.py              # un fichier par module ou par sujet
+├── models/
+│   ├── 04h/                   # poids des réseaux finaux : LSTM et CNN 1D, 5 graines, 4 sous-jeux
+│   └── sans_origine/          # les 8 modèles « sans origine » (XGBoost, LightGBM x 4 sous-jeux), versionnés (12,8 Mo)
 ├── notebooks/                 # organisation fixée par l'ADR-0008 (anciens notebooks 01 à 05 : tag git v1-avant-reorganisation)
 │   ├── 01_donnees.ipynb       # préparation des 4 sous-jeux
 │   ├── 02_choix_du_modele.ipynb  # tout ce qui est décidé, sur FD001 (cible, features, réglages, diagnostics)
@@ -123,9 +180,38 @@ aero-predict/
 │   │   ├── _modele.ipynb      # seul notebook de résultats écrit à la main
 │   │   └── FD00X.ipynb        # générés par scripts/generer_notebooks_resultats.py, jamais modifiés à la main
 │   └── evolution.ipynb        # le parcours du projet, avant / après
-├── src/                       # code réutilisable, créé au fur et à mesure des besoins (Phase 1+)
-├── data/                      # dataset NASA C-MAPSS (déjà versionné)
-└── requirements.txt
+├── data/                      # dataset NASA C-MAPSS (versionné)
+└── docs/
+    ├── cahier_des_charges.md  # référence complète du projet
+    ├── 00_brief_original.md   # brief pédagogique source (Digityser)
+    ├── 00_etat_de_l_art.md ... 03_modelisation.md # documentation technique par phase (phases terminées)
+    ├── 04_evaluation.md       # document de la Phase 4 (écrit le 2026-12-09, non relu par l'équipe) : ce que le protocole couvre, par famille de modèles
+    ├── 04_pistes_non_retenues.md # ce qui a été essayé et écarté
+    ├── 05_explicabilite_dashboard.md # première version (Claude Code avec Matisse, 2026-12-09), phase 5 en cours, non validée
+    ├── protocole_evaluation.md   # protocole d'évaluation obligatoire (règle 11)
+    ├── comparaison_v1_v2.md   # comparaison avant / après la réorganisation
+    ├── plan_refonte_notebooks.md # plan de la réorganisation (historique, ADR-0008)
+    ├── retour_experience.md   # retour d'expérience du projet
+    ├── deploiement.md         # lancer l'API avec Docker ; étapes de mise en ligne (non faite ; écrit pour un Space refusé ; mis à jour aux lots 10 et 12 : état de l'API, options gratuites, latence mesurée)
+    ├── STATUS.md              # état global : phase actuelle, dernière modif (qui/quoi/pourquoi)
+    ├── decisions/             # ADR : décisions structurantes, jamais réécrites une fois actées
+    │   ├── template.md
+    │   └── NNNN-titre-court.md
+    ├── exigences/             # exigences testables (exigences.csv) et leur mode d'emploi
+    ├── recette/               # matrice de conformité (matrice_conformite.md, générée)
+    ├── livrables/             # 13 des 15 documents à déposer, en Markdown (103 et 209 : exports fournis par l'équipe), `pdf/` (générés), `figures/`
+    ├── figures/               # figures citées par les documents de phase ; `sans_origine/` : 7 figures du modèle sans origine ; `protocole_reseaux/` : 5 sous-dossiers, courbes d'apprentissage et seuils du LSTM retenu
+    ├── soutenances/           # consignes de la soutenance 2 (PDF)
+    └── resultats/             # chiffres versionnés, produits par les scripts
+        ├── 03b/               # réseaux à réglages fixés à l'avance (exécution du 2026-11-04) : validation croisée, test, candidats
+        ├── 04h/               # recherche Optuna et confirmations des réseaux
+        ├── incertitude/       # bootstrap sur les moteurs de test
+        ├── intervalles/       # calibration des intervalles de prédiction
+        ├── mesures/           # latence des modèles, latence HTTP de l'API (`api_*.json`) et durées de la démonstration
+        ├── protocole_reseaux/ # courbe d'apprentissage et seuil choisi en validation de l'ensemble de 5 LSTM (index et 5 sous-dossiers : FD001 à FD004 plis 2000, FD001 plis 42 ; généré par scripts/completer_protocole_reseaux.py)
+        ├── remplacement/      # essai de remplacement de XGBoost par LightGBM (généré)
+        ├── robustesse/        # historique tronqué, bruit, capteur figé
+        └── sans_origine/      # protocole des modèles « sans origine », étendu aux lots 10 et 12 mais partiel (tableau fait / partiel / non fait dans son README ; généré par scripts/entrainer_sans_origine.py)
 ```
 
 ## Ce que je ne veux pas

@@ -1,5 +1,7 @@
 """
 Entraine et sauvegarde les poids des reseaux du notebook 04h, SANS relancer Optuna.
+Les notebooks 04h et 03b cites ici sont supprimes depuis la reorganisation (ADR-0008), consultables au tag git
+v1-avant-reorganisation.
 
 Les modeles retenus sont des ensembles de 5 LSTM (graines 42 a 46) sur chacun des quatre sous-jeux (LSTM
 Optuna sur FD001, FD002 et FD003 ; LSTM du 03b sur FD004, ou le meilleur essai Optuna n'a pas ete confirme).
@@ -70,6 +72,7 @@ def source_calcul(sous_jeu):
     str
         La phrase de source.
     """
+    # Le notebook cite ci-dessous est supprime, consultable au tag git v1-avant-reorganisation
     # FD001 et FD002 : nuit du 2026-11-07 (machine de Matisse), texte d'origine garde a l'identique
     if sous_jeu in ["FD001", "FD002"]:
         return "notebooks/04h_optuna_reseaux.ipynb (reglages Optuna confirmes, calcul de nuit du 2026-11-07)"

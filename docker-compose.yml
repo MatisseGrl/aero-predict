@@ -1,0 +1,37 @@
+# Lancer tout le produit en une commande :  docker compose up --build
+#   - l'API       : http://localhost:7860/sante  et  http://localhost:7860/docs
+#   - l'interface : http://localhost:8501  (la page « Estimer un nouveau moteur » appelle l'API)
+# Les autres pages de l'interface lisent des fichiers de sorties/ (non versionnes, absents de l'image) : sans eux,
+# elles disent ce qui manque. Pour les avoir, lancer l'interface hors Docker (README, « streamlit run »).
+services:
+  api:
+    build:
+      context: .
+      args:
+        COMMIT: ${COMMIT:-inconnu}   # export COMMIT=$(git rev-parse --short HEAD) avant de lancer, pour l'afficher dans /sante
+    image: aero-predict-api
+    ports:
+      - "7860:7860"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/sante', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  app:
+    image: aero-predict-api          # la meme image : l'interface Streamlit est dans le depot
+    command: ["streamlit", "run", "app/tableau_de_bord.py", "--server.port", "8501", "--server.address", "0.0.0.0", "--server.headless", "true"]
+    environment:
+      AERO_PREDICT_API_URL: http://api:7860
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s

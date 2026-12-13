@@ -1,0 +1,117 @@
+# Intégration continue : rejoue sur une machine neuve (Linux, fournie par GitHub) ce qu'un nouveau venu ferait
+# après un clone : installer les versions figées, publier les prédictions des réseaux depuis les poids versionnés,
+# lancer les tests, régénérer les arbres de FD001, puis rejouer le modèle retenu (ensemble de 5 LSTM, poids versionnés
+# dans models/04h/).
+# Versionnés : XGBoost, LightGBM et la référence naïve (12 fichiers joblib, 1,4 Mo) et models/origine_connue/. Non versionnés :
+# le Random Forest (241 Mo) et le dossier sorties/ : les tests qui en dépendent se sautent, ils n'échouent pas.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # 1. La suite de tests, sur un clone neuf
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Installer les versions figées (PyTorch sans GPU)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+      # Publication des prédictions des réseaux (LSTM, LSTM seul, CNN 1D de FD001 à FD004) depuis les poids versionnés
+      # (models/04h/) : aucun entraînement, environ une minute sur le Mac de l'équipe (mesure sur machine chargée, non
+      # représentative). Sans elle, les tests « direct = précalculé » des réseaux (12, dans tests/test_anti_triche.py) se
+      # sautent sur un clone neuf (pas de sorties/). Le script s'arrête si un RMSE de test s'écarte de 1e-4 du calcul de
+      # nuit. NON VÉRIFIÉ sous Linux pour les 12 réseaux : le job rejeu-fd001 ne rejoue le LSTM de FD001 qu'à l'arrondi près
+      # (0,005), pas à 1e-4. L'étape ne fait donc pas échouer le job (continue-on-error), à retirer après un premier run
+      # où elle passe. Risque non couvert : si elle passe mais que « direct = précalculé » dépasse sa tolérance sous
+      # Linux, l'étape pytest ci-dessous devient rouge ; au premier run rouge sur test_direct_egal_precalcule, rendre la
+      # tolérance explicite ou isoler ces tests. Le Random Forest (241 Mo) n'est pas versionné : les tests qui l'exigent se sautent, ceux qui le demandent
+      # (entrainer_si_absent=True) l'entraînent en mémoire sans l'écrire dans models/ (tests/conftest.py), d'où une CI plus longue.
+      # Le XGBoost versionné (entraîné sur Mac) est comparé à la référence Mac (tests/test_mesures.py, ADR-0011), pas à la Linux.
+      - name: Publier les prédictions des réseaux (poids versionnés, sans réentraînement)
+        continue-on-error: true
+        run: python scripts/publier_reseaux_04h.py
+      - name: Lancer les tests
+        run: python -m pytest -q -rs
+
+  # 2. Le rejeu sur une autre machine que celles de l'équipe (Linux x86_64) :
+  #    - les arbres de FD001 : le script s'arrête en erreur sur une RÉGRESSION. XGBoost est contrôlé contre la référence de sa
+  #      plateforme (Linux/x86_64 : 12,44 / 210,15, ADR-0011 « Proposée ») ; Random Forest et LightGBM à l'identique ;
+  #    - le LSTM (ensemble de 5 réseaux) sur le test de FD001, comparé à 11,16 / 227,2 : le code de sortie du script est 1 en cas d'écart.
+  #      Seul le LSTM est rejoué : le Random Forest n'est pas versionné (scripts/preparer_demo.py le fabrique), et la
+  #      latence n'est pas mesurée (sa référence est celle du Mac de démonstration).
+  #    Les chiffres sont dans le journal, et le dossier sorties/predictions/ est conservé en artefact du run.
+  rejeu-fd001:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Installer les versions figées (PyTorch sans GPU)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-lock.txt
+      - name: Régénérer les prédictions des arbres de FD001
+        run: python scripts/generer_predictions_arbres.py --sous-jeux FD001
+      - name: Rejouer le LSTM de FD001 (poids versionnés) et comparer à 11,16 / 227,2
+        run: python scripts/rejouer_pour_le_jury.py --modeles lstm --sans-latence
+      - name: Conserver les prédictions de cette plateforme
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: predictions-fd001-linux-x86_64
+          path: sorties/predictions/
+          if-no-files-found: warn
+
+  # 3. L'image Docker de l'API : on la construit, on la lance, on attend /sante, puis scripts/verifier_api.py fait les
+  #    appels de bout en bout (GET /docs, puis POST /predire sur un moteur de test de FD001 : sans origine, avec origine
+  #    connue, en detection automatique, et sur un suivi qui commence au cycle 11). Le job echoue si une reponse n'est pas
+  #    un 200 ou si une RUL n'est pas finie. Seul le Random Forest « origine connue » n'est pas dans l'image : le mode
+  #    « origine connue » y repond avec la reference naive, XGBoost, LightGBM et les reseaux (LSTM, CNN 1D). Le script n'utilise que la bibliotheque standard : il
+  #    tourne avec le Python de la machine, sans installer les dependances du projet. Au 2026-12-09, cette image n'avait
+  #    pas ete construite sur la machine de l'equipe (le moteur Docker n'y tournait pas) : a retirer apres un premier
+  #    run vert de ce job.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build --build-arg COMMIT=${GITHUB_SHA::7} -t aero-predict-api .
+      - name: Lancer l'image en arriere-plan
+        run: docker run -d --name api -p 7860:7860 aero-predict-api
+      - name: Verifier l'API (sante, documentation, predictions dans les deux modes et en auto)
+        run: python3 scripts/verifier_api.py --url http://localhost:7860
+      - name: Journal du conteneur (si echec)
+        if: failure()
+        run: docker logs api
+      # Second conteneur, configure comme en production (port 7861) : lecture ouverte, supervision protegee par une cle,
+      # CORS limite a une origine, limitation de debit. La cle ci-dessous est une valeur de TEST, NON SECRETE, ecrite en
+      # clair a dessein : elle ne protege rien (le conteneur est detruit a la fin du job). Ne jamais y mettre un vrai secret.
+      - name: Lancer l'image configuree comme en production (cle de test non secrete)
+        run: |
+          docker run -d --name api-securite -p 7861:7860 \
+            -e AERO_PREDICT_ENVIRONNEMENT=production \
+            -e AERO_PREDICT_CLE_SUPERVISION=cle-de-test-non-secrete-ci \
+            -e AERO_PREDICT_ORIGINES_CORS=https://exemple-interface.vercel.app \
+            -e AERO_PREDICT_LIMITE_PAR_MINUTE=600 \
+            aero-predict-api
+      - name: Verifier la securite (lecture ouverte, supervision protegee, CORS)
+        run: |
+          python3 scripts/verifier_api.py --url http://localhost:7861 --securite \
+            --cle-supervision cle-de-test-non-secrete-ci \
+            --origine-autorisee https://exemple-interface.vercel.app
+      - name: Journal du conteneur de securite (si echec)
+        if: failure()
+        run: docker logs api-securite

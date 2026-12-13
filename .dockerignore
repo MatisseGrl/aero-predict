@@ -1,0 +1,30 @@
+# Ce qui n'entre pas dans l'image (contexte de construction de Docker et de Hugging Face Spaces)
+.git
+.github
+.claude
+.venv
+.venv.nosync
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+
+# fichiers d'editeur, de systeme et copies iCloud : sans effet sur la CI, mais l'image locale doit etre la meme
+.agents
+.vscode
+**/.DS_Store
+"* 2"
+
+# sorties de calcul : regenerees, non versionnees (le journal est recree dans l'image)
+sorties
+sorties.nosync
+
+# Random Forest « origine connue » : 241 Mo pour les 4 sous-jeux, non versionnes. XGBoost, LightGBM et la reference
+# naive (12 fichiers, 1,4 Mo, versionnes), models/origine_connue/, models/sans_origine/ et les poids des reseaux
+# models/04h/*.pt restent dans l'image.
+models/*__random_forest.joblib
+
+# inutiles a l'execution du service
+notebooks
+docs/livrables/pdf
+tests
