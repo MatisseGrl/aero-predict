@@ -4,7 +4,7 @@
  const one=selector=>site.querySelector(selector);
  const all=selector=>[...site.querySelectorAll(selector)];
  const byId=id=>document.getElementById(id);
- const order=['mission','equipe','recherche','capteurs','marche','demo','demo/valeur','demo/entretien','technique','technique/signaux','technique/modeles','technique/resultats','technique/limites'];
+ const order=['mission','equipe','recherche','capteurs','marche','demo','demo/valeur','demo/entretien','technique','technique/signaux','technique/modeles','technique/resultats','technique/tests'];
  const menu=byId('publicNav'),toggle=byId('menuToggle'),full=byId('fullToggle');
  const signal=byId('signalRange'),play=byId('signalPlay');
  const timers=new Map();

@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 from recette import DATA, PAYLOAD, REG, check, options, run, stage
 
 PUBLIC = ("mission equipe recherche capteurs marche demo demo/valeur demo/entretien technique "
-          "technique/signaux technique/modeles technique/resultats technique/limites technique/shap guide sources").split()
+          "technique/signaux technique/modeles technique/resultats technique/tests guide sources").split()
 PRIVATE = "flotte moteurs ajouter avions maintenance budget finances comparateur historique alertes reglages".split()
 EXAMPLES = {"entretien": ["1-100"], "valeur": ["1-82", "2-232"]}
 
