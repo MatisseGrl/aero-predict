@@ -39,7 +39,7 @@ with sync_playwright() as pw:
  with p.expect_download() as downloaded:click('example')
  assert len(downloaded.value.path().read_bytes())>100
  p.evaluate('go("guide")')
- p.locator('.quick[href="#app/vols/skyway"]').tap();check('F-SKYA')
+ p.locator('.quick[href="#app/flotte/skyway"]').tap();check('F-SKYA')
  click('menu');click('logout');check('Se connecter')
  p.route('**/api/session',lambda rt:rt.abort())
  p.reload();check('Connexion au service interrompue')
