@@ -491,6 +491,8 @@
 .ae .legend .k.dots{border-top:2px dotted #050506}
 .ae .legend .k.hatch{height:10px;border:1px solid #6e9bd1;background:repeating-linear-gradient(45deg,#0066cc80 0 2px,transparent 2px 6px)}
 .ae .legend .k.rev{border-top:2px dashed #c4380f}
+.ae .legend .k.raw{border-top:1px solid #a8a8ad}
+.ae .legend li.rule{flex-basis:100%}
 .ae .chart text.axis{font-weight:600;fill:#3a3a3f}
 .ae .chart text.rev{fill:#c4380f;font-weight:600}
 .ae .chart svg{height:270px}

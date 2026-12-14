@@ -60,19 +60,32 @@ function hydrate(data){
  if(plane>=jets.length)plane=0;
  if(compare.length!==2||compare.some(k=>!S.keys.includes(k)))compare=company?[...initial[1]]:S.keys.slice(0,2);
 }
+// Minimum courant des estimations de vols restants (≥ 95 % du plafond ramené à 125 comme côté serveur), par tronçon entre deux révisions : sans révision,
+// la capacité affichée ne remonte jamais (principe de précaution), même si l'estimation brute oscille.
+const floors=new WeakMap();
+const floorOf=data=>{
+ let low=Infinity,f=floors.get(data);
+ if(!f){
+  const cuts=new Set((data.events||[]).map(x=>x.cycle-1));
+  f=data.pred.map((v,i)=>(cuts.has(i)&&(low=Infinity),low=Math.min(low,v>=118.75?125:v)));
+  floors.set(data,f);
+ }
+ return f;
+};
 const engineAt=(key,vol)=>{
  const data=S.engines[key];if(!data)return null;
  const live=vol==null,n=vol??data.n,events=data.events||[];
  // Seuls les relevés postérieurs à la dernière révision comptent : m = vols depuis cette révision.
  const since=live?data.since:Math.max(0,...events.filter(x=>x.cycle<=n).map(x=>x.cycle-1));
- const m=n-since,grounded=live&&data.grounded,r=grounded?0:data.pred[n-1];
+ const rd=floorOf(data),raw=data.pred[n-1];
+ const m=n-since,grounded=live&&data.grounded,r=grounded?0:rd[n-1];
  const state=!n||m<=0?3:r<=30?0:r<125?1:2;
  // Part de vie r/(r+m) ; au plafond (r ≥ 125), borne basse 125/(125+m).
  const bound=state===2,share=state===3?null:bound?125/(125+m):r/(r+m);
  const purchase=data.price,basePrice=data.valuationPrice??purchase;
  const craft=S.aircraft.findIndex(a=>a.left===key||a.right===key);
  return {...data,key,craft,jet:jets[craft]||'Non affecté',side:craft<0?'—':S.aircraft[craft].left===key?'Gauche':'Droit',
- total:data.n,n,r,m,since,grounded,state,bound,share,purchase,basePrice,price:share==null?null:share*basePrice};
+ total:data.n,n,r,raw,rd,m,since,grounded,state,bound,share,purchase,basePrice,price:share==null?null:share*basePrice};
 };
 const get=key=>engineAt(key,key===id?cursor:null);
 const fleet=()=>S.keys.map(k=>engineAt(k));
@@ -94,7 +107,7 @@ const oneWay=i=>flights[i].flatMap(f=>[
 ]);
 const legs=i=>oneWay(i).length;
 const totalLegs = ()=>flights.reduce((n,list)=>n+2*list.length,0);
-const at = e => e.pred.slice(e.since,e.n).findLastIndex(v=>v>30)+e.since+2;
+const at = e => e.rd.slice(e.since,e.n).findLastIndex(v=>v>30)+e.since+2;
 const keyLink = e => nav(e.ref,'moteur/'+e.key,'fan');
 const headingMotor = e => e.model+' · '+(/^SN-/i.test(e.sn)?e.sn:'N° '+e.sn);
 const alertNote = e => 'Seuil de 30 vols restants franchi au vol '+at(e)+'.';
@@ -111,7 +124,7 @@ const liveMotor=k=>engineAt(k);
 const saveOps=(patch={},changes={},log='')=>api('operations',{ticket,note,review,...patch,ops:{step:ops.step,part:ops.part,inspection:ops.inspection,...changes,log:log?[...ops.log,log]:ops.log}},'PUT');
 function liveDialog(){
  const e=get(id);
- return ['Analyse Aero Predict · '+e.ref,card('<h2>'+cap(e)+'</h2><p>capacité restante au vol '+e.n+' · '+(e.bound?'plafond de 125 vols atteint':fmt(e.r,4)+' vols restants estimés')+'</p>','dark')+
+ return ['Analyse Aero Predict · '+e.ref,card('<h2>'+cap(e)+'</h2><p>capacité restante au vol '+e.n+' · '+(e.bound?'plafond de 125 vols atteint':fmt(e.r,4)+' vols restants retenus · estimation brute '+fmt(e.raw,4))+'</p>','dark')+
  entries(Object.fromEntries(e.members.map((v,j)=>['LSTM '+(j+1),v>=125?'Plafond atteint':fmt(v,4)+' vols'])))+
  '<p>Le serveur a recalculé cette estimation à partir des relevés enregistrés depuis la dernière révision. Les résultats sont plafonnés à 125 vols à l’affichage.</p>'];
 }
@@ -511,14 +524,14 @@ function graph(node){
  const points=[];
  for(let i=1;i<=e.n;i++){
   const since=Math.max(0,...events.filter(x=>x.cycle<=i).map(x=>x.cycle-1)),m=i-since;
-  const r=e.grounded&&i===e.n?0:e.pred[i-1],capped=r>=125;
-  points.push({i,since,m,capped,y:100*(capped?125/(125+m):r/(r+m)),limit:100*30/(30+m)});
+  const r=e.grounded&&i===e.n?0:e.rd[i-1],capped=r>=125,raw=e.grounded&&i===e.n?0:e.pred[i-1],cr=Math.min(raw,125);
+  points.push({i,since,m,capped,raw,y:100*(capped?125/(125+m):r/(r+m)),yraw:100*cr/(cr+m),limit:100*30/(30+m)});
  }
  function draw(){
   const w=node.clientWidth,h=270;if(!w)return;
   const from=latest?Math.max(1,e.total-20):1,to=Math.max(from+1,e.total,...events.map(x=>x.cycle));
   const x=d3.scaleLinear().domain([from,to]).range([52,w-22]),y=d3.scaleLinear().domain([0,100]).range([h-46,28]);
-  const line=d3.line().x(d=>x(d.i)).y(d=>y(d.y)),limit=d3.line().x(d=>x(d.i)).y(d=>y(d.limit));
+  const line=d3.line().x(d=>x(d.i)).y(d=>y(d.y)),rawLine=d3.line().x(d=>x(d.i)).y(d=>y(d.yraw)),limit=d3.line().x(d=>x(d.i)).y(d=>y(d.limit));
   const hatch=d3.area().x(d=>x(d.i)).y0(y(100)).y1(d=>y(d.y)),fill=d3.area().x(d=>x(d.i)).y0(y(0)).y1(d=>y(d.y));
   // Tronçons entre deux révisions, puis séries consécutives plafonnées ou non (elles partagent leur point de jonction).
   const segments=[];
@@ -546,6 +559,7 @@ function graph(node){
    runs.filter(r=>r.capped).map(r=>'<path d="'+(hatch(r.points)||'')+'" fill="url(#ae-hatch-'+key+')"/>').join('')+
    segments.map(seg=>'<path d="'+(fill(seg.points.filter(p=>!p.capped))||'')+'" fill="url(#ae-fill-'+key+')"/>').join('')+
    segments.map(seg=>'<path d="'+(limit(seg.points)||'')+'" fill="none" stroke="#050506" stroke-width="1.4" stroke-dasharray="2 4"/>').join('')+
+   segments.map(seg=>'<path class="raw" d="'+(rawLine(seg.points)||'')+'" fill="none" stroke="#a8a8ad" stroke-width="1" stroke-linejoin="round"/>').join('')+
    events.filter(ev=>ev.cycle>=from).map(ev=>{
     const px=x(Math.min(ev.cycle,to)),right=px>w-150;
     return '<path d="M'+px+' '+y(100)+' V'+y(0)+'" stroke="#c4380f" stroke-width="1.5" stroke-dasharray="5 3"/><text class="rev" x="'+(px+(right?-6:6))+'" y="18" text-anchor="'+(right?'end':'start')+'">Révision · vol '+ev.cycle+'</text>';
@@ -555,7 +569,7 @@ function graph(node){
   const tip=node.querySelector('.tip'),guide=node.querySelector('.guide');
   node.onpointermove=ev=>{
    const n=Math.max(from,Math.min(e.n,Math.round(x.invert(ev.clientX-node.getBoundingClientRect().left)))),p=points[n-1];
-   tip.hidden=false;tip.textContent='Vol '+n+' · '+(p.capped?'≥ ':'')+fmt(p.y,0)+' %'+(p.since?' · révisé au vol '+(p.since+1):'');
+   tip.hidden=false;tip.textContent='Vol '+n+' · capacité '+(p.capped?'≥ ':'')+fmt(p.y,0)+' % · estimation brute '+(p.raw>=125?'≥ 125':fmt(p.raw,0))+' vols'+(p.since?' · révisé au vol '+(p.since+1):'');
    tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,x(n)-tip.offsetWidth/2))+'px';guide.setAttribute('d','M'+x(n)+' 28 V'+y(0));
   };
   if(e.key===id&&cursor!==null&&cursor>=from)node.querySelector('svg').insertAdjacentHTML('beforeend','<circle r="6" fill="#101015" stroke="white" stroke-width="2" cx="'+x(cursor)+'" cy="'+y(points[cursor-1].y)+'"/>');
@@ -570,10 +584,10 @@ function selectVol(n){
 function chartCard(e){
  // Dernière borne basse observée au plafond de 125 vols, pour la légende.
  const capped=[];
- for(let i=1;i<=e.n;i++)if(e.pred[i-1]>=125){const since=Math.max(0,...(e.events||[]).filter(x=>x.cycle<=i).map(x=>x.cycle-1));capped.push(100*125/(125+i-since))}
- const legend='<ul class="legend"><li><i class="k line"></i>Capacité restante estimée</li><li><i class="k dots"></i>Seuil d’alerte (30 vols restants)</li>'+
+ for(let i=1;i<=e.n;i++)if(e.rd[i-1]>=125){const since=Math.max(0,...(e.events||[]).filter(x=>x.cycle<=i).map(x=>x.cycle-1));capped.push(100*125/(125+i-since))}
+ const legend='<ul class="legend"><li><i class="k line"></i>Capacité restante estimée</li><li><i class="k dots"></i>Seuil d’alerte (30 vols restants)</li><li><i class="k raw"></i>Estimation brute des 5 LSTM</li>'+
   (capped.length?'<li><i class="k hatch"></i>Le modèle ne distingue pas au-delà de 125 vols : au moins '+fmt(capped.at(-1),0)+' %</li>':'')+
-  ((e.events||[]).length?'<li><i class="k rev"></i>Révision : le moteur repart de relevés neufs, la capacité remonte puis décroît de nouveau</li>':'')+'</ul>';
+  ((e.events||[]).length?'<li><i class="k rev"></i>Révision : le moteur repart de relevés neufs, la capacité remonte puis décroît de nouveau</li>':'')+'<li class="rule">La capacité ne remonte qu’après une révision (principe de précaution).</li></ul>';
  return card(spread('<div><span class="heading-mini">Aero Predict · Courbe</span><h2>Capacité restante estimée</h2></div>','<div class="tabs">'+btn('Historique','chart:0','',recent?'':'selected')+btn('Derniers vols','chart:1','',recent?'selected':'')+'</div>')+curve(e,recent)+(e.n?legend:'')+
  (e.n?'<div class="history"><span>Vol '+e.n+(e.n>e.n0?' · reçu':' · historique')+'</span><input aria-label="Relire le vol" type="range" min="1" max="'+e.total+'" value="'+e.n+'" data-history><span>'+threshold(e)+'</span></div>':''),'stack');
 }
@@ -585,8 +599,8 @@ function dispersion(e){
  if(e.bound)return callout('<b>Valeur minimale · '+amount(e)+'</b><p>Le modèle atteint son plafond de 125 vols : la valeur affichée est un minimum, calculée sur '+euro(e.basePrice)+'.</p>',btn('Règles','modal:rules','info','link'));
  const members=e.members||[];
  if(!members.length||e.n!==e.total)return callout('Valeur indicative · '+amount(e)+'<p>La dispersion est disponible au dernier relevé.</p>');
- const low=priceFor(e,Math.min(...members)),high=priceFor(e,Math.max(...members));
- return card('<h2>Fourchette de valeur</h2>'+spread('<div><p>Basse</p><b>'+euro(low)+'</b></div>','<div style="text-align:right"><p>Haute</p><b>'+euro(high)+'</b></div>')+'<div class="bar" style="overflow:visible"><i style="position:absolute;background:var(--blue);height:22px;width:5px;top:-6px;left:'+100*(e.price-low)/Math.max(1,high-low)+'%"></i></div><div style="text-align:center"><strong class="price blue">'+amount(e)+'</strong><p>Estimation Aero Predict</p></div><p>Les bornes indiquent la dispersion des cinq prédictions LSTM. La valeur centrale repose sur leur moyenne, avec un prix de référence de '+euro(e.basePrice)+' pour le modèle '+e.model+'.</p>','stack');
+ const low=Math.min(e.price,priceFor(e,Math.min(...members))),high=Math.max(e.price,priceFor(e,Math.max(...members)));
+ return card('<h2>Fourchette de valeur</h2>'+spread('<div><p>Basse</p><b>'+euro(low)+'</b></div>','<div style="text-align:right"><p>Haute</p><b>'+euro(high)+'</b></div>')+'<div class="bar" style="overflow:visible"><i style="position:absolute;background:var(--blue);height:22px;width:5px;top:-6px;left:'+100*(e.price-low)/Math.max(1,high-low)+'%"></i></div><div style="text-align:center"><strong class="price blue">'+amount(e)+'</strong><p>Estimation Aero Predict</p></div><p>Les bornes indiquent la dispersion des cinq prédictions LSTM, ramenée sur la valeur retenue. La valeur centrale repose sur le minimum de leur moyenne depuis la dernière révision (principe de précaution), avec un prix de référence de '+euro(e.basePrice)+' pour le modèle '+e.model+'.</p>','stack');
 }
 function engineHero(e){
  const tool=(cmd,ic,title)=>'<button type="button" class="sq" data-engine-action="'+cmd+'" title="'+title+'" aria-label="'+title+'">'+glyph(ic)+'</button>';
@@ -745,7 +759,7 @@ function dialogBody(key){
    const header=entries({'Dossier':esc(t.id),'Moteur':get(t.key).ref,'Date':esc(t.date),'Opération':esc(t.title),'Statut':interventionLabel[t.status]});
    return ['Intervention',header+(t.status==='closed'?entries({'Montant':euro(t.cost),'Note':esc(t.note||'—')}):submit('ticket',field('Montant (€)','cost',t.cost,'type="number" step="0.01" min="0"')+memo('Note',t.note||''),t.status==='pending'?'Valider':'Clôturer'))];
   }
-  case 'rules':return ['Comprendre les statuts','<p>La capacité restante est la part de vie : r / (r + n), où r est le nombre de vols restants estimés (moyenne des 5 LSTM) et n le nombre de vols effectués depuis la dernière révision.</p>'+badge('Alerte','warn','triangle-alert')+'<p>30 vols restants ou moins (équivalent 30 / (30 + n) en capacité). L’équipe examine la trajectoire et les créneaux disponibles. En fin de vie estimée sans révision, le moteur reste à 0 vol restant et son avion est immobilisé.</p>'+badge('Sous suivi','info','activity')+'<p>Plus de 30 et moins de 125 vols restants estimés. La valeur est proportionnelle à la capacité restante.</p>'+badge('Moteur sain','ok','shield-check')+'<p>À partir de 125 vols restants, le plafond d’entraînement empêche de donner une durée précise : la capacité s’affiche comme un minimum (« ≥ X % ») et la valeur aussi. Ce libellé ne certifie ni l’état réel du moteur ni sa navigabilité.</p>'+badge('Neuf','info','sparkles')+'<p>Aucun relevé depuis l’ajout ou la dernière révision.</p>'+btn('Explication technique','out:technique/limites','arrow-up-right','link')];
+  case 'rules':return ['Comprendre les statuts','<p>La capacité restante est la part de vie : r / (r + n), où r est le nombre de vols restants estimés (moyenne des 5 LSTM, retenue à son plus bas depuis la dernière révision : la capacité ne remonte qu’après une révision) et n le nombre de vols effectués depuis cette révision.</p>'+badge('Alerte','warn','triangle-alert')+'<p>30 vols restants ou moins (équivalent 30 / (30 + n) en capacité). L’équipe examine la trajectoire et les créneaux disponibles. En fin de vie estimée sans révision, le moteur reste à 0 vol restant et son avion est immobilisé.</p>'+badge('Sous suivi','info','activity')+'<p>Plus de 30 et moins de 125 vols restants estimés. La valeur est proportionnelle à la capacité restante.</p>'+badge('Moteur sain','ok','shield-check')+'<p>À partir de 125 vols restants, le plafond d’entraînement empêche de donner une durée précise : la capacité s’affiche comme un minimum (« ≥ X % ») et la valeur aussi. Ce libellé ne certifie ni l’état réel du moteur ni sa navigabilité.</p>'+badge('Neuf','info','sparkles')+'<p>Aucun relevé depuis l’ajout ou la dernière révision.</p>'+btn('Explication technique','out:technique/limites','arrow-up-right','link')];
   case 'repair':return ['Envoyer '+e.ref+' en révision ?',submit('repair','<p>La révision remet le moteur en bon état : ses capteurs repartent d’un début de vie et les modèles recalculent l’estimation à partir de ces seuls nouveaux relevés. L’événement sera tracé sur la courbe au vol '+(e.total+1)+', le '+longDay(S.clock)+'.</p>'+(e.grounded?'<p>L’avion '+e.jet+' pourra de nouveau voler.</p>':'')+'<p>La capacité repart d’un moteur neuf : elle remonte, puis décroît de nouveau.</p>','Envoyer en révision')];
   case 'live':return liveDialog();
   case 'request':return ['Demande d’inspection · INT-103',submit('request',

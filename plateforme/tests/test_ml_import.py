@@ -43,7 +43,7 @@ def test_manual_measures(tmp_path, monkeypatch):
         catalog = client.get("/api/catalog").json()
         assert len(catalog["measures"]) == 24
         rows = client.get("/api/example-measures", params={"model": "LEAP-1A"}).json()["rows"]
-        assert len(rows) == 12 and all(len(r) == 24 for r in rows)
+        assert len(rows) == 200 and all(len(r) == 24 for r in rows)
 
         def post(rows, model="LEAP-1A"):
             return client.post("/api/engines/measures", json=dict(model=model, rows=rows))
@@ -64,5 +64,5 @@ def test_manual_measures(tmp_path, monkeypatch):
         result.raise_for_status()
         state = result.json()
         engine = state["engines"][state["created"][0]]
-        assert engine["n"] == engine["n0"] == len(engine["pred"]) == 12
+        assert engine["n"] == engine["n0"] == len(engine["pred"]) == 200
         assert engine["ref"].startswith("AP-") and engine["source"] == "saisie"
