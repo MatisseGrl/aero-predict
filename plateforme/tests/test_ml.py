@@ -62,14 +62,99 @@ def test_donor_trajectory_is_coherent_and_incremental(ds):
         ml.healthy_donor(ds, "test", 10_000)
 
 
-def test_match_donor_aligns_remaining_life():
-    """Le donneur d'un moteur du jeu de test est positionné sur sa vraie RUL."""
+DEMO_ENGINES = ["4-103", "4-55", "4-2", "4-3", "4-4", "4-10", "1-82", "2-232"]
+
+
+def _fall(ds, rows, donor):
+    """Estimation brute des modèles sur l'historique prolongé jusqu'à la panne du donneur."""
+    return ml.analyze(ds, rows + ml.next_rows(ds, donor, 10_000))["pred"]
+
+
+def test_match_donor_is_deterministic_and_follows_the_estimate():
+    """Le donneur se choisit sur les relevés et l'estimation courante, sans vraie RUL."""
+    assert not hasattr(ml, "true_rul")
     rows = ml.seed("4-103")
-    assert ml.true_rul("4-103") == 9
-    donor = ml.match_donor(4, rows, ml.true_rul("4-103"))
-    assert donor["len"] - donor["pos"] == 9
-    assert donor == ml.match_donor(4, rows, 9)
-    assert ml.true_rul("1-82") == 9 and ml.true_rul("9-1") is None
+    last = ml.analyze(4, rows)["pred"][-1]
+    donor = ml.match_donor(4, rows, last)
+    assert donor == ml.match_donor(4, rows, last)
+    assert abs(donor["len"] - donor["pos"] - last) <= max(10, .25 * last)
+    assert len(donor["off"]) == len(ml.no_offset(4))
+    # Une estimation plafonnée (moteur sain) exige au moins autant de vols devant soi.
+    healthy = ml.match_donor(4, ml.seed("4-55"), 125.1)
+    assert healthy["len"] - healthy["pos"] >= 125
+    # Un donneur déjà pris est écarté tant qu'il en reste d'autres.
+    assert ml.match_donor(4, rows, last, exclude={donor["unit"]})["unit"] != donor["unit"]
+
+
+def test_healthy_donor_has_no_offset_and_raw_rows():
+    """Début de vie d'un donneur sain : aucun décalage, relevés NASA tels quels."""
+    donor = ml.healthy_donor(4, "test", 0)
+    assert donor["off"] == ml.no_offset(4)
+    units, data, _ = ml._bank(4)
+    assert ml.next_rows(4, donor, 5) == data[units.index(donor["unit"])][:5].tolist()
+
+
+@pytest.mark.parametrize("ds", [1, 4])
+def test_offset_joins_without_sensor_level_jump(ds):
+    """Un moteur dont les capteurs sont décalés se prolonge sans saut de niveau.
+
+    L'historique est le début d'un donneur auquel on ajoute un décalage connu (0,15 en
+    unités normalisées) ; le décalage retrouvé au raccord est celui-là, et la suite
+    reste au même niveau, alors que sans décalage les capteurs sautent de 0,15.
+    """
+    units, data, _ = ml._bank(ds)
+    unit = 0
+    shift = np.full(len(ml.no_offset(ds)), .15)
+    start = dict(unit=units[unit], len=len(data[unit]), pos=0, off=shift.tolist())
+    history = ml.next_rows(ds, start, 100)
+    joined = dict(start, pos=100)
+    off = ml.raccord_offset(ds, history, joined)
+    np.testing.assert_allclose(off, shift, atol=1e-9)
+    jumps = []
+    for donor in (dict(joined, off=off), dict(joined, off=ml.no_offset(ds))):
+        smooth = ml._smoothed(ds, np.array(history + ml.next_rows(ds, donor, 20)))
+        jumps.append(float(np.abs(smooth[100:110].mean(0) - smooth[90:100].mean(0)).mean()))
+    assert jumps[0] < .03 and jumps[1] > .1
+
+
+def test_estimate_does_not_climb_after_the_join_on_demo_engines():
+    """Aucune remontée de l'estimation brute au-delà de 12 vols sur les moteurs de démo.
+
+    Mesuré après correction : au plus ~6 vols (bruit propre aux LSTM, surtout sur les jeux à six
+    régimes) ; avant correction, jusqu'à 26 vols. 12 vols laisse la marge du bruit sans
+    laisser passer un saut de raccord.
+    """
+    for key in DEMO_ENGINES:
+        ds, rows = int(key[0]), ml.seed(key)
+        donor = ml.match_donor(ds, rows, ml.analyze(ds, rows)["pred"][-1])
+        pred = _fall(ds, rows, donor)
+        low, worst = float("inf"), 0.
+        for value in pred[len(rows) - 1:]:
+            low = min(low, value)
+            worst = max(worst, value - low)
+        assert worst <= 12, (key, worst)
+
+
+@pytest.mark.parametrize("key", ["4-55", "4-10", "2-232"])
+def test_estimate_does_not_climb_when_the_best_donors_are_taken(key):
+    """Les 5 premiers choix pris : le donneur suivant ne fait pas non plus remonter l'estimation."""
+    ds, rows = int(key[0]), ml.seed(key)
+    last = ml.analyze(ds, rows)["pred"][-1]
+    taken = set()
+    for _ in range(5):
+        taken.add(ml.match_donor(ds, rows, last, taken)["unit"])
+    donor = ml.match_donor(ds, rows, last, taken)
+    assert ml._rises()[str(ds)][str(donor["unit"])] <= ml._REMONTEE_MAX
+    assert ml.rise(_fall(ds, rows, donor)[len(rows) - 1:]) <= 12
+
+
+def test_calm_donors_only_when_some_remain():
+    """Aucun tirage ne retombe sur un donneur qui remonte seul ; les 7 de FD004 existent bien."""
+    rises = ml._rises()["4"]
+    assert sum(v > 25 for v in rises.values()) == 7
+    for salt in range(60):
+        donor = ml.healthy_donor(4, f"x/{salt}")
+        assert rises[str(donor["unit"])] <= ml._REMONTEE_MAX
 
 
 def test_profile_validation():

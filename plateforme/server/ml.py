@@ -1,7 +1,8 @@
 """Inférence Aero Predict à origine connue, sans apprentissage au service.
 
-La vraie RUL du jeu de test ne sert qu'à placer un moteur de démonstration sur sa
-trajectoire donneuse ; elle n'est jamais fournie aux modèles.
+Un moteur est prolongé par un moteur NASA « donneur », choisi et positionné d'après
+la seule ressemblance de ses derniers relevés ; aucune étiquette de durée de vie
+n'est utilisée ni fournie aux modèles.
 
 Adaptation de src/{inference,sous_jeux,features,deep_learning,explicabilite}.py
 aux 4 jeux et aux deux estimateurs retenus. Les tableaux ne contiennent que
@@ -116,6 +117,41 @@ def _smoothed(ds, rows):
 
 # Fenêtre (en vols) sur laquelle on compare un moteur à un donneur au raccord.
 _RACCORD = 30
+# Vols restants minimaux qu'un donneur doit offrir après le raccord.
+_RESTE_MIN = 5
+# Poids du décalage de niveau dans la distance de raccord : 0 = niveau libre (seule la
+# forme compte), 1 = niveau comparé tel quel. Un niveau libre ferait confondre une usure
+# avancée avec un moteur neuf ; 1 = comparaison à niveau égal : le décalage ne sert alors
+# qu'à effacer l'écart d'usure initiale propre à chaque moteur, jamais à choisir.
+_POIDS_NIVEAU = 1.
+
+
+# Remontée maximale (vols) que l'estimation des LSTM peut afficher sur un donneur analysé seul,
+# sans raccord : au-delà, le donneur fait remonter la capacité à lui seul (voir `_calm`).
+_REMONTEE_MAX = 12.
+
+
+def rise(pred):
+    """Plus grande remontée d'une suite d'estimations au-dessus de son minimum courant."""
+    low, worst = math.inf, 0.
+    for v in pred:
+        low = min(low, v)
+        worst = max(worst, v - low)
+    return worst
+
+
+@lru_cache(maxsize=1)
+def _rises():
+    """Remontée propre de chaque donneur, calculée par `construire_donneurs.py`."""
+    path = _ROOT / "donneurs_remontee.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _calm(ds, units, candidates):
+    """Écarte les donneurs dont l'estimation remonte d'elle-même, sauf s'il n'en reste aucun."""
+    known = _rises().get(str(ds), {})
+    steady = [i for i in candidates if known.get(str(units[i]), 0.) <= _REMONTEE_MAX]
+    return steady or list(candidates)
 
 
 @lru_cache(maxsize=4)
@@ -131,23 +167,21 @@ def _bank(ds):
     return [int(u) for u in units], data, [_smoothed(ds, d) for d in data]
 
 
-@lru_cache(maxsize=1)
-def _true_rul():
-    """Durées de vie restantes publiées avec le jeu de test NASA, par sous-jeu."""
-    return json.loads((_ROOT / "rul_test.json").read_text())
+def no_offset(ds):
+    """Décalage nul : un décalage par capteur retenu, en unités normalisées par régime."""
+    return [0.0] * len(_config(ds)["capteurs"])
 
 
-def true_rul(key):
-    """Vraie RUL d'un moteur du jeu de test (référence « 4-103 »), sinon None."""
-    ds, unit = key.split("-")
-    values = _true_rul().get(ds, [])
-    return values[int(unit) - 1] if 0 < int(unit) <= len(values) else None
+def _donor(ds, index, pos, offset=None):
+    """Descripteur persistable d'un donneur : numéro, longueur, position courante, décalage.
 
-
-def _donor(ds, index, pos):
-    """Descripteur persistable d'un donneur : numéro, longueur et position courante."""
+    `off` est le décalage de niveau (par capteur retenu, en unités normalisées par
+    régime) ajouté à tous les relevés tirés de ce donneur : il prolonge le moteur
+    sans saut de capteurs. Un donneur pris en début de vie n'a aucun décalage.
+    """
     units, data, _ = _bank(ds)
-    return {"unit": units[index], "len": len(data[index]), "pos": int(pos)}
+    off = no_offset(ds) if offset is None else [float(x) for x in offset]
+    return {"unit": units[index], "len": len(data[index]), "pos": int(pos), "off": off}
 
 
 def _pick(ds, salt, candidates):
@@ -159,7 +193,7 @@ def _pick(ds, salt, candidates):
 def _unused(units, candidates, exclude):
     """Écarte les donneurs déjà pris par d'autres moteurs, sauf s'il n'en reste aucun."""
     free = [i for i in candidates if units[i] not in exclude]
-    return free or candidates
+    return free or list(candidates)
 
 
 def healthy_donor(ds, salt, count=0, exclude=()):
@@ -167,12 +201,13 @@ def healthy_donor(ds, salt, count=0, exclude=()):
 
     `count` relevés sont déjà consommés (historique d'un moteur créé à la main) :
     seuls les donneurs plus longs que `count` sont éligibles. `exclude` liste les
-    donneurs déjà utilisés par le compte (évités tant qu'il en reste d'autres).
+    donneurs déjà utilisés par le compte (évités tant qu'il en reste d'autres). Les donneurs dont
+    l'estimation remonte d'elle-même sont écartés avant, tant qu'il en reste (voir `_calm`).
     """
     units, data, _ = _bank(ds)
     candidates = [i for i, d in enumerate(data) if len(d) > count]
     if candidates:
-        candidates = _unused(units, candidates, exclude)
+        candidates = _unused(units, _calm(ds, units, candidates), exclude)
     if not candidates:
         longest = max(len(d) for d in data)
         raise ValueError(f"Historique trop long : ce modèle admet au plus {longest - 1} vols.")
@@ -184,39 +219,86 @@ def max_flights(ds):
     return max(len(d) for d in _bank(ds)[1]) - 1
 
 
-def match_donor(ds, rows, remaining, exclude=()):
-    """Donneur dont la fin de trajectoire raccorde le mieux les relevés du moteur.
+def raccord_offset(ds, rows, donor):
+    """Décalage de niveau qui raccorde `rows` à `donor` à sa position courante.
 
-    Pour chaque donneur, la position de départ est « longueur - vols restants » :
-    le moteur et le donneur ont alors la même durée de vie restante. On retient
-    celui dont les derniers relevés lissés (30 vols) sont les plus proches de
-    ceux du moteur, ce qui évite un saut de capteurs au raccord. Seuls les donneurs
-    assez longs pour offrir toute la fenêtre de comparaison (et la même durée de
-    vie restante) sont candidats ; à défaut, le plus long. `exclude` écarte les
-    donneurs déjà utilisés par d'autres moteurs du compte.
+    Par capteur retenu : écart moyen, sur la fenêtre de lissage (5 vols), entre le niveau
+    lissé et normalisé par régime du moteur et celui du donneur juste avant
+    `donor["pos"]`. Une fenêtre courte colle au dernier niveau (sur 30 vols, la pente
+    biaiserait le décalage et l'estimation dériverait après le raccord). Calcul
+    déterministe, sans état : il se refait à l'identique depuis l'historique d'origine.
+    """
+    units, _, signatures = _bank(ds)
+    sig = signatures[units.index(donor["unit"])]
+    mine = _smoothed(ds, np.asarray(rows, dtype=float))
+    width = min(_config(ds)["fenetre"], donor["pos"], len(mine))
+    if width <= 0:
+        return no_offset(ds)
+    return (mine[-width:] - sig[donor["pos"] - width:donor["pos"]]).mean(axis=0).tolist()
+
+
+def match_donor(ds, rows, remaining, exclude=()):
+    """Donneur ET position de départ qui prolongent le mieux les relevés du moteur.
+
+    `remaining` est l'estimation de vols restants des modèles en fin d'historique : le
+    donneur doit offrir une durée restante voisine (± 25 %, au moins ± 10 vols ; au moins
+    `remaining` si l'estimation est plafonnée), faute de quoi l'estimation sauterait au
+    raccord. Dans cette plage, pour chaque donneur et chaque position, on compare les
+    30 derniers relevés lissés du moteur à la fenêtre qui précède la position. La distance
+    est l'écart quadratique résiduel après décalage de niveau, plus `_POIDS_NIVEAU` fois
+    le carré du décalage. Le décalage retenu est stocké avec le donneur : les relevés tirés
+    ensuite sont décalés d'autant (voir `raccord_offset`), sans saut au raccord. `exclude`
+    écarte les donneurs déjà utilisés par d'autres moteurs du compte, tant qu'il en reste ; les donneurs
+    dont l'estimation remonte d'elle-même sont écartés d'abord (voir `_calm`). Aucune vraie
+    durée de vie n'intervient : seules les estimations et les relevés du moteur servent.
     """
     units, data, signatures = _bank(ds)
     mine = _smoothed(ds, np.asarray(rows, dtype=float))
-    needed = min(_RACCORD, len(mine))
-    candidates = [i for i, d in enumerate(data) if len(d) - round(remaining) >= needed]
-    if not candidates:
-        candidates = [max(range(len(data)), key=lambda i: len(data[i]))]
-    candidates = _unused(units, candidates, exclude)
-    best, best_distance = candidates[0], math.inf
-    for i in candidates:
-        d, sig = data[i], signatures[i]
-        pos = int(min(max(len(d) - round(remaining), 1), len(d)))
-        width = min(_RACCORD, pos, len(mine))
-        distance = float(np.mean((sig[pos - width:pos] - mine[-width:]) ** 2))
-        if distance < best_distance:
-            best, best_distance = i, distance
-    return _donor(ds, best, min(max(len(data[best]) - round(remaining), 1), len(data[best])))
+    width = min(_RACCORD, len(mine))
+    target = mine[-width:].T
+    capped = remaining >= .95 * _config(ds)["plafond"]
+    # Marge de la plage de durées restantes, doublée tant qu'aucun donneur ne convient.
+    tol = 0. if capped else max(10., .25 * remaining)
+    best = None
+    while best is None:
+        low = max(_RESTE_MIN, remaining - tol)
+        high = math.inf if capped else remaining + tol
+        for i in _unused(units, _calm(ds, units, range(len(data))), exclude):
+            sig = signatures[i]
+            first, last = max(width, 0 if high == math.inf else math.ceil(len(sig) - high)), int(len(sig) - low)
+            if first > last:
+                continue
+            # Fenêtres [pos - width, pos) pour pos de `first` à `last`.
+            windows = np.lib.stride_tricks.sliding_window_view(sig, width, axis=0)
+            diff = target[None] - windows[first - width:last - width + 1]
+            shift = diff.mean(axis=2)
+            score = (((diff - shift[..., None]) ** 2).mean(axis=(1, 2))
+                     + _POIDS_NIVEAU * (shift ** 2).mean(axis=1))
+            j = int(score.argmin())
+            if best is None or score[j] < best[0]:
+                best = (float(score[j]), i, first + j)
+        tol = tol * 2 or 10.
+    donor = _donor(ds, best[1], best[2])
+    return dict(donor, off=raccord_offset(ds, rows, donor))
 
 
 def next_rows(ds, donor, count):
-    """Prochains relevés du donneur (moins de `count` si sa trajectoire s'achève)."""
+    """Prochains relevés du donneur (moins de `count` si sa trajectoire s'achève).
+
+    Le décalage de raccord `off` (unités normalisées) est converti en valeurs brutes
+    avec l'étendue du régime de chaque relevé, puis ajouté aux capteurs retenus.
+    """
     units, data, _ = _bank(ds)
-    return data[units.index(donor["unit"])][donor["pos"]:donor["pos"] + count].tolist()
+    rows = data[units.index(donor["unit"])][donor["pos"]:donor["pos"] + count].copy()
+    off = np.asarray(donor.get("off") or [], dtype=float)
+    if off.any() and len(rows):
+        cfg = _config(ds)
+        cols = [int(n.split("_")[1]) + 2 for n in cfg["capteurs"]]
+        regimes = _regimes(ds, rows[:, :3])
+        for regime in np.unique(regimes):
+            span = np.array(cfg["maximums"][str(regime)]) - np.array(cfg["minimums"][str(regime)])
+            rows[np.ix_(regimes == regime, cols)] += off * np.where(span == 0, 1, span)
+    return rows.tolist()
 
 
 class _LSTM(torch.nn.Module):
@@ -424,17 +506,18 @@ def parse_measures(model, rows):
     return ds, out
 
 
-def example_rows(model, count=12):
+def example_rows(model, count=MAX_MANUAL_FLIGHTS):
     """Vols réalistes pour « Remplir avec un exemple » : tranche d'un moteur NASA du modèle.
 
-    Le donneur est tiré de façon déterministe ; la tranche, prise vers 80 % de sa vie,
-    sert de vols 1 à `count` du moteur créé : l'état affiché dépend donc du modèle
-    (souvent un moteur sain). Altitude rendue en pieds.
+    Le donneur est tiré de façon déterministe ; la tranche de `count` vols (200 par défaut,
+    la limite de la saisie) s'arrête 15 vols avant sa fin de vie et sert de vols 1 à `count`
+    du moteur créé : la fiche montre un moteur usé, avec une courbe complète. Altitude en pieds.
     """
     _, data, _ = _bank(_MODELS[model])
     candidates = [i for i, d in enumerate(data) if len(d) >= count + 20]
     d = data[_pick(_MODELS[model], f"exemple/{model}", candidates)]
-    end = max(count, int(len(d) * .8))
+    # Fin de la tranche 15 vols avant la panne : un moteur proche du seuil d'alerte.
+    end = len(d) - 15
     rows = d[end - count:end].tolist()
     for row in rows:
         row[0] *= 1000

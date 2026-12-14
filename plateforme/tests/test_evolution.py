@@ -28,14 +28,14 @@ def engines(c):
 def test_wear_never_recovers_without_revision(skyway):
     """(a) Sans révision, l'estimation ne remonte pas ; le moteur finit plus bas qu'au départ."""
     start = engines(skyway)["4-103"]["pred"][-1]
-    # 20 jours à 2 vols : 40 vols demandés, mais 4-103 n'en a que 9 devant lui.
+    # 20 jours à 2 vols : 40 vols demandés, mais 4-103 n'en a que 12 devant lui.
     after = post(skyway, "fleet/advance", days=20)["engines"]["4-103"]
     pred = after["pred"]
     low = float("inf")
     for value in pred[145:]:
         low = min(low, value)
         assert value <= low + 5
-    assert pred[-1] < start and after["n"] == 145 + 9 and after["grounded"]
+    assert pred[-1] < start and after["n"] == 145 + 12 and after["grounded"]
 
 
 def test_forty_flights_on_a_free_plane(skyway):
@@ -52,12 +52,12 @@ def test_forty_flights_on_a_free_plane(skyway):
 
 def test_repair_restarts_a_healthy_trajectory(skyway):
     """(b) Après révision, l'estimation repart haute et l'événement est enregistré."""
-    post(skyway, "fleet/advance", days=5)
+    post(skyway, "fleet/advance", days=6)
     before = engines(skyway)["4-103"]
     assert before["grounded"] and before["pred"][-1] < 10
     revised = post(skyway, "engines/4-103/repair")["engines"]["4-103"]
     assert revised["events"] == [
-        {"cycle": before["n"] + 1, "kind": "revision", "day": "2026-12-18"}
+        {"cycle": before["n"] + 1, "kind": "revision", "day": "2026-12-19"}
     ]
     assert revised["since"] == before["n"] and not revised["grounded"]
     assert revised["pred"] == before["pred"]  # aucun relevé nouveau : historique inchangé
@@ -230,3 +230,84 @@ def test_remaining_is_zero_when_grounded(skyway):
     post(skyway, "fleet/advance", days=20)
     e = engines(skyway)["4-103"]
     assert e["grounded"] and e["remaining"] == 0
+
+
+def _strip_offsets(path):
+    """Simule une base d'avant le raccord continu : donneurs sans décalage enregistré."""
+    import json
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        for key, meta in db.execute("SELECT key,metadata FROM engines").fetchall():
+            meta = json.loads(meta)
+            for name in ("donor", "donor0"):
+                meta[name].pop("off", None)
+            meta.pop("sansdecalage", None)
+            db.execute("UPDATE engines SET metadata=? WHERE key=?", (json.dumps(meta), key))
+
+
+def _offsets(path, key):
+    import json
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        meta = json.loads(db.execute("SELECT metadata FROM engines WHERE key=?", (key,)).fetchone()[0])
+    return meta
+
+
+def test_flights_carry_a_stored_offset_and_replay_identically(tmp_path, monkeypatch):
+    """Le décalage est stocké avec le donneur ; rejeu, retour et remise à zéro le retrouvent."""
+    path = tmp_path / "decalage.sqlite3"
+    monkeypatch.setenv("AP_DB", str(path))
+    with TestClient(app) as c:
+        post(c, "auth/demo", account="skyway")
+        meta = _offsets(path, "4-2")
+        assert any(meta["donor0"]["off"]) and meta["donor"]["off"] == meta["donor0"]["off"]
+        first = post(c, "fleet/advance", days=3)["engines"]["4-2"]["pred"]
+        post(c, "engines/4-2/reset")
+        assert post(c, "fleet/advance", days=3)["engines"]["4-2"]["pred"] == first
+        post(c, "fleet/rewind", until="2026-12-17")
+        assert post(c, "fleet/advance", days=2)["engines"]["4-2"]["pred"] == first
+        # Une révision repart d'un donneur neuf, sans décalage : le moteur est comme neuf.
+        post(c, "engines/4-2/repair")
+        assert not any(_offsets(path, "4-2")["donor"]["off"])
+
+
+def test_database_without_offset_gets_it_lazily_without_changing_flown_rows(tmp_path, monkeypatch):
+    """Base existante sans décalage : calcul paresseux et déterministe, vols enregistrés intacts."""
+    fresh = tmp_path / "neuve.sqlite3"
+    old = tmp_path / "ancienne.sqlite3"
+    monkeypatch.setenv("AP_DB", str(fresh))
+    with TestClient(app) as c:
+        post(c, "auth/demo", account="aerolease")
+        expected = post(c, "engines/1-82/simulate", count=2)["engines"]["1-82"]["pred"]
+        offset = _offsets(fresh, "1-82")["donor0"]["off"]
+    monkeypatch.setenv("AP_DB", str(old))
+    with TestClient(app) as c:
+        post(c, "auth/demo", account="aerolease")
+        _strip_offsets(old)
+        # Aucun vol reçu : le décalage calculé est celui d'une base neuve, les vols sont identiques.
+        assert post(c, "engines/1-82/simulate", count=2)["engines"]["1-82"]["pred"] == expected
+        assert _offsets(old, "1-82")["donor0"]["off"] == offset
+        # Vols reçus avant le décalage : ils ne bougent pas, et la suite reste sans décalage.
+        _strip_offsets(old)
+        before = engines(c)["1-82"]["pred"]
+        after = post(c, "engines/1-82/simulate", count=2)["engines"]["1-82"]["pred"]
+        assert after[:len(before)] == before and not any(_offsets(old, "1-82")["donor"].get("off", []))
+        # La remise à zéro rend le décalage au moteur : même rejeu qu'une base neuve.
+        post(c, "engines/1-82/reset")
+        assert _offsets(old, "1-82")["donor0"]["off"] == offset
+        assert post(c, "engines/1-82/simulate", count=2)["engines"]["1-82"]["pred"] == expected
+
+
+def test_revision_without_flight_keeps_its_fresh_donor_without_offset(tmp_path, monkeypatch):
+    """Révision posée sans vol reçu sur une base sans décalage : le tronçon neuf reste sans décalage."""
+    path = tmp_path / "revision.sqlite3"
+    monkeypatch.setenv("AP_DB", str(path))
+    with TestClient(app) as c:
+        post(c, "auth/demo", account="skyway")
+        _strip_offsets(path)
+        post(c, "engines/4-2/repair")
+        post(c, "fleet/advance", days=2)
+        meta = _offsets(path, "4-2")
+        assert any(meta["donor0"]["off"]) and not any(meta["donor"]["off"])

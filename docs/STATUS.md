@@ -12,6 +12,15 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-14 — Capacité restante : plus de remontée au raccord
+
+- **Qui** : Benjamin (avec Claude Code).
+- **Quoi** : sur la fiche du moteur SW-002 en ligne, la capacité descendait à 22 % puis remontait à 33 % sans révision. Cause : après l'historique NASA, les relevés viennent d'un autre moteur (donneur) dont les niveaux de capteurs diffèrent ; la fenêtre de 30 vols des LSTM mélangeait les deux moteurs.
+  - Raccord : donneur et position choisis par ressemblance des 30 derniers relevés (parmi les donneurs dont la durée restante est proche de l'estimation des modèles), relevés décalés capteur par capteur pour prolonger les niveaux du moteur, donneurs qui font remonter seuls l'estimation de plus de 12 vols écartés (`server/apmodel/donneurs_remontee.json`). La vraie RUL NASA n'est plus utilisée (`rul_test.json` supprimé).
+  - Affichage : la capacité, l'état et la valeur utilisent le minimum courant des estimations depuis la dernière révision (la capacité ne remonte qu'après une révision) ; l'estimation brute des 5 LSTM reste tracée en gris ; zone plafonnée en un seul bloc.
+  - « Remplir avec un exemple » (saisie manuelle) : 200 vols d'un moteur NASA du modèle, arrêtés 15 vols avant sa fin de vie (12 vols avant).
+- **Impact** : remontée maximale de l'estimation brute sans révision sur les 8 moteurs de démo : 25,9 vols avant, 5,1 après (script de mesure hors dépôt). Les moteurs déjà volés dans une base existante gardent leurs anciens relevés jusqu'à leur remise à zéro. 86 tests de la plateforme, `tests/test_anti_triche.py` (34) et les parcours `qa-ui` passent en local.
+
 ### 2026-12-14 — Application SaaS centrée sur les moteurs
 
 - **Qui** : Benjamin (avec Claude Code). La landing page reste à Mathis, sur sa propre branche.

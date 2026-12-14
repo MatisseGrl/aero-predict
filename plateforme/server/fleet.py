@@ -176,18 +176,16 @@ def used_donors(db, owner, key):
     return units
 
 
-def begin_donor(ds, key, source, rows, last, exclude=()):
+def begin_donor(ds, key, rows, last, exclude=()):
     """Donneur et position de départ d'un moteur à partir de son historique d'origine.
 
-    Moteur sans relevé : début de vie d'un donneur tiré de la clé. Sinon la vie
-    restante est la vraie RUL (moteur du jeu de test NASA) ou l'estimation `last`.
+    Moteur sans relevé : début de vie d'un donneur tiré de la clé. Sinon le donneur
+    et la position viennent de la ressemblance des derniers relevés, la vie restante
+    étant l'estimation `last` des modèles (jamais une vraie durée de vie).
     """
     if not rows:
         return ml.healthy_donor(ds, key, exclude=exclude)
-    remaining = ml.true_rul(key) if source == "seed" else None
-    return ml.match_donor(
-        ds, rows, last if remaining is None else remaining, exclude
-    )
+    return ml.match_donor(ds, rows, last, exclude)
 
 
 def initial_donor(db, owner, key, meta):
@@ -195,19 +193,46 @@ def initial_donor(db, owner, key, meta):
     original = readings(db, owner, key, True)
     report = latest_report(db, owner, key, True)
     last = report["pred"][-1] if report and report["pred"] else 0
-    donor = begin_donor(
-        meta["ds"], key, meta["source"], original, last, used_donors(db, owner, key)
-    )
+    donor = begin_donor(meta["ds"], key, original, last, used_donors(db, owner, key))
     return donor, len(original)
+
+
+def attach_offset(db, owner, key, meta, flown):
+    """Décalage de raccord d'un moteur enregistré sans décalage ; True si `meta` change.
+
+    `flown` : vols déjà reçus depuis l'historique d'origine. Sans vol reçu, le décalage
+    se calcule depuis l'état d'origine (donneur `donor0` et relevés d'origine), de façon
+    déterministe. Avec des vols déjà enregistrés sans décalage, ils restent inchangés :
+    décalage nul (marque `sansdecalage`), calculé à la prochaine remise à zéro.
+    """
+    donor0 = meta["donor0"]
+    if "off" in donor0 and (flown or not meta.get("sansdecalage")):
+        return False
+    if flown:
+        donor0["off"] = ml.no_offset(meta["ds"])
+        meta["sansdecalage"] = True
+        return True
+    donor0["off"] = ml.raccord_offset(meta["ds"], readings(db, owner, key, True), donor0)
+    # Le décalage ne concerne que le donneur d'origine : après une révision posée à
+    # n0 + 1, le donneur courant est celui du tronçon « comme neuf », il reste sans décalage.
+    if not any(r["cycle"] > meta["n0"] for r in revisions(db, owner, key)):
+        meta["donor"] = dict(meta["donor"], off=donor0["off"])
+    meta.pop("sansdecalage", None)
+    return True
 
 
 def ensure_donor(db, owner, key, meta, rows, report):
     """Rattache à un donneur un moteur créé avant l'arrivée des trajectoires cohérentes."""
+    changed = False
     if "donor" not in meta:
         donor0, origin = initial_donor(db, owner, key, meta)
         # `donor` est une copie distincte, avancée des vols déjà reçus depuis l'origine.
         meta["donor0"] = donor0
         meta["donor"] = dict(donor0, pos=min(donor0["pos"] + len(rows) - origin, donor0["len"]))
+        changed = True
+    else:
+        changed = attach_offset(db, owner, key, meta, len(rows) - meta["n0"])
+    if changed:
         db.execute(
             "UPDATE engines SET metadata=? WHERE owner=? AND key=?",
             (encode(meta), owner, key),
@@ -311,7 +336,7 @@ def state(db, owner, created=None):
     for row in db.execute(engine_query, (owner,)):
         # Le donneur est un détail interne : il n'est jamais exposé au client.
         data = json.loads(row["metadata"])
-        meta = {k: v for k, v in data.items() if k not in ("donor", "donor0", "revdonors")}
+        meta = {k: v for k, v in data.items() if k not in ("donor", "donor0", "revdonors", "sansdecalage")}
         reference = PRODUCTS[row["model"]][1]
         # Le prix saisi (achat) reste affiché ; la valeur se calcule toujours sur le
         # prix de référence du modèle, quelle que soit l'origine du moteur.
@@ -412,7 +437,7 @@ def add_engine(
         report = analyze(ds, rows)
     if donor is None:
         donor = begin_donor(
-            ds, key, source, rows, report["pred"][-1] if rows else 0,
+            ds, key, rows, report["pred"][-1] if rows else 0,
             used_donors(db, owner, key),
         )
     if db.execute("SELECT count(*) FROM engines WHERE owner=?", (owner,)).fetchone()[0] >= 60:
@@ -589,6 +614,9 @@ def movement(db, owner, key, count, profile=None):
         if "donor0" not in meta:
             # Moteur antérieur aux trajectoires : état initial recalculé depuis l'origine.
             meta["donor0"] = initial_donor(db, owner, motor, meta)[0]
+        else:
+            # Plus aucun vol reçu : un moteur d'avant le raccord continu reçoit son décalage.
+            attach_offset(db, owner, motor, meta, 0)
         meta["donor"] = dict(meta["donor0"])
         db.execute(
             "UPDATE engines SET metadata=? WHERE owner=? AND key=?",

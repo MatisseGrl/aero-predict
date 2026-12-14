@@ -79,12 +79,12 @@ with sync_playwright() as pw:
    # Saisie manuelle : exemple NASA, erreur citant le vol et la colonne, puis moteur créé et analysé.
    route('app/ajouter');click('mode:manual');check('Saisir les mesures d’un moteur');snap('manual-empty')
    assert p.locator('[data-cell]').count()==24 and not p.locator('#app [name=ref],#app [name=sn],#app [name=price]').count()
-   click('mexample');check('12 vols');assert p.locator('[data-cell]').count()==12*24;snap('manual-example')
-   click('madd');check('13 vols');click('mdel:12');check('12 vols · ')
+   click('mexample');check('200 vols');assert p.locator('[data-cell]').count()==200*24;snap('manual-example')
+   click('madd');check('Limite de 200 vols');click('mdel:199');check('199 vols · ')
    p.locator('[data-cell="2:4"]').fill('abc');submit();check('Vol 3 · T24 · température sortie compresseur BP (°R) : saisissez un nombre.')
    assert p.locator('[data-cell="2:4"][aria-invalid=true]').count()==1;snap('manual-error')
    p.locator('.paste summary').click();p.locator('[data-paste]').fill('1\t2\t3');click('mpaste');check('Ligne 1 : 24 valeurs attendues')
-   click('mexample');p.locator('[data-paste]').fill(','.join(['35000','0.84','100']+['1']*21));click('mpaste');assert p.locator('[data-cell="12:0"]').input_value()=='35000';p.locator('[data-cell="12:0"]').fill('99999');submit();check('entre ');click('mdel:12');assert not p.locator('[aria-invalid=true]').count();submit();check('Vol 12 · dernier relevé reçu');check('Mesures saisies à la main');snap('manual-engine')
+   click('mexample');click('mdel:199');p.locator('[data-paste]').fill(','.join(['35000','0.84','100']+['1']*21));click('mpaste');assert p.locator('[data-cell="199:0"]').input_value()=='35000';p.locator('[data-cell="199:0"]').fill('99999');submit();check('entre ');click('mdel:199');assert not p.locator('[aria-invalid=true]').count();submit();check('Vol 199 · dernier relevé reçu');check('Mesures saisies à la main');snap('manual-engine')
    click('logout');check('Se connecter');fill('email',email);fill('password','aero-test-123');submit();check('F-AP01');click('to:moteurs');check('test.csv');click('logout');check('Se connecter')
   click('demo:skyway');check('Vue d’ensemble');snap('dashboard')
   click('to:reglages');click('modal:restore');submit();check('Vue d’ensemble')
@@ -117,7 +117,7 @@ with sync_playwright() as pw:
   # Retour dans le temps : « Jour précédent » ramène la flotte au premier jour, sans révision à annuler.
   click('day:-1');check('dimanche 13 décembre 2026');assert not p.locator('[data-ae="back"]').count()
   click('day:1')
-  p.locator('[data-clock]').fill('2026-12-18');wait();check('vendredi 18 décembre 2026')
+  p.locator('[data-clock]').fill('2026-12-19');wait();check('samedi 19 décembre 2026')
   click('to:moteur/4-103');check('Fin de vie estimée atteinte');check('immobilisé jusqu’à la révision')
   click('modal:repair');check('Envoyer SW-103 en révision');submit();check(re.compile('Révision · vol \\d+'));check('Révisions ·');snap('engine-revision')
   assert 'Fin de vie estimée atteinte' not in p.locator('#app').inner_text()
@@ -128,11 +128,23 @@ with sync_playwright() as pw:
   assert p.locator('.timebar h2').inner_text()!=before,'la lecture continue doit faire avancer le jour'
   check('Lecture en pause');assert 'En vol' not in p.locator('.fleetpanel').inner_text()
   assert sorted(p.locator('.fleetrow .reg small').all_inner_texts())==sorted(routes),'les routes doivent rester fixes'
-  # Retour avant la révision du jour 18 : confirmation, puis la flotte retrouve son état du 16 décembre.
+  # Retour avant la révision du jour 19 : confirmation, puis la flotte retrouve son état du 16 décembre.
   p.locator('[data-clock]').fill('2026-12-16');check('Ces révisions seront annulées');check('SW-103');snap('rewind-confirm')
   submit();check('mercredi 16 décembre 2026');check('Revenir au 13 déc.');snap('rewound')
   click('to:moteur/4-103');assert 'Fin de vie estimée atteinte' not in p.locator('#app').inner_text() and 'Révisions ·' not in p.locator('#app').inner_text()
   click('to:flotte');click('day:1');check('jeudi 17 décembre 2026');click('back');check('dimanche 13 décembre 2026');assert not p.locator('[data-ae="back"]').count()
+  # Après 10 jours d'avance sans révision : la capacité affichée ne remonte jamais, une seule zone plafonnée.
+  p.locator('[data-clock]').fill('2026-12-23');wait();check('mercredi 23 décembre 2026')
+  for key in ['4-2','4-55','4-10']:
+   route('app/moteur/'+key)
+   ys=p.evaluate(r"""()=>[...document.querySelectorAll('.chart svg path[stroke-width="2.5"]')].map(e=>[...e.getAttribute('d').matchAll(/[ML]([-\d.e]+),([-\d.e]+)/g)].map(m=>+m[2]))""")
+   flat=[y for run in ys for y in run];assert len(flat)>20,(key,len(flat))
+   assert all(b>=a-1e-6 for a,b in zip(flat,flat[1:])),(key,'la capacité affichée remonte sans révision')
+   assert p.locator('.chart svg path[fill^="url(#ae-hatch"]').count()<=1,(key,'zone plafonnée en plusieurs blocs')
+   assert p.locator('.chart svg path.raw').count()>=1
+   check('Estimation brute des 5 LSTM');check('La capacité ne remonte qu’après une révision')
+   p.locator('.chart').hover();expect(p.locator('.chart .tip')).to_contain_text('estimation brute')
+  click('to:flotte');click('back');check('dimanche 13 décembre 2026')
   click('to:moteur/4-103');check('Vol 145')
   click('to:diagnostic/4-103');check('S11');snap('shap');assert b'S11' in download('export:shap')
   for old in ['avant-vol','avant-vol/demonstration','vols','vols/skyway','pieces']:
