@@ -21,6 +21,14 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
   - « Remplir avec un exemple » (saisie manuelle) : 200 vols d'un moteur NASA du modèle, arrêtés 15 vols avant sa fin de vie (12 vols avant).
 - **Impact** : remontée maximale de l'estimation brute sans révision sur les 8 moteurs de démo : 25,9 vols avant, 5,1 après (script de mesure hors dépôt). Les moteurs déjà volés dans une base existante gardent leurs anciens relevés jusqu'à leur remise à zéro. 86 tests de la plateforme, `tests/test_anti_triche.py` (34) et les parcours `qa-ui` passent en local.
 
+### 2026-12-14 — Plateforme : page « Tests » (bilan IVVQ) à la place de « Limites » et « SHAP » (Matisse)
+
+- **Qui** : Matisse (avec Claude Code)
+- **Date** : 2026-12-14
+- **Quoi** : dans la Solution technique de la [plateforme](../plateforme/README.md), les pages « Limites » et « SHAP » sont retirées et remplacées par une page « Tests » : le bilan de la recette IVVQ. Quatre tuiles (Intégration, Vérification, Validation, Qualification) s'allument une par une, une phrase de synthèse, puis les chiffres de la campagne du 2026-12-09 ([`docs/recette/ivvq/`](recette/ivvq/README.md)) : 104 cas automatiques, 102 réussis, 2 échecs attendus. Onglets, sommaire, ordre des pages au clavier, lien de la page Sources et `plateforme/qa/navigateur.py` mis à jour.
+- **Pourquoi** : préparation de la soutenance ; demande de Matisse. Une version avec une étape animée par lettre existe sur la branche locale `phase-06/page-tests`, non publiée.
+- **Impact** : la page publique n'affiche plus le plafond de 125 vols, la part médiane de la vie au plafond, ni le détail SHAP ; ces limites restent écrites dans `docs/`. La phrase de synthèse ne cite pas les 2 échecs attendus (VAL-A02 sur FD004 et VAL-A04, d'après `docs/recette/ivvq/README.md`) : seul leur nombre est affiché. Les chiffres ne sont pas relancés.
+
 ### 2026-12-14 — Application SaaS centrée sur les moteurs
 
 - **Qui** : Benjamin (avec Claude Code). La landing page reste à Mathis, sur sa propre branche.
