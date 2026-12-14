@@ -64,5 +64,5 @@ def test_manual_measures(tmp_path, monkeypatch):
         result.raise_for_status()
         state = result.json()
         engine = state["engines"][state["created"][0]]
-        assert engine["n"] == engine["n0"] == len(engine["pred"]) == 12
+        assert engine["n"] == engine["n0"] == len(engine["pred"]) == 200
         assert engine["ref"].startswith("AP-") and engine["source"] == "saisie"
