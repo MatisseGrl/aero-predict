@@ -523,3 +523,38 @@
 .reqKey{display:flex;flex-wrap:wrap;gap:6px 22px;margin-bottom:18px;font-size:15px;color:var(--muted)}
 .reqKey span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px;vertical-align:-1px}
 .reqKey .r-ok::before{background:var(--blue)}.reqKey .r-part::before{background:var(--sky)}.reqKey .r-nt::before{background:#c7c7cc}.reqKey .r-no::before{background:#fff;border:1.5px solid var(--line)}
+.compare .lifeCard{display:flex;flex-direction:column;gap:6px}
+.lifeCard .lifeLabel{font-size:15px;opacity:.75;margin-top:-4px}
+.lifeBar{height:10px;border-radius:5px;background:rgba(127,127,135,.22);overflow:hidden;margin:6px 0 4px}
+.lifeBar span{display:block;height:100%;width:0;background:var(--blue);border-radius:5px;transition:width .9s var(--ease)}
+.navyBox .lifeBar span{background:var(--sky)}
+.lifeCard .worth{font-size:18px;margin:2px 0 0}.lifeCard .worth b{font-size:26px;margin-left:6px}
+.lifeCard .truth{opacity:.7}
+.valueNote{margin-top:10px;font-size:14px;color:var(--muted)}
+.lifeCard .lifeBar{align-self:stretch;width:100%}
+.explained.lifeCard .worth{color:var(--ink)}.navyBox.lifeCard .worth{color:#fff}
+#site .explained.lifeCard :is(small,p){color:var(--muted)}#site .explained.lifeCard .worth{color:var(--ink)}#site .navyBox.lifeCard .worth{color:#fff}
+.behind{margin-top:14px}
+.behindFlow{list-style:none;padding:0;margin:8px 0 0;display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+.behindFlow li{position:relative;padding:10px 12px;border-radius:10px;background:var(--fog);border:1px solid var(--line)}
+.behindFlow li b{display:block;font-size:14px}
+.behindFlow li span{display:block;margin:3px 0 2px;font:600 15px/1.3 var(--display);color:var(--blue)}
+.behindFlow li small{display:block;font-size:12px;color:var(--muted);line-height:1.3}
+.behindFlow li:not(:last-child)::after{content:"";position:absolute;right:-11px;top:50%;width:8px;height:8px;border-top:2px solid #9a9aa0;border-right:2px solid #9a9aa0;transform:translateY(-50%) rotate(45deg)}
+.compare .lifeCard{padding-block:14px}
+#site .compare .lifeCard{padding:12px 20px;gap:4px}
+.lifeTop{display:flex;align-items:baseline;gap:10px}
+#site .compare .lifeCard .lifeTop strong{font-size:48px;line-height:1.05;margin:0}
+.lifeTop .lifeLabel{margin:0}
+.lifeBottom{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lifeCard .lifeBar{margin:4px 0}
+#site [data-page="demo/valeur"] .revealHdr{margin-bottom:8px}
+#site [data-page="demo/valeur"] .resultActions{margin-top:2px;padding-top:4px}
+#site [data-page="demo/valeur"] .behind{margin-top:10px}
+#site .stage .behindView{display:none}#site .stage.behindOn .behindView{display:block}
+#site .stage.behindOn :is(.alertBanner,.dashGrid){display:none}#site .stage.behindOn .revealHdr .liveCtl{visibility:hidden}
+.behindView{padding:4px 0 8px}
+.behindFlow.tall{margin-top:14px}.behindFlow.tall li{padding:18px 14px;min-height:170px}
+.behindFlow.tall li b{font-size:16px}.behindFlow.tall li span{font-size:18px;margin:8px 0 6px}.behindFlow.tall li small{font-size:13px}
+.behindCheck{margin-top:16px;font-size:16px}
+@media(max-width:740px){#site .behindFlow{grid-template-columns:1fr 1fr}#site .behindFlow li::after{display:none}#site .behindFlow.tall li{min-height:0}}

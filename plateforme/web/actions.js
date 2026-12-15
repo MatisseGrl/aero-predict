@@ -71,10 +71,14 @@
   scene.setAttribute('aria-busy','false');
  }
  // AeroLease : bascule entre la comparaison prédit/réel et la valeur indicative.
- function showDetail(scene,on){
-  scene.classList.toggle('detailed',on);
-  const button=scene.querySelector('[data-detail]');
-  if(button)button.firstChild.textContent=on?button.dataset.labelOn:button.dataset.labelOff;
+ // Une seule vue de détail à la fois : « detailed » (SHAP) ou « behindOn » (étapes du calcul).
+ function showDetail(scene,on,view='detailed'){
+  scene.classList.remove('detailed','behindOn');
+  if(on)scene.classList.add(view);
+  scene.querySelectorAll('[data-detail]').forEach(button=>{
+   const mine=on&&(button.dataset.detail||'detailed')===view;
+   button.firstChild.textContent=mine?button.dataset.labelOn:button.dataset.labelOff;
+  });
  }
  const number=(x,digits=0)=>x.toLocaleString('fr-FR',{minimumFractionDigits:digits,maximumFractionDigits:digits});
  const evaluateEngine=id=>api('demo/'+id+'/predict',{});
@@ -86,7 +90,9 @@
  // elle vient des fichiers de vérité NASA du dépôt (data/), moteur A : FD001 ligne 82,
  // moteur B : FD002 ligne 232.
  const VIE_RESTANTE_REELLE={'1-82':9,'2-232':101};
- // Fourchette de prix d'un CFM56-5B d'occasion (étude R&D de Cédric Morciano, p. 9) :
+ // Capteurs gardés par jeu après le retrait des capteurs constants (plateforme/server/apmodel/FD00X.json).
+ const CAPTEURS_GARDES={1:15,2:17,3:16,4:17};
+ // Fourchette de prix d'un CFM56-5B d'occasion (étude R&D de l’équipe, p. 9) :
  // 3 millions de dollars (bas) et 8 millions de dollars (haut), convertis en euros
  // au cours de référence BCE du 11/12/2026 : 1 € = 1,0820 $.
  const DOLLARS_PAR_EURO=1.0820;
@@ -293,23 +299,51 @@
    live.n=data.n;
    scene.querySelector('[data-live="range"]').max=String(data.n);
    drawTicket(scene,data.shap,data.base,data.xgb);
+   // Ce qui se passe derrière, au dernier vol : valeurs réelles du calcul.
+   const alerte=data.prediction<=SEUIL_ALERTE;
+   put(scene,'sb-1',data.n+' vols × 21 capteurs');
+   put(scene,'sb-2',CAPTEURS_GARDES[1]+' capteurs, lissés sur 5 vols');
+   put(scene,'sb-3','sur '+data.length+' vols : '+(data.members||[]).map(x=>number(x,1)).join(' · '));
+   put(scene,'sb-4',number(data.prediction,1)+' vols restants');
+   put(scene,'sb-5',number(data.prediction,1)+(alerte?' ≤ ':' > ')+SEUIL_ALERTE+(alerte?' : alerte':' : pas d’alerte'));
+   put(scene,'sb-6','XGBoost : '+number(data.xgb,1)+' vols');
+   put(scene,'sb-real',VRAIE_FIN_1_100+' vols');
+   put(scene,'sb-gap',signed(data.prediction-VRAIE_FIN_1_100,1)+' vol');
    // Le dashboard démarre au premier vol ; la lecture se lance une fois l'écran affiché.
    showCycle(1);
    setTimeout(playLive,1100);
   }else{
-   // Les deux moteurs sont calculés ; l'écran met d'abord la preuve du moteur B en avant.
+   // Les deux moteurs sont calculés puis comparés : vie restante en %, valeur marchande, écart de prix.
    const keys = ['1-82', '2-232'];
    const results = await Promise.all(keys.map(evaluateEngine));
+   // Vie restante en part de la vie totale estimée : vols restants ÷ (vols effectués + vols restants).
+   const prices = [];
    for (let i = 0; i < keys.length; i++) {
     const result = results[i];
     const tag = i === 0 ? 'A' : 'B';
     const real = VIE_RESTANTE_REELLE[keys[i]];
     const share = result.prediction / (result.n + result.prediction);
+    const realShare = real / (result.n + real);
     const price = PRIX_BAS + (PRIX_HAUT - PRIX_BAS) * share;
-    put(scene, tag + '-pred', number(result.prediction) + ' vols');
-    put(scene, tag + '-real', real + ' vols');
+    prices.push(price);
+    put(scene, tag + '-done', String(result.n));
+    put(scene, tag + '-share', number(share * 100) + ' %');
+    put(scene, tag + '-real', number(realShare * 100) + ' %');
     put(scene, tag + '-price', millions(price));
+    const bar = scene.querySelector('[data-bar="' + tag + '"]');
+    if (bar) bar.style.width = (share * 100).toFixed(1) + '%';
    }
+   put(scene, 'gap-price', millions(prices[1] - prices[0]));
+   // Ce qui se passe derrière, pour le moteur B (FD002) : valeurs réelles du calcul.
+   const b = results[1];
+   const vieB = b.prediction / (b.n + b.prediction);
+   const membres = b.members || [];
+   put(scene, 'bh-1', b.n + ' vols × 21 capteurs');
+   put(scene, 'bh-2', CAPTEURS_GARDES[2] + ' capteurs, 6 régimes, lissés');
+   put(scene, 'bh-3', membres.length ? 'sur ' + b.length + ' vols : ' + number(Math.min(...membres)) + ' à ' + number(Math.max(...membres)) : 'sur ' + b.length + ' vols');
+   put(scene, 'bh-4', number(b.prediction) + ' vols restants');
+   put(scene, 'bh-5', number(b.prediction) + ' ÷ (' + b.n + ' + ' + number(b.prediction) + ') = ' + number(vieB * 100) + ' %');
+   put(scene, 'bh-6', '2,77 + ' + number(vieB * 100) + ' % × 4,62 ≈ ' + millions(prices[1]));
   }
  }
  function reveal(scene){
@@ -408,7 +442,8 @@
   }else if('detail' in d){
    if(node.closest('[data-scene="entretien"]'))stopLive();
    const scene=node.closest('[data-scene]');
-   if(scene)showDetail(scene,!scene.classList.contains('detailed'));
+   const view=d.detail||'detailed';
+   if(scene)showDetail(scene,!scene.classList.contains(view),view);
   }else if(d.race){
    const race=byId(d.race);
    if(d.race==='raceSeries')byId('simHold').checked=false;

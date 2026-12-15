@@ -49,7 +49,7 @@ def visit(browser, a, mobile):
     def layout(label):
         p.wait_for_timeout(65)
         check(not failures, label + " / " + ", ".join(failures))
-        overflow = p.evaluate("""() => Math.max(document.documentElement.scrollWidth-window.innerWidth,
+        overflow = p.evaluate("""() => Math.max(document.documentElement.scrollWidth-document.documentElement.clientWidth,
             ...Array.from(document.querySelectorAll('#app .workspace,#app .region')).map(e=>e.scrollWidth-e.clientWidth))""")
         check(overflow <= 1, label + " / débordement horizontal " + str(overflow) + " px")
 
@@ -137,16 +137,23 @@ def visit(browser, a, mobile):
                     press(panel.locator('[data-live="end"]'))
                     expect(panel.locator("[data-out=live-pred]")).to_have_text("18,3")
                     expect(panel.locator("[data-out=live-banner]")).to_have_class(re.compile("on"))
-                    # Page suivante : graphique SHAP en cascade, estimation XGBoost de 19,2 vols.
-                    press(panel.locator("[data-detail]"))
+                    # Étapes du calcul au dernier vol : moyenne des 5 LSTM, règle d'alerte.
+                    press(panel.locator('[data-detail="behindOn"]'))
+                    expect(panel.locator("[data-out=sb-4]")).to_have_text("18,3 vols restants")
+                    expect(panel.locator("[data-out=sb-5]")).to_have_text("18,3 ≤ 30 : alerte")
+                    layout(path + " · ce qui se passe derrière")
+                    # Graphique SHAP en cascade, estimation XGBoost de 19,2 vols.
+                    press(panel.locator('[data-detail=""]'))
                     expect(panel.locator("[data-out=shap-svg]")).to_contain_text("19,2 vols")
                 else:
-                    # La preuve du moteur B précède son estimation monétaire.
-                    expect(panel.locator("[data-out=B-pred]")).to_have_text("98 vols")
-                    expect(panel.locator("[data-out=B-real]")).to_have_text("101 vols")
-                    press(panel.locator("[data-detail]"))
+                    # Comparaison A / B : vie restante en %, valeur marchande, écart de prix.
+                    expect(panel.locator("[data-out=A-share]")).to_have_text("6 %")
+                    expect(panel.locator("[data-out=B-share]")).to_have_text("38 %")
+                    expect(panel.locator("[data-out=B-real]")).to_have_text("39 %")
+                    expect(panel.locator("[data-out=A-price]")).to_have_text("3,05 M€")
                     expect(panel.locator("[data-out=B-price]")).to_have_text("4,53 M€")
-                    expect(panel.locator("[data-out=A-real]")).to_have_text("9 vols")
+                    expect(panel.locator("[data-out=gap-price]")).to_have_text("1,48 M€")
+                    expect(panel.locator("[data-out=bh-4]")).to_have_text("98 vols restants")
                 layout(path)
         navigate("mission")
     log("Lien espace client et authentification")
