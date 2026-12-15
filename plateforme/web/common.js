@@ -1,3 +1,10 @@
+// Parcours de soutenance : les annexes restent accessibles depuis le sommaire.
+window.PUBLIC_PAGE_ORDER = [
+ 'mission', 'equipe', 'parcours', 'recherche', 'marche', 'engagements',
+ 'architecture', 'technique', 'technique/signaux', 'technique/modeles',
+ 'technique/resultats', 'demo', 'demo/valeur', 'demo/entretien',
+ 'technique/indicateurs', 'technique/tests', 'technique/limites', 'transmission'
+];
 window.api=async(path,body,method=body===undefined?'GET':'POST',blob=false)=>{
  const multipart=body instanceof FormData;
  let res;

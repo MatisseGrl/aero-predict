@@ -12,6 +12,15 @@ Mis à jour après chaque changement significatif. Sert de point d'entrée pour 
 
 ## Dernière modification
 
+### 2026-12-15 — Parcours de présentation refait pour la soutenance du 17/12
+
+- **Qui** : Benjamin, avec Codex (refonte) puis Claude Code (corrections), à partir du retour du passage blanc du 14/12 et de la grille officielle C01–C17.
+- **Parcours** : 18 pages dans l’ordre de la soutenance (rappel, démonstration, preuves, transmission). Nouvelles pages `parcours`, `engagements`, `architecture`, `technique/indicateurs`, `transmission` ; `technique/limites` rétablie ; `capteurs` et `sources` hors parcours. Les flèches changent de page même après un clic sur un bouton ; les onglets reviennent à leur état initial à chaque visite. Six accès directs à l’espace client dans le sommaire.
+- **Contenu** : chiffres alignés sur la matrice déposée le 11/12 (62/80, 50/58 indispensables, 864/866 tests) ; colonne « Preuve » pour les 54 services ; rôles de la soutenance 1 sur la page Équipe et usage d’un assistant IA déclaré ; paysage concurrentiel et coût d’immobilisation tirés de l’étude R&D ; intervalles à 95 % sur les résultats ; colonne « Ne mesure pas » et explication du rappel des alertes ; écarts au protocole (EX-03, EX-09, EX-10) et seuil de 30 vols déclarés ; prérequis de transmission. L’avion de la démo publique devient F-SKYD (F-SKYA reste celui de l’espace client, avec un autre moteur).
+- **Dépôt** : `plateforme/README.md` gagne les prérequis et une section « Reprendre la plateforme » (limites, précautions, évolutions par priorité). Bandeau en tête de `docs/recette/matrice_conformite.md` : remplacée par le 310 (à reporter dans `exigences.csv` avant la prochaine régénération).
+- **Vérifications** : `node build.cjs` et syntaxe JavaScript ; 86 tests de `plateforme/tests` réussis ; parcours complet aux flèches dans un navigateur en 1280 × 720 et 1440 × 900, démos AeroLease (98/101, 4,53 M€) et SkyWay (18,3/20, six capteurs) sans erreur console ; l’API en ligne calcule déjà les démos du nouveau site. Suite complète locale du 15/12 : 945 réussis, 2 échecs attendus, 5 échecs dus uniquement à des copies iCloud non versionnées (« fichier 2.py ») et à des `.DS_Store` du dossier de travail ; intégration continue du 14/12 sur main : 867 réussis, aucun échec.
+- **Reste** : chaque membre confirme son rôle ; prise en main par un membre sur un Mac neuf ; mise en ligne de l’interface sur l’adresse publique (une adresse d’aperçu reçoit « Origine refusée »).
+
 ### 2026-12-14 — Capacité restante : plus de remontée au raccord
 
 - **Qui** : Benjamin (avec Claude Code).

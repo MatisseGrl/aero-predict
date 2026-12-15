@@ -17,6 +17,8 @@ cd plateforme
 ./Lancer.command
 ```
 
+Prérequis : Mac Apple Silicon sous macOS 14 ou plus (PyTorch n’est publié que pour cette cible sur Mac), uv ou Python 3.13, et une connexion Internet au premier lancement. Clonez le dépôt hors d’un dossier synchronisé (iCloud, Dropbox) : la synchronisation crée des copies « fichier 2 » et bloque des fichiers non téléchargés.
+
 Le lanceur cherche Python 3.13 dans un environnement existant, puis utilise uv ou Python 3.13 pour installer les dépendances si nécessaire. Sur Mac, il fait utiliser le même OpenMP par PyTorch et XGBoost. Gardez le Terminal ouvert. Pour arrêter le service, utilisez Ctrl+C.
 
 ### Linux et Windows
@@ -86,3 +88,26 @@ DYLD_LIBRARY_PATH="$TORCH_LIB" OMP_NUM_THREADS=1 .venv/bin/python -B -m pytest -
 Les tests Python utilisent des bases temporaires. Pour la recette navigateur, utilisez aussi une base dédiée avec `AP_DB` et le port 8766. Les scripts modifient les données de démonstration. Les tests de persistance sur une véritable instance sont séparés dans [qa](qa/).
 
 Les bases, CSV de clients, cookies, fichiers d’environnement et identifiants de test privés doivent rester hors du dépôt. Les seuls relevés versionnés sont les données de référence nécessaires aux simulations et l’exemple partagé.
+
+## Reprendre la plateforme
+
+Cette section complète le kit de transmission déposé le 11/12, écrit avant la refonte des 13 et 14/12.
+
+**Limites connues**
+- Les relevés viennent des simulations NASA C-MAPSS. Aucun moteur réel n’a été testé.
+- Les modèles supposent un moteur suivi depuis son premier vol, avec des capteurs sains. Au-delà de 125 vols restants, la durée affichée est une borne basse.
+- L’explication des capteurs (SHAP) porte sur XGBoost, pas sur les cinq LSTM qui donnent l’estimation.
+- Le mode « sans origine » (suivi commencé en cours de vie) existe dans le prototype et l’API de recherche, pas dans cette plateforme.
+
+**Précautions**
+- En ligne, toute écriture doit venir d’une origine listée dans `AP_PUBLIC_ORIGINS`. Une adresse d’aperçu Vercel reçoit donc « Origine refusée » (403) tant qu’elle n’y est pas ajoutée.
+- Le serveur limite chaque adresse à 30 requêtes par minute.
+- Avant tout changement d’image, copier le blob de production : la migration du schéma est additive, mais l’ancienne image refuse le blob migré (voir [deploiement](deploiement/README.md)).
+- Les comptes de démonstration (SkyWay, AeroLease) sont partagés : un import déjà fait y est refusé comme doublon.
+
+**Évolutions recommandées, par priorité**
+1. Valider les modèles sur les relevés de vrais moteurs, avec un exploitant.
+2. Construire l’échange automatique des relevés avec un exploitant (aujourd’hui : import CSV et saisie dans l’interface).
+3. Choisir le seuil d’alerte en validation pour chaque jeu de données : sur FD004, 33,5 vols porte le rappel de 48 à 51 moteurs sur 53.
+4. Intégrer à la plateforme l’intervalle de la durée restante et le mode « sans origine ».
+5. Rendre le modèle d’explication remplaçable : XGBoost est aujourd’hui câblé dans le serveur et l’interface.
