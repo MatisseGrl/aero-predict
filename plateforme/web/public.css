@@ -518,3 +518,8 @@
 .archKey .k-off::before{background:#fff;border-color:var(--line)}
 .archDiagram .pre .dot{fill:#fff1d6;stroke:#b26a00}.archDiagram .pre .ic{color:#b26a00}.archDiagram .node.pre>rect{fill:#fffaf0;stroke:#e6c48a}
 .archKey .k-pre::before{background:#fff1d6;border-color:#b26a00}
+.reqBar{display:flex;gap:3px;height:16px;margin:16px 0 8px;border-radius:8px;overflow:hidden}
+.reqBar .r-ok{background:var(--blue)}.reqBar .r-part{background:var(--sky)}.reqBar .r-nt{background:#c7c7cc}
+.reqKey{display:flex;flex-wrap:wrap;gap:6px 22px;margin-bottom:18px;font-size:15px;color:var(--muted)}
+.reqKey span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.reqKey .r-ok::before{background:var(--blue)}.reqKey .r-part::before{background:var(--sky)}.reqKey .r-nt::before{background:#c7c7cc}.reqKey .r-no::before{background:#fff;border:1.5px solid var(--line)}
