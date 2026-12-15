@@ -494,3 +494,27 @@
  #site .lessons li{padding:12px 0}
  #site .handoffCommands{margin:0;padding:14px;font-size:13px}
 }
+
+.archDiagram{margin:10px 0 6px;overflow-x:auto}
+.archDiagram svg{display:block;width:100%;min-width:860px;height:auto}
+.archDiagram .lane{font:700 13px var(--display);letter-spacing:.08em;fill:var(--muted)}
+.archDiagram .node>rect{fill:#fff;stroke:var(--line);stroke-width:1.5}
+.archDiagram .node.tiers>rect{stroke-dasharray:5 4}
+.archDiagram .node.sim>rect{fill:#fffaf0;stroke:#e6c48a}
+.archDiagram .node .t{font:600 16px var(--display);fill:var(--ink)}
+.archDiagram .node .s{font:500 13px var(--display);fill:var(--muted)}
+.archDiagram .dot{stroke-width:1.5}
+.archDiagram .int .dot{fill:var(--ice);stroke:var(--blue)}.archDiagram .int .ic{color:var(--blue)}
+.archDiagram .tiers .dot{fill:var(--fog);stroke:#9a9aa0}.archDiagram .tiers .ic{color:#656569}
+.archDiagram .sim .dot{fill:#fff1d6;stroke:#b26a00}.archDiagram .sim .ic{color:#b26a00}
+.archDiagram .flow{stroke:#9a9aa0;stroke-width:1.6;fill:none}
+.archDiagram .link{stroke:var(--blue);stroke-width:1.6;stroke-dasharray:6 5;fill:none}
+.archDiagram .proto{font:600 12px var(--mono);fill:var(--blue)}
+.archKey{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--muted)}
+.archKey span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px;vertical-align:-1px;border:1.5px solid}
+.archKey .k-int::before{background:var(--ice);border-color:var(--blue)}
+.archKey .k-tiers::before{background:var(--fog);border-color:#9a9aa0;border-style:dashed}
+.archKey .k-sim::before{background:#fff1d6;border-color:#b26a00}
+.archKey .k-off::before{background:#fff;border-color:var(--line)}
+.archDiagram .pre .dot{fill:#fff1d6;stroke:#b26a00}.archDiagram .pre .ic{color:#b26a00}.archDiagram .node.pre>rect{fill:#fffaf0;stroke:#e6c48a}
+.archKey .k-pre::before{background:#fff1d6;border-color:#b26a00}

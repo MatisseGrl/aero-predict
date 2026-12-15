@@ -106,7 +106,7 @@ def visit(browser, a, mobile):
               "Page publique manquante")
         for path in PUBLIC:
             navigate(path)
-            if path in ("architecture", "technique/modeles", "technique/resultats"):
+            if path in ("technique/modeles", "technique/resultats"):
                 # Chrome conserve le focus du bouton : les flèches doivent encore changer de page.
                 tab = p.locator('[data-page="' + path + '"] [data-switch]:visible').nth(1)
                 press(tab)
