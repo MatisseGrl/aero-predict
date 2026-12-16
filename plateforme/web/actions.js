@@ -210,9 +210,8 @@
   for(const [sensor,value] of sensors){
    if(Math.abs(value)>=3){
     const code='S'+String(sensor).padStart(2,'0');
-    let level='';
-    if(value<=-10)level='urgent';
-    else if(value<=-5)level='bad';
+    // Seuls les capteurs qui retirent plus de 10 vols sont mis en avant ; les autres restent en gris.
+    const level=value<=-10?'urgent':'';
     rows.push({code:code,label:CAPTEURS[sensor],value:value,level:level});
    }else{
     others+=value;
@@ -277,7 +276,7 @@
   // Colonne de droite : les contributions les plus fortes à la baisse.
   const urgent=rows.filter(row=>row.level==='urgent');
   const toCheck=rows.filter(row=>row.level==='bad');
-  // Le titre compte exactement les pastilles affichées, y compris les effets de 5 à 10 vols.
+  // Le titre compte exactement les pastilles affichées (effets de plus de 10 vols à la baisse).
   const count=urgent.length+toCheck.length;
   let title='Aucun capteur mis en avant';
   if(count===1)title='Le capteur mis en avant';
