@@ -46,7 +46,8 @@
   marche:['.market > .navyBox','.market > .explained'],
   // AeroLease : la valeur de A, puis celle de B (et l'écart), puis les deux pourcentages de vie restante, puis le rapport qualité-prix.
   'demo/valeur':['.compare .lifeCard:first-child .worth',['.revealHdr','.compare .lifeCard:last-child .worth'],['.lifeTop','.lifeBar','.truth'],'.qp'],
-  'technique/tests':['.defenceLead','.testDuo > *'],
+  // Tests : le bandeau IVVQ, puis une étape par clic (intégration, vérification, validation, qualification).
+  'technique/tests':['.defenceLead','.ivvqWide > .recapTile'],
   'technique/limites':['.protocolGaps','.limitDuo > *','.callout'],
   transmission:['.duo > *','.callout']
  };
