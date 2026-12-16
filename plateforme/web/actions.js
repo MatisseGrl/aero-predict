@@ -100,9 +100,9 @@
  const PRIX_HAUT=8000000/DOLLARS_PAR_EURO;
  // Prix affiché en millions d'euros, deux décimales (ex. « 4,53 M€ »).
  const millions=v=>number(v/1000000,2)+' M€';
- // Noms courts des 21 capteurs, pour le SHAP simplifié du use case 2.
+ // Noms courts des 21 capteurs, pour le SHAP simplifié du use case 1.
  const CAPTEURS={1:'Température à l’entrée',2:'Température compresseur BP',3:'Température compresseur HP',4:'Température sortie turbine BP',5:'Pression à l’entrée',6:'Pression du flux secondaire',7:'Pression totale compresseur HP',8:'Vitesse de la soufflante',9:'Vitesse du cœur',10:'Rapport des pressions',11:'Pression sortie compresseur HP',12:'Débit de carburant / pression',13:'Vitesse corrigée de la soufflante',14:'Vitesse corrigée du cœur',15:'Taux de dilution',16:'Rapport carburant / air',17:'Enthalpie de l’air prélevé',18:'Consigne de vitesse soufflante',19:'Consigne de vitesse corrigée',20:'Refroidissement turbine HP',21:'Refroidissement turbine BP'};
- // ---------- Use case 2 : dashboard en temps réel (moteur n° 100 du Dataset 1) ----------
+ // ---------- Use case 1 : dashboard en temps réel (moteur n° 100 du Dataset 1) ----------
  // Durée de vie restante réelle au dernier vol observé, en vols : data/RUL_FD001.txt ligne 100.
  const VRAIE_FIN_1_100=20;
  // Seuil d'alerte (en vols restants prédits) et plafond du modèle.

@@ -20,7 +20,7 @@
   ['architecture','Architecture · comparer',3,{arch:[A2,[['Comparer']]]}],
   ['technique/modeles','Les modèles',3],
   ['technique/resultats','Les résultats',3],
-  ['architecture','Architecture · retenir',3,{arch:[A3,[['Retenir'],['Enregistrer'],['lane2'],['key']]]}],
+  ['architecture','Architecture · retenir',3,{arch:[A3,[['Retenir'],['Enregistrer'],['lane2'],['role:api'],['role:db'],['role:blob'],['key']]]}],
   ['technique/indicateurs','Les indicateurs',4],
   ['demo','Les scénarios',5],
   ['demo/entretien','SkyWay',5],
@@ -96,6 +96,8 @@
    for(const node of [...svg.children]){
     if(/^(defs|title|desc)$/i.test(node.tagName))continue;
     if(node.classList.contains('lane')){lane.push(node);chain++;continue}
+    // Rôles de la phase 2 : hors des nœuds, révélés chacun par son clic.
+    if(node.classList.contains('role'))continue;
     if(node.classList.contains('node')){
      group=document.createElementNS('http://www.w3.org/2000/svg','g');
      group.setAttribute('class','anode');
@@ -130,6 +132,7 @@
     let els;
     if(labels[0]==='lane2')els=nodes.filter(n=>n.dataset.chain==='2');
     else if(labels[0]==='key')els=[...section.querySelectorAll('.archKey')];
+    else if(labels[0].startsWith('role:'))els=[...section.querySelectorAll('.archDiagram .role[data-role="'+labels[0].slice(5)+'"]')];
     else els=nodes.filter(n=>labels.includes(n.dataset.label));
     if(els.length)list.push(els);
    }
@@ -154,7 +157,7 @@
   if(section.dataset.page==='architecture'){
    // Les nœuds d'un passage précédent restent affichés ; les autres attendent leur clic.
    const arch=slide()[0]==='architecture'&&slide()[3]?.arch;
-   section.querySelectorAll('.archDiagram .anode, .archKey').forEach(n=>{
+   section.querySelectorAll('.archDiagram .anode, .archDiagram .role, .archKey').forEach(n=>{
     n.dataset.bstep='';
     n.classList.toggle('bhide',!!arch&&!arch[0].includes(n.dataset.label));
    });
