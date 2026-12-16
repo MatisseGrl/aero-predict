@@ -581,3 +581,25 @@
 @media(min-width:741px) and (max-height:790px){#raceSeries .cycle{gap:2px}#site .simultaneous{gap:8px;padding-block:14px}#raceSeries{padding:10px 15px}}
 .suiteNote{font-size:12.5px;color:var(--muted);margin-top:2px}
 @media(min-width:741px){#site [data-page="technique/tests"] .pageIn{row-gap:10px}#site [data-page="technique/tests"] .defenceLead{padding-block:6px}#site [data-page="technique/tests"] .protocolFlow li{padding-block:7px}#site [data-page="technique/tests"] .testBox{padding-block:10px}}
+
+.modelSplit{display:grid;grid-template-columns:minmax(200px,1fr) 3.4fr;gap:clamp(14px,1.6vw,24px);align-items:stretch}
+.modelFig{margin:0;border:1px solid var(--line);border-radius:14px;background:#fff;padding:12px 16px}
+.modelFig svg{display:block;width:100%;height:auto;font-family:inherit}
+.modelFig .h{font-size:16px;font-weight:650;fill:var(--ink)}
+.modelFig .c{font-size:14px;font-weight:600;fill:var(--ink)}
+.modelFig .s{font-size:13px;fill:#6e6e76}
+.modelFig .n{font-size:12.5px;fill:#6e6e76;font-style:italic}
+.modelFig .w{fill:#fff}
+.modelFig .dots{font-size:26px;fill:#8a8a92}
+.modelFig .box{fill:#f5f5f7;stroke:var(--line)}
+.modelFig .chip{fill:#fff;stroke:var(--line)}
+.modelFig .ar{stroke:#8a8a92;stroke-width:1.6;fill:none}
+.modelFig .tr line{stroke:#9a9aa2;stroke-width:1.5}.modelFig .tr rect{fill:#fff;stroke:#7a7a82;stroke-width:1.4}.modelFig .tr rect.leaf{fill:#e8f0fb;stroke:var(--blue)}
+.modelFig .out{fill:var(--blue)}.modelFig .out.soft{fill:#eef3fb;stroke:#c9d8ef}
+.modelFig .bar{fill:#c9d8ef}.modelFig .bar.last{fill:var(--blue)}
+.modelFig .cell{fill:#eef3fb;stroke:var(--blue);stroke-width:1.4}
+.modelFig .mem{stroke:var(--blue);stroke-width:2;stroke-dasharray:6 4;fill:none}
+.modelFig .seed{fill:#f5f5f7;stroke:var(--line)}
+.modelFig .sep{stroke:var(--line)}
+@media(max-width:740px){.modelSplit{grid-template-columns:1fr}}
+.modelLead{margin:0 0 10px;font-size:16px;color:var(--muted)}.modelLead b{color:var(--ink)}
