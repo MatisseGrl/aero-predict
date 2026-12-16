@@ -4,7 +4,7 @@
  const one=selector=>site.querySelector(selector);
  const all=selector=>[...site.querySelectorAll(selector)];
  const byId=id=>document.getElementById(id);
- const order=['mission','equipe','recherche','capteurs','marche','demo','demo/valeur','demo/entretien','technique','technique/signaux','technique/modeles','technique/resultats','technique/tests'];
+ const order=window.PUBLIC_PAGE_ORDER;
  const menu=byId('publicNav'),toggle=byId('menuToggle'),full=byId('fullToggle');
  const signal=byId('signalRange'),play=byId('signalPlay');
  const timers=new Map();
@@ -12,6 +12,18 @@
  function setMenu(on){
   menu?.classList.toggle('open',on);
   toggle?.setAttribute('aria-expanded',String(on));
+ }
+ /** Affiche un panneau et synchronise les états des boutons et des onglets accessibles. */
+ function selectPanel(group,choice){
+  for(const button of all('[data-switch]')){
+   if(button.dataset.switch!==group)continue;
+   const selected=button.dataset.choice===choice;
+   if(button.getAttribute('role')==='tab')button.setAttribute('aria-selected',String(selected));
+   else button.setAttribute('aria-pressed',String(selected));
+  }
+  for(const panel of all('[data-panel]')){
+   if(panel.dataset.panel===group)panel.hidden=panel.dataset.choice!==choice;
+  }
  }
  function fullState(){
   if(!full)return;
@@ -52,17 +64,20 @@
   clearTimeout(timers.get(scene));timers.delete(scene);
   scene.classList.remove('working');
   if(reset)scene.classList.remove('revealed');
-  // Le use case 1 repart de l'étape 1 (les deux pourcentages), sans le détail.
+ // Vue de détail refermée au retour (SkyWay : capteurs ou étapes du calcul).
   if(reset)showDetail(scene,false);
   if(reset&&scene===live.scene)stopLive();
   scene.querySelectorAll('[data-reveal]').forEach(node=>node.disabled=false);
   scene.setAttribute('aria-busy','false');
  }
- // Use case 1 : bascule entre l'étape 1 (pourcentages) et l'étape 2 (détail en vols et prix).
- function showDetail(scene,on){
-  scene.classList.toggle('detailed',on);
-  const button=scene.querySelector('[data-detail]');
-  if(button)button.firstChild.textContent=on?button.dataset.labelOn:button.dataset.labelOff;
+ // SkyWay : une seule vue de détail à la fois, « detailed » (capteurs) ou « behindOn » (étapes du calcul).
+ function showDetail(scene,on,view='detailed'){
+  scene.classList.remove('detailed','behindOn');
+  if(on)scene.classList.add(view);
+  scene.querySelectorAll('[data-detail]').forEach(button=>{
+   const mine=on&&(button.dataset.detail||'detailed')===view;
+   button.firstChild.textContent=mine?button.dataset.labelOn:button.dataset.labelOff;
+  });
  }
  const number=(x,digits=0)=>x.toLocaleString('fr-FR',{minimumFractionDigits:digits,maximumFractionDigits:digits});
  const evaluateEngine=id=>api('demo/'+id+'/predict',{});
@@ -74,7 +89,9 @@
  // elle vient des fichiers de vérité NASA du dépôt (data/), moteur A : FD001 ligne 82,
  // moteur B : FD002 ligne 232.
  const VIE_RESTANTE_REELLE={'1-82':9,'2-232':101};
- // Fourchette de prix d'un CFM56-5B d'occasion (étude R&D de Cédric Morciano, p. 9) :
+ // Capteurs gardés par jeu après le retrait des capteurs constants (plateforme/server/apmodel/FD00X.json).
+ const CAPTEURS_GARDES={1:15,2:17,3:16,4:17};
+ // Fourchette de prix d'un CFM56-5B d'occasion (étude R&D de l’équipe, p. 9) :
  // 3 millions de dollars (bas) et 8 millions de dollars (haut), convertis en euros
  // au cours de référence BCE du 11/12/2026 : 1 € = 1,0820 $.
  const DOLLARS_PAR_EURO=1.0820;
@@ -82,11 +99,9 @@
  const PRIX_HAUT=8000000/DOLLARS_PAR_EURO;
  // Prix affiché en millions d'euros, deux décimales (ex. « 4,53 M€ »).
  const millions=v=>number(v/1000000,2)+' M€';
- // Montant arrondi à la centaine d'euros (ex. « 46 300 € »).
- const euros=v=>number(Math.round(v/100)*100)+' €';
- // Noms courts des 21 capteurs, pour le SHAP simplifié du use case 2.
+ // Noms courts des 21 capteurs, pour le SHAP simplifié du use case 1.
  const CAPTEURS={1:'Température à l’entrée',2:'Température compresseur BP',3:'Température compresseur HP',4:'Température sortie turbine BP',5:'Pression à l’entrée',6:'Pression du flux secondaire',7:'Pression totale compresseur HP',8:'Vitesse de la soufflante',9:'Vitesse du cœur',10:'Rapport des pressions',11:'Pression sortie compresseur HP',12:'Débit de carburant / pression',13:'Vitesse corrigée de la soufflante',14:'Vitesse corrigée du cœur',15:'Taux de dilution',16:'Rapport carburant / air',17:'Enthalpie de l’air prélevé',18:'Consigne de vitesse soufflante',19:'Consigne de vitesse corrigée',20:'Refroidissement turbine HP',21:'Refroidissement turbine BP'};
- // ---------- Use case 2 : dashboard en temps réel (moteur n° 100 du Dataset 1) ----------
+ // ---------- Use case 1 : dashboard en temps réel (moteur n° 100 du Dataset 1) ----------
  // Durée de vie restante réelle au dernier vol observé, en vols : data/RUL_FD001.txt ligne 100.
  const VRAIE_FIN_1_100=20;
  // Seuil d'alerte (en vols restants prédits) et plafond du modèle.
@@ -153,7 +168,7 @@
   banner.classList.toggle('on',alert);
   scene.querySelector('.dashGrid').classList.toggle('alerting',alert);
   put(scene,'live-state',alert?'Alerte maintenance':'Moteur en service');
-  put(scene,'live-advice',alert?'Moins de 30 vols restants prédits · intervention à planifier avant le vol SW 401':'Aucune alerte · plus de 30 vols restants prédits');
+  put(scene,'live-advice',alert?'Moins de 30 vols restants prédits · intervention à planifier avant le vol SW 451':'Aucune alerte · plus de 30 vols restants prédits');
   drawLive(scene.querySelector('[data-out="live-svg"]'),live.curve,t,n,VRAIE_FIN_1_100);
  }
  // Lecture automatique : un vol toutes les 45 ms, jusqu'au dernier vol.
@@ -177,8 +192,8 @@
  }
  // Graphique SHAP en cascade : on part du point de départ du modèle, chaque capteur
  // retire (barre vers la gauche) ou ajoute (vers la droite) des vols, jusqu'à l'estimation.
- // Règle d'équipe : un capteur qui retire plus de 10 vols est à remplacer tout de suite (rouge) ;
- // entre 5 et 10 vols, il est à contrôler (orange) ; les autres effets restent en gris.
+ // Couleur descriptive : une contribution qui retire plus de 10 vols est en rouge ;
+ // entre 5 et 10 vols, elle est orange ; aucune couleur ne prescrit une intervention.
  function drawTicket(scene,shap,base,xgb){
   const sensors=[];
   for(const key of Object.keys(shap)){
@@ -194,9 +209,8 @@
   for(const [sensor,value] of sensors){
    if(Math.abs(value)>=3){
     const code='S'+String(sensor).padStart(2,'0');
-    let level='';
-    if(value<=-10)level='urgent';
-    else if(value<=-5)level='bad';
+    // Seuls les capteurs qui retirent plus de 10 vols sont mis en avant ; les autres restent en gris.
+    const level=value<=-10?'urgent':'';
     rows.push({code:code,label:CAPTEURS[sensor],value:value,level:level});
    }else{
     others+=value;
@@ -240,7 +254,7 @@
    // Trait pointillé qui relie la barre précédente à celle-ci.
    out+='<line x1="'+x(from)+'" x2="'+x(from)+'" y1="'+(y0-rowH+rowH-7)+'" y2="'+(y0+7)+'" stroke="#9c9ca1" stroke-dasharray="2 3"/>';
    out+='<rect x="'+x(Math.min(from,to))+'" y="'+(y0+6)+'" width="'+Math.max(2,Math.abs(x(to)-x(from)))+'" height="'+(rowH-12)+'" rx="3" fill="'+color+'"/>';
-   // Nom du capteur : en rouge (à remplacer) ou en orange (à contrôler), en gras.
+   // Couleurs proportionnelles à l’influence, sans diagnostic de panne.
    const cls=row.level?' class="'+row.level+'"':'';
    if(row.code)out+='<text x="10" y="'+(y0+18)+'"'+(row.level?cls:' class="code"')+'>'+row.code+'</text>';
    out+='<text x="'+(row.code?52:10)+'" y="'+(y0+18)+'"'+cls+'>'+row.label+'</text>';
@@ -258,11 +272,16 @@
   const svg=scene.querySelector('[data-out="shap-svg"]');
   svg.setAttribute('viewBox','0 0 '+W+' '+(bottom+40));
   svg.innerHTML=out;
-  // Colonne de droite : titre et liste des capteurs en cause.
+  // Colonne de droite : les contributions les plus fortes à la baisse.
   const urgent=rows.filter(row=>row.level==='urgent');
   const toCheck=rows.filter(row=>row.level==='bad');
-  put(scene,'shap-title',urgent.length+(urgent.length>1?' capteurs à remplacer':' capteur à remplacer')+' tout de suite');
-  // Pastilles : d'abord les capteurs à remplacer (rouge), puis ceux à contrôler (orange).
+  // Le titre compte exactement les pastilles affichées (effets de plus de 10 vols à la baisse).
+  const count=urgent.length+toCheck.length;
+  let title='Aucun capteur mis en avant';
+  if(count===1)title='Le capteur mis en avant';
+  else if(count>1)title='Les '+count+' capteurs mis en avant';
+  put(scene,'shap-title',title);
+  // Pastilles : contributions à la baisse, regroupées par amplitude.
   let chips='';
   for(const row of urgent)chips+='<span class="urgent">'+row.code+' · '+row.label+'</span>';
   for(const row of toCheck)chips+='<span class="check">'+row.code+' · '+row.label+'</span>';
@@ -278,56 +297,62 @@
    live.n=data.n;
    scene.querySelector('[data-live="range"]').max=String(data.n);
    drawTicket(scene,data.shap,data.base,data.xgb);
+   // Ce qui se passe derrière, au dernier vol : valeurs réelles du calcul.
+   const alerte=data.prediction<=SEUIL_ALERTE;
+   put(scene,'sb-1',data.n+' vols × 21 capteurs');
+   put(scene,'sb-2',CAPTEURS_GARDES[1]+' capteurs, lissés sur 5 vols');
+   put(scene,'sb-3','sur '+data.length+' vols : '+(data.members||[]).map(x=>number(x,1)).join(' · '));
+   put(scene,'sb-4',number(data.prediction,1)+' vols restants');
+   put(scene,'sb-5',number(data.prediction,1)+(alerte?' ≤ ':' > ')+SEUIL_ALERTE+(alerte?' : alerte':' : pas d’alerte'));
+   put(scene,'sb-6','XGBoost : '+number(data.xgb,1)+' vols');
+   put(scene,'sb-real',VRAIE_FIN_1_100+' vols');
+   put(scene,'sb-gap',signed(data.prediction-VRAIE_FIN_1_100,1)+' vol');
    // Le dashboard démarre au premier vol ; la lecture se lance une fois l'écran affiché.
    showCycle(1);
    setTimeout(playLive,1100);
   }else{
-   const results=await Promise.all(['1-82','2-232'].map(evaluateEngine));
-   const prices={};
-   const perFlight={};
-   ['1-82','2-232'].forEach((key,i)=>{
-    const {prediction,n}=results[i];
-    const tag=i===0?'A':'B';
-    const real=VIE_RESTANTE_REELLE[key];
-    // Durée de vie restante en % de la vie totale : vols restants / (vols effectués + vols restants).
-    // Pour la valeur réelle, la vie totale vient de la simulation complète (vols effectués + vols restants réels).
-    const predPct=100*prediction/(n+prediction);
-    const realPct=100*real/(n+real);
-    // Bande « nos chiffres » : % prédit en grand, vols restants prédits, % réel.
-    put(scene,tag+'-pct',number(predPct)+' %');
-    put(scene,tag+'-flights',number(prediction)+' vols restants');
-    put(scene,tag+'-realPct',number(realPct)+' %');
-    // Prix : la durée de vie restante prédite place le moteur dans la fourchette basse - haute.
-    // 0 % -> prix bas, 100 % -> prix haut.
-    const price=PRIX_BAS+(PRIX_HAUT-PRIX_BAS)*predPct/100;
-    put(scene,tag+'-price',millions(price));
-    // Le curseur animé se place au même endroit dans la fourchette.
-    scene.querySelector('[data-out="'+tag+'-spectrum"]').style.setProperty('--place',predPct+'%');
-    // Qualité-prix : prix du moteur divisé par le nombre de vols qu'il lui reste (prédit).
-    const costPerFlight=price/prediction;
-    put(scene,tag+'-ratio',euros(costPerFlight));
-    prices[tag]=price;
-    perFlight[tag]=costPerFlight;
-    // Écart : fin de vie prédite comparée à la fin de vie réelle, en vols.
-    const gap=Math.round(prediction-real);
-    let verdict;
-    if(gap===0)verdict='0 vol<small>pile au bon vol</small>';
-    else verdict=Math.abs(gap)+(Math.abs(gap)===1?' vol':' vols')+'<small>'+(gap>0?'trop tard':'trop tôt')+'</small>';
-    // Clic suivant : tableau à 3 colonnes (vols restants prédits, durée de vie restante réelle, écart).
-    put(scene,tag+'-pred',number(prediction)+' vols');
-    put(scene,tag+'-real',real+' vols');
-    scene.querySelector('[data-out="'+tag+'-gap"]').innerHTML=verdict;
-   });
-   // Titre : écart de prix entre les deux moteurs.
-   const plusCher=prices.B>=prices.A?'B':'A';
-   scene.querySelector('.revealHdr h2').firstChild.textContent='Le moteur '+plusCher+' est estimé à ';
-   put(scene,'gap',millions(Math.abs(prices.B-prices.A))+' de plus.');
-   // Qualité-prix : le moteur dont le vol restant coûte le moins cher est mis en avant.
-   const meilleur=perFlight.B<=perFlight.A?'B':'A';
-   scene.querySelector('[data-out="A-value"]').classList.toggle('best',meilleur==='A');
-   scene.querySelector('[data-out="B-value"]').classList.toggle('best',meilleur==='B');
-   const facteur=Math.max(perFlight.A,perFlight.B)/Math.min(perFlight.A,perFlight.B);
-   put(scene,'ratio-read','Avec le moteur '+meilleur+', chaque vol restant coûte '+number(facteur,1)+' fois moins cher.');
+   // Les deux moteurs sont calculés puis comparés : vie restante en %, valeur marchande, écart de prix.
+   const keys = ['1-82', '2-232'];
+   const results = await Promise.all(keys.map(evaluateEngine));
+   // Vie restante en part de la vie totale estimée : vols restants ÷ (vols effectués + vols restants).
+   const prices = [];
+   for (let i = 0; i < keys.length; i++) {
+    const result = results[i];
+    const tag = i === 0 ? 'A' : 'B';
+    const real = VIE_RESTANTE_REELLE[keys[i]];
+    const share = result.prediction / (result.n + result.prediction);
+    const realShare = real / (result.n + real);
+    const price = PRIX_BAS + (PRIX_HAUT - PRIX_BAS) * share;
+    prices.push(price);
+    put(scene, tag + '-done', String(result.n));
+    put(scene, tag + '-share', number(share * 100) + ' %');
+    put(scene, tag + '-real', number(realShare * 100) + ' %');
+    put(scene, tag + '-price', millions(price));
+    const bar = scene.querySelector('[data-bar="' + tag + '"]');
+    if (bar) bar.style.width = (share * 100).toFixed(1) + '%';
+   }
+   put(scene, 'gap-price', millions(prices[1] - prices[0]));
+   // Rapport qualité-prix : prix payé par % de vie restante, pour chaque moteur.
+   // Calculé à partir des valeurs affichées (prix au centième de M€, vie au %), pour que
+   // le calcul se refasse de tête à l'écran.
+   const perPoint = [];
+   for (let i = 0; i < keys.length; i++) {
+    const tag = i === 0 ? 'A' : 'B';
+    const shownPrice = Math.round(prices[i] / 10000) * 10000;
+    const shownShare = Math.round(results[i].prediction / (results[i].n + results[i].prediction) * 100);
+    // Au moins 1 % pour éviter une division par zéro sur un moteur en fin de vie.
+    const divisor = Math.max(shownShare, 1);
+    const cost = shownPrice / divisor;
+    perPoint.push(cost);
+    put(scene, tag + '-ratio', number(cost / 1000) + ' k€');
+    put(scene, tag + '-calc', millions(shownPrice) + ' ÷ ' + divisor);
+   }
+   // Le moteur le moins cher par % de vie restante, et de combien.
+   const best = perPoint[1] <= perPoint[0] ? 1 : 0;
+   const factor = perPoint[1 - best] / perPoint[best];
+   // Une décimale sous 2, pour ne jamais écrire « 1 fois moins cher ».
+   put(scene, 'qp-verdict', 'Moteur ' + (best ? 'B' : 'A') + ' : ' + number(factor, factor < 2 ? 1 : 0) + ' fois moins cher par % de vie restante.');
+   scene.querySelectorAll('.qpCard').forEach((card, i) => card.classList.toggle('best', i === best));
   }
  }
  function reveal(scene){
@@ -373,6 +398,9 @@
   const section=sections.find(el=>el.dataset.page===route)||sections.find(el=>el.dataset.page==='mission');
   if(!section)return;
   sections.forEach(el=>el.hidden=el!==section);
+  // Chaque nouvelle visite retrouve l'ouverture prévue pour la soutenance.
+  const initialTab=section.querySelector('[data-default-tab]');
+  if(initialTab)selectPanel(initialTab.dataset.switch,initialTab.dataset.choice);
   site.classList.toggle('inspection',inspect);
   byId('inspectionBack').hidden=!inspect;
   if(inspect){
@@ -409,8 +437,7 @@
    request?.catch(()=>{full.title='Plein écran indisponible dans cette fenêtre'});
   }else if(node===play)run();
   else if(d.switch){
-   all('[data-switch]').filter(el=>el.dataset.switch===d.switch).forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.choice===d.choice)));
-   all('[data-panel]').filter(el=>el.dataset.panel===d.switch).forEach(el=>el.hidden=el.dataset.choice!==d.choice);
+   selectPanel(d.switch,d.choice);
   }else if(d.toggle){
    const panel=byId(d.toggle);
    if(panel){panel.hidden=!panel.hidden;node.setAttribute('aria-expanded',String(!panel.hidden))}
@@ -424,7 +451,8 @@
   }else if('detail' in d){
    if(node.closest('[data-scene="entretien"]'))stopLive();
    const scene=node.closest('[data-scene]');
-   if(scene)showDetail(scene,!scene.classList.contains('detailed'));
+   const view=d.detail||'detailed';
+   if(scene)showDetail(scene,!scene.classList.contains(view),view);
   }else if(d.race){
    const race=byId(d.race);
    if(d.race==='raceSeries')byId('simHold').checked=false;
@@ -438,14 +466,21 @@
   if(site.hidden&&ev.key.toLowerCase()==='g'&&!ev.metaKey&&!ev.ctrlKey&&!ev.altKey&&!ev.target.closest('input,textarea,select,dialog,[contenteditable=true]')){ev.preventDefault();go('guide');return}
   if(site.hidden||ev.metaKey||ev.altKey||ev.ctrlKey||ev.defaultPrevented)return;
   if(ev.key==='Escape'){setMenu(false);return}
-  if(ev.target.closest('input,textarea,select,button,canvas,[contenteditable="true"],[role="slider"]'))return;
+  // Les champs, curseurs et contrôles 3D gardent leurs propres touches directionnelles.
+  if(ev.target.closest('input,textarea,select,canvas,[contenteditable="true"],[role="slider"]'))return;
+  // Un bouton cliqué garde le focus dans Chrome : les flèches doivent néanmoins changer de page.
+  if(ev.key==='ArrowRight'||ev.key==='ArrowLeft'){
+   const i=order.indexOf(current);
+   const next=ev.key==='ArrowRight'?i+1:i-1;
+   if(i>=0&&order[next]){ev.preventDefault();go(order[next])}
+   return;
+  }
   if(ev.key.toLowerCase()==='g'){ev.preventDefault();go('guide');return}
+  // Ne pas détourner Entrée ou Espace : le navigateur active le contrôle focalisé.
+  if(ev.target.closest('button,[role="button"],summary'))return;
   if(ev.key==='Enter'&&!ev.target.closest('a')){
    const scene=one('[data-page]:not([hidden]) [data-scene]:not(.revealed)');
    if(scene){ev.preventDefault();reveal(scene)}
   }
-  const i=order.indexOf(current);
-  const next=ev.key==='ArrowRight'?i+1:ev.key==='ArrowLeft'?i-1:-1;
-  if(i>=0&&order[next]){ev.preventDefault();go(order[next])}
  });
 })();

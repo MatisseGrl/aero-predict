@@ -5,8 +5,9 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from recette import DATA, PAYLOAD, REG, check, options, run, stage
 
-PUBLIC = ("mission equipe recherche capteurs marche demo demo/valeur demo/entretien technique "
-          "technique/signaux technique/modeles technique/resultats technique/tests guide sources").split()
+PUBLIC = ("mission equipe parcours recherche marche architecture technique "
+          "technique/signaux technique/modeles technique/resultats demo demo/entretien demo/valeur "
+          "technique/indicateurs technique/tests technique/limites transmission capteurs guide sources").split()
 PRIVATE = "flotte moteurs ajouter avions maintenance budget finances comparateur historique alertes reglages".split()
 EXAMPLES = {"entretien": ["1-100"], "valeur": ["1-82", "2-232"]}
 
@@ -48,7 +49,7 @@ def visit(browser, a, mobile):
     def layout(label):
         p.wait_for_timeout(65)
         check(not failures, label + " / " + ", ".join(failures))
-        overflow = p.evaluate("""() => Math.max(document.documentElement.scrollWidth-window.innerWidth,
+        overflow = p.evaluate("""() => Math.max(document.documentElement.scrollWidth-document.documentElement.clientWidth,
             ...Array.from(document.querySelectorAll('#app .workspace,#app .region')).map(e=>e.scrollWidth-e.clientWidth))""")
         check(overflow <= 1, label + " / débordement horizontal " + str(overflow) + " px")
 
@@ -105,6 +106,18 @@ def visit(browser, a, mobile):
               "Page publique manquante")
         for path in PUBLIC:
             navigate(path)
+            if path in ("technique/modeles", "technique/resultats"):
+                # Chrome conserve le focus du bouton : les flèches doivent encore changer de page.
+                tab = p.locator('[data-page="' + path + '"] [data-switch]:visible').nth(1)
+                press(tab)
+                tab.focus()
+                p.keyboard.press("ArrowRight")
+                expected = PUBLIC[PUBLIC.index(path) + 1]
+                expect(p.locator('[data-page="' + expected + '"]')).to_be_visible()
+                p.keyboard.press("ArrowLeft")
+                initial = p.locator('[data-page="' + path + '"] [data-default-tab]')
+                attribute = "aria-selected" if initial.get_attribute("role") == "tab" else "aria-pressed"
+                expect(initial).to_have_attribute(attribute, "true")
             if path == "recherche":
                 engine("inspect")
                 press(p.locator('[data-switch="parts"][data-choice="03"]:visible').first)
@@ -124,19 +137,26 @@ def visit(browser, a, mobile):
                     press(panel.locator('[data-live="end"]'))
                     expect(panel.locator("[data-out=live-pred]")).to_have_text("18,3")
                     expect(panel.locator("[data-out=live-banner]")).to_have_class(re.compile("on"))
-                    # Page suivante : graphique SHAP en cascade, estimation XGBoost de 19,2 vols.
-                    press(panel.locator("[data-detail]"))
+                    # Étapes du calcul au dernier vol : moyenne des 5 LSTM, règle d'alerte.
+                    press(panel.locator('[data-detail="behindOn"]'))
+                    expect(panel.locator("[data-out=sb-4]")).to_have_text("18,3 vols restants")
+                    expect(panel.locator("[data-out=sb-5]")).to_have_text("18,3 ≤ 30 : alerte")
+                    layout(path + " · ce qui se passe derrière")
+                    # Graphique SHAP en cascade, estimation XGBoost de 19,2 vols.
+                    press(panel.locator('[data-detail=""]'))
                     expect(panel.locator("[data-out=shap-svg]")).to_contain_text("19,2 vols")
                 else:
-                    # Écart de prix, durée de vie restante prédite et prix des deux moteurs.
-                    expect(panel.locator(".revealHdr em")).to_contain_text("M€ de plus")
-                    expect(panel.locator("[data-out=A-pct]")).to_have_text("6 %")
-                    expect(panel.locator("[data-out=B-pct]")).to_have_text("38 %")
-                    prices = [panel.locator("[data-out=A-price]").inner_text(), panel.locator("[data-out=B-price]").inner_text()]
-                    check(prices[0] != prices[1] and all("M€" in x for x in prices), "Comparaison AeroLease")
-                    # Clic suivant : détail en vols (prédit, réel, écart).
-                    press(panel.locator("[data-detail]"))
-                    expect(panel.locator("[data-out=A-real]")).to_have_text("9 vols")
+                    # Comparaison A / B : vie restante en %, valeur marchande, écart de prix.
+                    expect(panel.locator("[data-out=A-share]")).to_have_text("6 %")
+                    expect(panel.locator("[data-out=B-share]")).to_have_text("38 %")
+                    expect(panel.locator("[data-out=B-real]")).to_have_text("39 %")
+                    expect(panel.locator("[data-out=A-price]")).to_have_text("3,05 M€")
+                    expect(panel.locator("[data-out=B-price]")).to_have_text("4,53 M€")
+                    expect(panel.locator("[data-out=gap-price]")).to_have_text("1,48 M€")
+                    # Rapport qualité-prix : 3,05 M€ ÷ 6 et 4,53 M€ ÷ 38, soit 4 fois moins cher pour B.
+                    expect(panel.locator("[data-out=A-ratio]")).to_have_text("508 k€")
+                    expect(panel.locator("[data-out=B-ratio]")).to_have_text("119 k€")
+                    expect(panel.locator("[data-out=qp-verdict]")).to_have_text("Moteur B : 4 fois moins cher par % de vie restante.")
                 layout(path)
         navigate("mission")
     log("Lien espace client et authentification")

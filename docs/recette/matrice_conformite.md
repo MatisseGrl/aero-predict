@@ -1,5 +1,7 @@
 # Matrice de conformité
 
+> **Remplacée par la matrice de conformité déposée le 11/12 (document 310) : 62 exigences satisfaites sur 80.** Ce fichier est le bilan généré le 09/12 (57 sur 80). Depuis, d’après le 310 : sept exigences sont devenues satisfaites (mise en ligne, base de données, explicabilité des réseaux), SE-01 est devenue partiellement satisfaite, EX-09 et EX-13 ont été revues à la baisse. Les liens de preuve ci-dessous restent valables pour les autres lignes. Ce fichier étant généré, ce bandeau disparaîtra à la prochaine régénération : reporter d’abord ces statuts dans `docs/exigences/exigences.csv`.
+
 Fichier **généré** par `scripts/generer_matrice_conformite.py` : ne pas le modifier à la main. Source des exigences : [`docs/exigences/exigences.csv`](../exigences/exigences.csv).
 
 - Date de génération : 2026-12-09 19:20 CET
