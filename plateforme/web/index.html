@@ -537,7 +537,6 @@
 .lifeCard .lifeBar{align-self:stretch;width:100%}
 .explained.lifeCard .worth{color:var(--ink)}.navyBox.lifeCard .worth{color:#fff}
 #site .explained.lifeCard :is(small,p){color:var(--muted)}#site .explained.lifeCard .worth{color:var(--ink)}#site .navyBox.lifeCard .worth{color:#fff}
-.behind{margin-top:14px}
 .behindFlow{list-style:none;padding:0;margin:8px 0 0;display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
 .behindFlow li{position:relative;padding:10px 12px;border-radius:10px;background:var(--fog);border:1px solid var(--line)}
 .behindFlow li b{display:block;font-size:14px}
@@ -553,7 +552,6 @@
 .lifeCard .lifeBar{margin:4px 0}
 #site [data-page="demo/valeur"] .revealHdr{margin-bottom:8px}
 #site [data-page="demo/valeur"] .resultActions{margin-top:2px;padding-top:4px}
-#site [data-page="demo/valeur"] .behind{margin-top:10px}
 #site .stage .behindView{display:none}#site .stage.behindOn .behindView{display:block}
 #site .stage.behindOn :is(.alertBanner,.dashGrid){display:none}#site .stage.behindOn .revealHdr .liveCtl{visibility:hidden}
 .behindView{padding:4px 0 8px}
@@ -679,6 +677,14 @@ body.present .pnFoot{position:sticky;bottom:0;background:#f5f5f7;margin-top:auto
 /* Architecture : rôle des briques de la phase 2. */
 .archDiagram .role rect{fill:var(--ice)}
 .archDiagram .role text{font:500 13.5px var(--display);fill:var(--ink)}
+/* AeroLease : rapport qualité-prix sous les deux moteurs. */
+#site .qp{margin-top:16px}#site .qp .compare{margin-top:8px}
+#site .qpCard{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:12px 20px;border-radius:14px;background:var(--fog);border:1.5px solid var(--line)}
+#site .qpCard small{margin:0;color:var(--muted);font-size:15px}
+#site .qpCard strong{font:650 34px/1.1 var(--display);letter-spacing:-.03em;color:var(--ink)}
+#site .qpCard span{color:var(--muted);font-size:15px}
+#site .qpCard.best{border-color:var(--blue);background:var(--ice)}#site .qpCard.best strong{color:var(--blue)}
+#site .qp .qpVerdict{margin-top:10px;font-weight:620;color:var(--ink)}
 
 .ae{--ink:#1d1d1f;--muted:#55555b;--line:#dedee2;--bg:#f5f5f7;--blue:#0066cc;--tint:#eaf4ff;--green:#1d1d1f;--mint:#f5f5f7;--red:#1d1d1f;--peach:#f5f5f7;font:500 14px/1.45 Inter,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.012em;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100dvh;text-align:left}
 .ae *{box-sizing:border-box}
@@ -1560,7 +1566,7 @@ button.ops-download.ops-busy .ico{animation:ops-spin .64s linear infinite}
 <div class="ready"><div class="duo start"><img alt="Moteurs en atelier" data-photo="atelier"/><article class="explained"><div class="overline">AeroLease · valeur marchande estimée</div><h2>Deux CFM56-5B d’occasion, presque autant de vols : 162 et 159.</h2><button class="action large" data-reveal="valeur">Estimer les deux moteurs <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" />
   <path d="m12 5 7 7-7 7" /></svg></button></article></div></div>
 <div class="inprogress"><div class="spinner"><svg aria-hidden="true" width="68" height="68" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><g stroke="none" fill="currentColor"><path transform="rotate(0 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(25.714285714285715 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(51.42857142857143 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(77.14285714285714 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(102.85714285714286 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(128.57142857142858 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(154.28571428571428 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(180 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(205.71428571428572 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(231.42857142857142 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(257.14285714285717 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(282.85714285714283 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(308.57142857142856 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><path transform="rotate(334.2857142857143 12 12)" d="M12.25 8.6Q13.7 4.1 16.9 1.65Q15 .82 13 .61Q11.4 4.6 11.6 8.6Z"/><circle cx="12" cy="12" r="2.55"/></g></svg></div><h2>Analyse de l’historique des vols</h2></div>
-<div class="revealedBody"><div class="revealHdr"><h2>Le moteur B vaut <span data-out="gap-price">—</span> de plus.</h2></div><div class="defenceGrid compare"><article class="explained reading lifeCard"><small>Moteur A · <span data-out="A-done">—</span> vols effectués</small><div class="lifeTop"><strong data-out="A-share">—</strong><span class="lifeLabel">de vie restante</span></div><div class="lifeBar"><span data-bar="A"></span></div><div class="lifeBottom"><p class="worth">Valeur marchande estimée <b data-out="A-price">—</b></p><small class="truth">Réel NASA : <span data-out="A-real">—</span></small></div></article><article class="navyBox reading lifeCard"><small>Moteur B · <span data-out="B-done">—</span> vols effectués</small><div class="lifeTop"><strong data-out="B-share">—</strong><span class="lifeLabel">de vie restante</span></div><div class="lifeBar"><span data-bar="B"></span></div><div class="lifeBottom"><p class="worth">Valeur marchande estimée <b data-out="B-price">—</b></p><small class="truth">Réel NASA : <span data-out="B-real">—</span></small></div></article></div><div class="behind"><div class="overline">Ce qui se passe derrière · moteur B · calcul en direct</div><ol class="behindFlow" role="list"><li><b>Relevés</b><span data-out="bh-1">—</span><small>l’historique du moteur</small></li><li><b>Préparer</b><span data-out="bh-2">—</span><small>garder le signal d’usure</small></li><li><b>5 LSTM</b><span data-out="bh-3">—</span><small>lire les vols dans l’ordre</small></li><li><b>Moyenne</b><span data-out="bh-4">—</span><small>moins de hasard qu’un réseau</small></li><li><b>Vie restante</b><span data-out="bh-5">—</span><small>comparer deux moteurs</small></li><li><b>Valeur</b><span data-out="bh-6">—</span><small>fourchette de l’étude R&amp;D</small></li></ol></div><div class="resultActions"><button class="textAction" data-replay="valeur"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+<div class="revealedBody"><div class="revealHdr"><h2>Le moteur B vaut <span data-out="gap-price">—</span> de plus.</h2></div><div class="defenceGrid compare"><article class="explained reading lifeCard"><small>Moteur A · <span data-out="A-done">—</span> vols effectués</small><div class="lifeTop"><strong data-out="A-share">—</strong><span class="lifeLabel">de vie restante</span></div><div class="lifeBar"><span data-bar="A"></span></div><div class="lifeBottom"><p class="worth">Valeur marchande estimée <b data-out="A-price">—</b></p><small class="truth">Réel NASA : <span data-out="A-real">—</span></small></div></article><article class="navyBox reading lifeCard"><small>Moteur B · <span data-out="B-done">—</span> vols effectués</small><div class="lifeTop"><strong data-out="B-share">—</strong><span class="lifeLabel">de vie restante</span></div><div class="lifeBar"><span data-bar="B"></span></div><div class="lifeBottom"><p class="worth">Valeur marchande estimée <b data-out="B-price">—</b></p><small class="truth">Réel NASA : <span data-out="B-real">—</span></small></div></article></div><div class="qp"><div class="overline">Rapport qualité-prix · prix payé par % de vie restante</div><div class="defenceGrid compare"><div class="qpCard"><small>Moteur A</small><strong data-out="A-ratio">—</strong><span data-out="A-calc">—</span></div><div class="qpCard best"><small>Moteur B</small><strong data-out="B-ratio">—</strong><span data-out="B-calc">—</span></div></div><p class="qpVerdict" data-out="qp-verdict">—</p></div><div class="resultActions"><button class="textAction" data-replay="valeur"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
   <path d="M3 3v5h5" /></svg> Rejouer</button></div></div></div></div><footer class="trail"><a href="#demo/entretien"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7" />
   <path d="M19 12H5" /></svg>SkyWay</a><a aria-label="Plan de présentation" class="guideLink" href="#guide"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1" />
   <rect width="7" height="7" x="14" y="3" rx="1" />
@@ -1824,14 +1830,13 @@ window.go=route=>location.hash==='#'+route?routePage():location.hash=route;
   clearTimeout(timers.get(scene));timers.delete(scene);
   scene.classList.remove('working');
   if(reset)scene.classList.remove('revealed');
- // AeroLease repart de la comparaison prédit/réel, avant la valeur indicative.
+ // Vue de détail refermée au retour (SkyWay : capteurs ou étapes du calcul).
   if(reset)showDetail(scene,false);
   if(reset&&scene===live.scene)stopLive();
   scene.querySelectorAll('[data-reveal]').forEach(node=>node.disabled=false);
   scene.setAttribute('aria-busy','false');
  }
- // AeroLease : bascule entre la comparaison prédit/réel et la valeur indicative.
- // Une seule vue de détail à la fois : « detailed » (SHAP) ou « behindOn » (étapes du calcul).
+ // SkyWay : une seule vue de détail à la fois, « detailed » (capteurs) ou « behindOn » (étapes du calcul).
  function showDetail(scene,on,view='detailed'){
   scene.classList.remove('detailed','behindOn');
   if(on)scene.classList.add(view);
@@ -2093,16 +2098,27 @@ window.go=route=>location.hash==='#'+route?routePage():location.hash=route;
     if (bar) bar.style.width = (share * 100).toFixed(1) + '%';
    }
    put(scene, 'gap-price', millions(prices[1] - prices[0]));
-   // Ce qui se passe derrière, pour le moteur B (FD002) : valeurs réelles du calcul.
-   const b = results[1];
-   const vieB = b.prediction / (b.n + b.prediction);
-   const membres = b.members || [];
-   put(scene, 'bh-1', b.n + ' vols × 21 capteurs');
-   put(scene, 'bh-2', CAPTEURS_GARDES[2] + ' capteurs, 6 régimes, lissés');
-   put(scene, 'bh-3', membres.length ? 'sur ' + b.length + ' vols : ' + number(Math.min(...membres)) + ' à ' + number(Math.max(...membres)) : 'sur ' + b.length + ' vols');
-   put(scene, 'bh-4', number(b.prediction) + ' vols restants');
-   put(scene, 'bh-5', number(b.prediction) + ' ÷ (' + b.n + ' + ' + number(b.prediction) + ') = ' + number(vieB * 100) + ' %');
-   put(scene, 'bh-6', '2,77 + ' + number(vieB * 100) + ' % × 4,62 ≈ ' + millions(prices[1]));
+   // Rapport qualité-prix : prix payé par % de vie restante, pour chaque moteur.
+   // Calculé à partir des valeurs affichées (prix au centième de M€, vie au %), pour que
+   // le calcul se refasse de tête à l'écran.
+   const perPoint = [];
+   for (let i = 0; i < keys.length; i++) {
+    const tag = i === 0 ? 'A' : 'B';
+    const shownPrice = Math.round(prices[i] / 10000) * 10000;
+    const shownShare = Math.round(results[i].prediction / (results[i].n + results[i].prediction) * 100);
+    // Au moins 1 % pour éviter une division par zéro sur un moteur en fin de vie.
+    const divisor = Math.max(shownShare, 1);
+    const cost = shownPrice / divisor;
+    perPoint.push(cost);
+    put(scene, tag + '-ratio', number(cost / 1000) + ' k€');
+    put(scene, tag + '-calc', millions(shownPrice) + ' ÷ ' + divisor);
+   }
+   // Le moteur le moins cher par % de vie restante, et de combien.
+   const best = perPoint[1] <= perPoint[0] ? 1 : 0;
+   const factor = perPoint[1 - best] / perPoint[best];
+   // Une décimale sous 2, pour ne jamais écrire « 1 fois moins cher ».
+   put(scene, 'qp-verdict', 'Moteur ' + (best ? 'B' : 'A') + ' : ' + number(factor, factor < 2 ? 1 : 0) + ' fois moins cher par % de vie restante.');
+   scene.querySelectorAll('.qpCard').forEach((card, i) => card.classList.toggle('best', i === best));
   }
  }
  function reveal(scene){
@@ -2283,8 +2299,8 @@ window.go=route=>location.hash==='#'+route?routePage():location.hash=route;
   'technique/indicateurs':['.defenceLead','.fold'],
   demo:['.callout','.sceneGrid > *'],
   marche:['.market > .navyBox','.market > .explained'],
-  // AeroLease : la valeur de A, puis celle de B (et l'écart), puis les deux pourcentages de vie restante.
-  'demo/valeur':['.compare .lifeCard:first-child .worth',['.revealHdr','.compare .lifeCard:last-child .worth'],['.lifeTop','.lifeBar','.truth'],'.behind'],
+  // AeroLease : la valeur de A, puis celle de B (et l'écart), puis les deux pourcentages de vie restante, puis le rapport qualité-prix.
+  'demo/valeur':['.compare .lifeCard:first-child .worth',['.revealHdr','.compare .lifeCard:last-child .worth'],['.lifeTop','.lifeBar','.truth'],'.qp'],
   'technique/tests':['.defenceLead','.testDuo > *'],
   'technique/limites':['.protocolGaps','.limitDuo > *','.callout'],
   transmission:['.duo > *','.callout']

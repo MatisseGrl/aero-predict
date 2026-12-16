@@ -44,8 +44,8 @@
   'technique/indicateurs':['.defenceLead','.fold'],
   demo:['.callout','.sceneGrid > *'],
   marche:['.market > .navyBox','.market > .explained'],
-  // AeroLease : la valeur de A, puis celle de B (et l'écart), puis les deux pourcentages de vie restante.
-  'demo/valeur':['.compare .lifeCard:first-child .worth',['.revealHdr','.compare .lifeCard:last-child .worth'],['.lifeTop','.lifeBar','.truth'],'.behind'],
+  // AeroLease : la valeur de A, puis celle de B (et l'écart), puis les deux pourcentages de vie restante, puis le rapport qualité-prix.
+  'demo/valeur':['.compare .lifeCard:first-child .worth',['.revealHdr','.compare .lifeCard:last-child .worth'],['.lifeTop','.lifeBar','.truth'],'.qp'],
   'technique/tests':['.defenceLead','.testDuo > *'],
   'technique/limites':['.protocolGaps','.limitDuo > *','.callout'],
   transmission:['.duo > *','.callout']

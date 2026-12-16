@@ -534,7 +534,6 @@
 .lifeCard .lifeBar{align-self:stretch;width:100%}
 .explained.lifeCard .worth{color:var(--ink)}.navyBox.lifeCard .worth{color:#fff}
 #site .explained.lifeCard :is(small,p){color:var(--muted)}#site .explained.lifeCard .worth{color:var(--ink)}#site .navyBox.lifeCard .worth{color:#fff}
-.behind{margin-top:14px}
 .behindFlow{list-style:none;padding:0;margin:8px 0 0;display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
 .behindFlow li{position:relative;padding:10px 12px;border-radius:10px;background:var(--fog);border:1px solid var(--line)}
 .behindFlow li b{display:block;font-size:14px}
@@ -550,7 +549,6 @@
 .lifeCard .lifeBar{margin:4px 0}
 #site [data-page="demo/valeur"] .revealHdr{margin-bottom:8px}
 #site [data-page="demo/valeur"] .resultActions{margin-top:2px;padding-top:4px}
-#site [data-page="demo/valeur"] .behind{margin-top:10px}
 #site .stage .behindView{display:none}#site .stage.behindOn .behindView{display:block}
 #site .stage.behindOn :is(.alertBanner,.dashGrid){display:none}#site .stage.behindOn .revealHdr .liveCtl{visibility:hidden}
 .behindView{padding:4px 0 8px}
@@ -676,3 +674,11 @@ body.present .pnFoot{position:sticky;bottom:0;background:#f5f5f7;margin-top:auto
 /* Architecture : rôle des briques de la phase 2. */
 .archDiagram .role rect{fill:var(--ice)}
 .archDiagram .role text{font:500 13.5px var(--display);fill:var(--ink)}
+/* AeroLease : rapport qualité-prix sous les deux moteurs. */
+#site .qp{margin-top:16px}#site .qp .compare{margin-top:8px}
+#site .qpCard{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:12px 20px;border-radius:14px;background:var(--fog);border:1.5px solid var(--line)}
+#site .qpCard small{margin:0;color:var(--muted);font-size:15px}
+#site .qpCard strong{font:650 34px/1.1 var(--display);letter-spacing:-.03em;color:var(--ink)}
+#site .qpCard span{color:var(--muted);font-size:15px}
+#site .qpCard.best{border-color:var(--blue);background:var(--ice)}#site .qpCard.best strong{color:var(--blue)}
+#site .qp .qpVerdict{margin-top:10px;font-weight:620;color:var(--ink)}

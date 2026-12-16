@@ -64,14 +64,13 @@
   clearTimeout(timers.get(scene));timers.delete(scene);
   scene.classList.remove('working');
   if(reset)scene.classList.remove('revealed');
- // AeroLease repart de la comparaison prédit/réel, avant la valeur indicative.
+ // Vue de détail refermée au retour (SkyWay : capteurs ou étapes du calcul).
   if(reset)showDetail(scene,false);
   if(reset&&scene===live.scene)stopLive();
   scene.querySelectorAll('[data-reveal]').forEach(node=>node.disabled=false);
   scene.setAttribute('aria-busy','false');
  }
- // AeroLease : bascule entre la comparaison prédit/réel et la valeur indicative.
- // Une seule vue de détail à la fois : « detailed » (SHAP) ou « behindOn » (étapes du calcul).
+ // SkyWay : une seule vue de détail à la fois, « detailed » (capteurs) ou « behindOn » (étapes du calcul).
  function showDetail(scene,on,view='detailed'){
   scene.classList.remove('detailed','behindOn');
   if(on)scene.classList.add(view);
@@ -333,16 +332,27 @@
     if (bar) bar.style.width = (share * 100).toFixed(1) + '%';
    }
    put(scene, 'gap-price', millions(prices[1] - prices[0]));
-   // Ce qui se passe derrière, pour le moteur B (FD002) : valeurs réelles du calcul.
-   const b = results[1];
-   const vieB = b.prediction / (b.n + b.prediction);
-   const membres = b.members || [];
-   put(scene, 'bh-1', b.n + ' vols × 21 capteurs');
-   put(scene, 'bh-2', CAPTEURS_GARDES[2] + ' capteurs, 6 régimes, lissés');
-   put(scene, 'bh-3', membres.length ? 'sur ' + b.length + ' vols : ' + number(Math.min(...membres)) + ' à ' + number(Math.max(...membres)) : 'sur ' + b.length + ' vols');
-   put(scene, 'bh-4', number(b.prediction) + ' vols restants');
-   put(scene, 'bh-5', number(b.prediction) + ' ÷ (' + b.n + ' + ' + number(b.prediction) + ') = ' + number(vieB * 100) + ' %');
-   put(scene, 'bh-6', '2,77 + ' + number(vieB * 100) + ' % × 4,62 ≈ ' + millions(prices[1]));
+   // Rapport qualité-prix : prix payé par % de vie restante, pour chaque moteur.
+   // Calculé à partir des valeurs affichées (prix au centième de M€, vie au %), pour que
+   // le calcul se refasse de tête à l'écran.
+   const perPoint = [];
+   for (let i = 0; i < keys.length; i++) {
+    const tag = i === 0 ? 'A' : 'B';
+    const shownPrice = Math.round(prices[i] / 10000) * 10000;
+    const shownShare = Math.round(results[i].prediction / (results[i].n + results[i].prediction) * 100);
+    // Au moins 1 % pour éviter une division par zéro sur un moteur en fin de vie.
+    const divisor = Math.max(shownShare, 1);
+    const cost = shownPrice / divisor;
+    perPoint.push(cost);
+    put(scene, tag + '-ratio', number(cost / 1000) + ' k€');
+    put(scene, tag + '-calc', millions(shownPrice) + ' ÷ ' + divisor);
+   }
+   // Le moteur le moins cher par % de vie restante, et de combien.
+   const best = perPoint[1] <= perPoint[0] ? 1 : 0;
+   const factor = perPoint[1 - best] / perPoint[best];
+   // Une décimale sous 2, pour ne jamais écrire « 1 fois moins cher ».
+   put(scene, 'qp-verdict', 'Moteur ' + (best ? 'B' : 'A') + ' : ' + number(factor, factor < 2 ? 1 : 0) + ' fois moins cher par % de vie restante.');
+   scene.querySelectorAll('.qpCard').forEach((card, i) => card.classList.toggle('best', i === best));
   }
  }
  function reveal(scene){

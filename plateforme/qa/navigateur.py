@@ -153,7 +153,10 @@ def visit(browser, a, mobile):
                     expect(panel.locator("[data-out=A-price]")).to_have_text("3,05 M€")
                     expect(panel.locator("[data-out=B-price]")).to_have_text("4,53 M€")
                     expect(panel.locator("[data-out=gap-price]")).to_have_text("1,48 M€")
-                    expect(panel.locator("[data-out=bh-4]")).to_have_text("98 vols restants")
+                    # Rapport qualité-prix : 3,05 M€ ÷ 6 et 4,53 M€ ÷ 38, soit 4 fois moins cher pour B.
+                    expect(panel.locator("[data-out=A-ratio]")).to_have_text("508 k€")
+                    expect(panel.locator("[data-out=B-ratio]")).to_have_text("119 k€")
+                    expect(panel.locator("[data-out=qp-verdict]")).to_have_text("Moteur B : 4 fois moins cher par % de vie restante.")
                 layout(path)
         navigate("mission")
     log("Lien espace client et authentification")
