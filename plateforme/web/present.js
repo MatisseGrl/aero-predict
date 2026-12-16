@@ -39,7 +39,7 @@
   technique:['.dataKey','.dataTable','.callout'],
   capteurs:['.sensorCols > *','.callout'],
   'technique/signaux':['.steps > article'],
-  'technique/modeles':['.mlfig > svg > .bstep'],
+  'technique/modeles':['.mlfig > svg > .bstep','.optunaNote'],
   'technique/resultats':['.rankingBox','.performance > .navyBox','.callout'],
   'technique/indicateurs':['.defenceLead','.fold'],
   demo:['.callout','.sceneGrid > *'],
