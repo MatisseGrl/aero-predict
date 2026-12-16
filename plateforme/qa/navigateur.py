@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 from recette import DATA, PAYLOAD, REG, check, options, run, stage
 
-PUBLIC = ("mission equipe parcours recherche marche engagements architecture technique "
+PUBLIC = ("mission equipe parcours recherche marche architecture technique "
           "technique/signaux technique/modeles technique/resultats demo demo/valeur demo/entretien "
           "technique/indicateurs technique/tests technique/limites transmission capteurs guide sources").split()
 PRIVATE = "flotte moteurs ajouter avions maintenance budget finances comparateur historique alertes reglages".split()

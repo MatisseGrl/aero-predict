@@ -622,3 +622,4 @@
 .modelFig .sum{fill:#fff;stroke:var(--blue);stroke-width:2}.modelFig .sum.chosen{fill:var(--blue)}
 .modelFig .win{fill:rgba(0,102,204,.12);stroke:var(--blue);stroke-width:2}
 .modelFig .badge{fill:var(--blue)}.modelFig .badgeT{font-size:12.5px;font-weight:700;fill:#fff}
+.guidePlan .quick.oral{color:#6e6e76;background:#f2f2f4;cursor:default;pointer-events:none}
