@@ -17,7 +17,7 @@ cd plateforme
 ./Lancer.command
 ```
 
-Prérequis : Mac Apple Silicon sous macOS 14 ou plus (PyTorch n’est publié que pour cette cible sur Mac), uv ou Python 3.13, et une connexion Internet au premier lancement. Clonez le dépôt hors d’un dossier synchronisé (iCloud, Dropbox) : la synchronisation crée des copies « fichier 2 » et bloque des fichiers non téléchargés.
+Prérequis : Mac Apple Silicon sous macOS 14 ou plus (PyTorch n’est publié que pour cette cible sur Mac), uv ou Python 3.13, une connexion Internet au premier lancement, et environ 2 Go d’espace disque (dépôt cloné : 0,4 Go ; environnement Python de recherche réutilisé par le lanceur : 1,3 Go, mesurés le 16/12 sur macOS Apple Silicon ; un environnement neuf de la plateforme n’a pas été mesuré). Clonez le dépôt hors d’un dossier synchronisé (iCloud, Dropbox) : la synchronisation crée des copies « fichier 2 » et bloque des fichiers non téléchargés.
 
 Le lanceur cherche Python 3.13 dans un environnement existant, puis utilise uv ou Python 3.13 pour installer les dépendances si nécessaire. Sur Mac, il fait utiliser le même OpenMP par PyTorch et XGBoost. Gardez le Terminal ouvert. Pour arrêter le service, utilisez Ctrl+C.
 
@@ -93,6 +93,8 @@ Les bases, CSV de clients, cookies, fichiers d’environnement et identifiants d
 
 Cette section complète le kit de transmission déposé le 11/12, écrit avant la refonte des 13 et 14/12.
 
+**Rectificatif du kit déposé (document 313)** : le 313 décrit la chaîne de recherche (application Streamlit, API `api/`, interface `api/interface/`), en ligne depuis le 10/12. L’application à reprendre est désormais cette plateforme, avec sa propre API (`plateforme/server/`), mise en ligne après la refonte du 13/12, et des comptes utilisateurs. La branche citée par le 313 a été fusionnée dans `main` le 13/12 ; la version présentée le 17/12 est sur `phase-06/retour-jury-14-12` tant que la PR 37 n’est pas fusionnée.
+
 **Limites connues**
 - Les relevés viennent des simulations NASA C-MAPSS. Aucun moteur réel n’a été testé.
 - Les modèles supposent un moteur suivi depuis son premier vol, avec des capteurs sains. Au-delà de 125 vols restants, la durée affichée est une borne basse.
@@ -108,6 +110,6 @@ Cette section complète le kit de transmission déposé le 11/12, écrit avant l
 **Évolutions recommandées, par priorité**
 1. Valider les modèles sur les relevés de vrais moteurs, avec un exploitant.
 2. Construire l’échange automatique des relevés avec un exploitant (aujourd’hui : import CSV et saisie dans l’interface).
-3. Choisir le seuil d’alerte en validation pour chaque jeu de données : sur FD004, 33,5 vols porte le rappel de 48 à 51 moteurs sur 53.
+3. Trancher, avec une raison écrite, les seuils d’alerte déjà calculés en validation pour chaque jeu de données : sur FD004, 33,5 vols porte le rappel de 48 à 51 moteurs sur 53.
 4. Intégrer à la plateforme l’intervalle de la durée restante et le mode « sans origine ».
 5. Rendre le modèle d’explication remplaçable : XGBoost est aujourd’hui câblé dans le serveur et l’interface.
