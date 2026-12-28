@@ -1,10 +1,20 @@
 # Aero Predict
 
-**[Open the live application](https://aero-predict-blush.vercel.app/) · [Run and edit the platform](plateforme/README.md) · [API and deployment](plateforme/deploiement/README.md)**
+**Predicting how many flights a jet engine has left before failure, from its sensor readings.**
 
-The deployed application lives in [`plateforme/`](plateforme/). It includes the editable web interface, the 3D engine, the FastAPI service, the trained models and a sample CSV. Use its own setup instructions to run it. The original research workflow remains at the repository root.
+[**Live application**](https://aero-predict-blush.vercel.app/) (in French) · [Run the platform](plateforme/README.md) · [API and deployment](plateforme/deploiement/README.md)
 
-Predictive maintenance for turbofan engines: estimating the RUL (Remaining Useful Life) of each engine on the NASA C-MAPSS dataset, from data preparation to a live demonstration dashboard and an HTTP API. **The API and the web interface are online since 2026-12-10**: <https://aero-predict-blush.vercel.app> (interface, Vercel) calls the API on Azure Container Apps (see « Using the API » below).
+[![Aero Predict home page](docs/figures/web_app_home.jpg)](https://aero-predict-blush.vercel.app/)
+
+## At a glance
+
+- **Problem:** estimate the Remaining Useful Life (RUL) of turbofan engines, on NASA's simulated C-MAPSS dataset
+- **Models:** XGBoost, LightGBM, Random Forest, LSTM and 1D CNN, compared on the official test sets
+- **Result:** test RMSE of **11.16 cycles** on FD001 with an ensemble of 5 LSTMs
+- **Product:** a web app with a 3D engine and a FastAPI service, deployed on Vercel and Azure
+- **Rigour:** cross-validation grouped by engine to avoid leakage, with limits and negative results written down
+
+A team project by ECE Paris students. The deployed application lives in [`plateforme/`](plateforme/); the research workflow is at the root of the repository. The sections below go into detail.
 
 ## Context
 
