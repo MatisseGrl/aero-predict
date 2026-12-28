@@ -4,7 +4,7 @@ process.chdir(__dirname);
 const read=file=>fs.readFileSync(file,'utf8');
 const dep='node_modules/';
 if(!fs.existsSync(dep+'lucide-static'))throw Error('Dépendances absentes. Exécutez npm ci avant node build.cjs.');
-const required=['public.html','public.css','enterprise.css','operations.css','common.js','actions.js','enterprise.js','assets.json','land.json','engine/engine.bundle.js'];
+const required=['public.html','public.css','enterprise.css','operations.css','common.js','actions.js','present.js','enterprise.js','assets.json','land.json','engine/engine.bundle.js'];
 for(const name of required){
  if(!fs.existsSync(name)||fs.statSync(name).size===0)throw Error('Composant manquant ou vide : '+name);
 }
@@ -33,7 +33,7 @@ const styles=[
  read('public.css'),read('enterprise.css'),read('operations.css')].join('\n');
 const engine=read('engine/engine.bundle.js');
 const scripts=['window.AP='+JSON.stringify(data)+';\ndocument.querySelectorAll("img[data-photo]").forEach(el=>el.src=AP.images[el.dataset.photo]);',
- read(dep+'d3/dist/d3.min.js'),read('common.js'),read('actions.js'),enterprise,engine]
+ read(dep+'d3/dist/d3.min.js'),read('common.js'),read('actions.js'),read('present.js'),enterprise,engine]
  .map(js=>'<script>\n'+js.replaceAll(/<\/script/gi,'<\\/script')+'\n</script>').join('\n');
 const licences=['lucide-static','d3','@fontsource-variable/inter','@fontsource/ibm-plex-mono'].map(pkg=>pkg+'\n'+read(dep+pkg+'/LICENSE'));
 licences.push(`Three.js\nThe MIT License

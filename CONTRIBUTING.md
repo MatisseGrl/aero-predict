@@ -55,6 +55,22 @@ Une PR doit se rattacher explicitement à une phase ou un objectif du [cahier de
 
 Si ta PR **remplace** une solution déjà validée (par exemple une autre approche de feature engineering, un autre modèle, un autre choix d'architecture), ce n'est pas suffisant qu'elle soit "différente" ou "une autre idée qui te semble bien" : il faut que ce soit un **progrès net et démontré** — un chiffre qui s'améliore (RMSE, score NASA), une simplification réelle, ou un rapprochement du cahier des charges. Sinon la revue doit la refuser et demander la justification manquante. C'est le champ "Justification" du template de PR — ne pas le laisser vide ou vague ("j'ai trouvé ça mieux").
 
+## Langue et nommage (convention écrite le 16/12)
+
+Le code a grandi en deux temps, et chaque couche a gardé sa langue. La règle : **dans un fichier, suivre la langue qui y domine ; ne jamais mélanger les deux langues dans une même fonction.**
+
+| Couche | Identifiants | Commentaires et messages |
+|---|---|---|
+| `src/`, `api/`, `scripts/`, `app/` (chaîne de recherche) | français (`classer_alerte`, `enregistrer_predictions`) | français |
+| `plateforme/server/` (API FastAPI de la plateforme) | anglais (`fetch_engine`, `analyze_history`) | français, courts |
+| `plateforme/web/` (interface) | anglais pour les fonctions (`showDetail`, `drawLive`) ; constantes métier en français (`SEUIL_ALERTE`) | français |
+| Tests de la chaîne de recherche (`tests/`) | français (`test_alerte_manquee_cas_dangereux`) | français |
+| Tests de la plateforme (`plateforme/tests/`) | anglais (`test_auth_throttling`) | français |
+
+Exceptions connues, à harmoniser : `plateforme/web/actions.js` mélange les deux langues dans certaines fonctions (`calculate()` : `alerte`, `membres` à côté de `prices`, `share`) ; `src/preprocessing.py`, écrit en première phase, est en anglais (`load_fd001`, `get_sensor_columns`, `normalize_minmax`) ; quelques noms mêlent les deux langues (`raccord_offset` dans `plateforme/server/ml.py`, `selectVol` dans `plateforme/web/enterprise.js`). Tout nouveau code suit la règle ci-dessus.
+
+Textes visibles par un utilisateur : toujours en français, phrases courtes.
+
 ## Traçabilité : qui a fait quoi
 
 Pour le détail technique (quel commit, par qui, quand), `git log` et l'historique des PR sur GitHub font foi — pas besoin de le retracer ailleurs.
